@@ -155,6 +155,13 @@ try {
     // Sidebar frame states (#242/#244, 2026-11-10): 814,413 -> 816,076 (+1,663)
     // for the row marks, legend, unread wiring and the working -> done hold, all
     // drawn by the sidebar on first paint. Raised to 797.
+    // Reader: always load back to the last prompt (#236, 2026-11-03): main
+    // 812,680 here, this branch 814,327 (+1,647): +308 for the fill itself
+    // (holdsPrompt, FILL_PROMPT_*, the top row's warning) and +1,339 for the
+    // review's fixes (keepLeadKey, pinFirstRowBottom, size-based charging,
+    // the poll guard). All of it is the main reader's store, model and scroll
+    // anchoring, which the entry carries. 795 is 247 short; raised to 796,
+    // ~0.8 kB of headroom.
     assert.ok(entry.length <= 797 * 1024, `entry chunk is ${(entry.length / 1024).toFixed(0)} kB, over the 797 kB budget`);
     // One literal only that panel's module contains — a dynamic import that
     // merely wraps an unchanged graph would leave these in the entry.
