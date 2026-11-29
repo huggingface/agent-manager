@@ -378,7 +378,13 @@ rsync_adapter() {
         --exclude '**/cache/***' --exclude '**/.tmp/***' --exclude '**/mcp-oauth-locks/***' \
         --exclude '/tmp/***' --exclude '/plugins/.remote-plugin-install-staging/***' "$@" ;;
     claude)
-      if [ "$_dir" = restore ]; then rsync_tree --exclude '/backups/***' "$@"; else rsync_tree "$@"; fi ;;
+      # skills/synced/ is Claude Code's copy of the account's claude.ai skills,
+      # downloaded again on start, so it is never checkpointed. It also cannot
+      # be: the bucket mount refuses names starting with `._`, and rsync's temp
+      # file for any `_`-prefixed name (their `__init__.py` files) is exactly
+      # that, so every pass failed on them (exit 23, EACCES on mkstemp).
+      if [ "$_dir" = restore ]; then rsync_tree --exclude '/backups/***' --exclude '/skills/synced/***' "$@"
+      else rsync_tree --exclude '/skills/synced/***' "$@"; fi ;;
     fx)
       rsync_tree --exclude '*.lock' --exclude 'index.pending' "$@" ;;
     pi) rsync_tree --exclude '*.lock' --exclude '/bin/***' --exclude '/tmp/***' "$@" ;;
@@ -1146,7 +1152,7 @@ mirror_filters() {
           | grep -E '^\.claude\.json\.backup\.[0-9]+$' | sort -t . -k 5,5n | tail -n "$KEEP_CLAUDE_BACKUPS" \
           | sed 's|^|+ backups/|'
       fi
-      echo '- backups/*' ;;
+      printf '%s\n' '- skills/synced/*' '- backups/*' ;;  # synced skills: see rsync_adapter
   esac
 }
 
