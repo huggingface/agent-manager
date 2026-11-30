@@ -2827,8 +2827,9 @@ api.get('/api/files/:id', (req, res) => {
   fs.mkdirSync(root, { recursive: true });
   const dir = resolveSafe(root, req.query.path);
   if (!dir || !fs.existsSync(dir)) return res.status(400).json({ error: 'bad path' });
-  const { entries, truncated } = listDirectory(dir);
-  res.json({ path: path.relative(root, dir), root: path.basename(root), entries, ...(truncated ? { truncated } : {}) });
+  // Uncapped: this is the operator's own view (the cap is for file links).
+  const { entries } = listDirectory(dir);
+  res.json({ path: path.relative(root, dir), root: path.basename(root), entries });
 });
 
 // What the viewer needs to show one file: its kind, its stats, and — for the

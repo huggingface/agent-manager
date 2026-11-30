@@ -86,16 +86,18 @@ export function kindOfName(name) {
 // every extensionless file here would mean an extra open per row on a bucket.
 // The preview routes do the real detection for the one file being opened.
 //
-// At most `max` rows, folders first then by name, as before. The order is
-// decided from the names alone, so only the rows that are kept cost a stat —
-// one round trip each on a bucket. `truncated` counts the rest.
+// Folders first, then by name, as before. File links pass `max` (LIST_MAX):
+// the order is decided from the names alone, so only the rows that are kept
+// cost a stat — one round trip each on a bucket — and `truncated` counts the
+// rest. The Files pane passes no `max`: it is the operator's own view of the
+// workspace, and a cap there would hide files it has no other way to reach.
 //
 // `confine` (a real path) is for file links, which promise not to reach past
 // their root: a symlink is followed only if its real path stays under it.
 // One that leads out is listed by name as a symlink, with none of its target's
 // size, date or type.
 export const LIST_MAX = 2000;
-export function listDirectory(dir, { max = LIST_MAX, confine } = {}) {
+export function listDirectory(dir, { max = Infinity, confine } = {}) {
   const all = fs.readdirSync(dir, { withFileTypes: true });
   all.sort((a, b) => (a.isDirectory() !== b.isDirectory() ? (a.isDirectory() ? -1 : 1) : a.name.localeCompare(b.name)));
   const kept = all.length > max ? all.slice(0, max) : all;

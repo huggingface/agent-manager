@@ -86,9 +86,10 @@ leads out (or nowhere) is listed by name as a link, with none of its target's
 size, date or type, and opening it is refused. Bytes are only served for files
 (`is-directory` for a folder), listings only for folders.
 
-Large folders list their first 2,000 entries (folders first, then by name; the
-Files pane uses the same listing and the same cap). The response says how many
-more there are (`truncated`), and the view shows “N more not shown”.
+Through a file link, large folders list their first 2,000 entries (folders
+first, then by name). The response says how many more there are (`truncated`),
+and the view shows “N more not shown”. The operator's own Files pane is not
+capped: it lists every entry, so the cap never hides a file there.
 
 A file link is a convenience for reading files, not a permission boundary. Anyone
 who can open the link can already use the rest of the app, including the Files

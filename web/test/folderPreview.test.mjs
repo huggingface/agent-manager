@@ -199,19 +199,21 @@ try {
     }
     assert.equal((await get('raw', { root: 'workspace', file: 'cadence/docs/escape/secret.txt' })).status, 403);
   });
-  await check('a folder past the listing cap says how much is not shown, in a folder preview and in Files', async () => {
+  await check('a folder past the listing cap says how much is not shown in a folder preview; the Files pane lists it all', async () => {
     const { ctx, page, errors } = await open('#file=cadence%2Fbig&root=workspace');
     await tree(page, 'big').waitFor();
     await page.getByRole('status').filter({ hasText: '5 more not shown' }).waitFor();
     assert.equal(await page.getByRole('treeitem').count(), 2000);
     await page.getByText('+5 not listed').waitFor();
-    // The Files pane uses the same listing, so the same cap and the same note.
+    // The Files pane is the operator's own view: never capped, no note.
     await page.evaluate((id) => { localStorage.setItem('am-active-ref', `s:${id}`); localStorage.setItem('am-focused-id', id); }, server.ids.files);
     await page.goto(server.origin + '/');
     const pane = page.locator('.slot').filter({ has: page.getByRole('tree', { name: /^Files in / }) });
     await row(pane, 'cadence').first().dblclick();
     await row(pane, 'big').first().click();
-    await pane.getByRole('status').filter({ hasText: '5 more not shown' }).waitFor();
+    await row(pane, 'item-2004.txt').first().waitFor();
+    assert.equal(await pane.locator('.tw-name', { hasText: /^item-\d{4}\.txt$/ }).count(), 2005);
+    assert.equal(await pane.getByText(/more not shown/).count(), 0);
     assert.deepEqual(errors, []);
     await ctx.close();
   });

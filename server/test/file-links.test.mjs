@@ -126,6 +126,9 @@ try {
   assert.equal(capped.entries.at(-1).name, `f${String(LIST_MAX - 2).padStart(5, '0')}.txt`);
   const small = listDirectory(big, { max: 3 });
   assert.deepEqual([small.entries.map((e) => e.name), small.truncated], [['zz-folder', 'f00000.txt', 'f00001.txt'], LIST_MAX + 23]);
+  // The Files pane's listing (no max) is never capped: it is the operator's own view.
+  const full = listDirectory(big);
+  assert.deepEqual([full.entries.length, full.truncated], [LIST_MAX + 26, 0], 'the Files pane lists every entry');
   assert.equal((await (await get('list', { root: 'workspace', file: '.' })).json()).path, '');
   // Bytes are only ever served for files; listings only for folders.
   for (const action of ['preview', 'raw', 'download']) {
