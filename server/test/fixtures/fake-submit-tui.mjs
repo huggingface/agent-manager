@@ -88,7 +88,7 @@ process.stdin.on('data', (chunk) => {
         process.stdout.write(`\r${drawnRows > 1 ? `\x1b[${drawnRows - 1}A` : ''}\x1b[J  Trust this folder?\r\n› 1. Yes\r\n  2. No\r\n  Enter to confirm · Esc to cancel`);
         continue;
       }
-      if (m.paintMs) { shown = false; setTimeout(() => { shown = true; draw(); }, m.paintMs); } else draw();
+      if (m.paintMs) { shown = false; setTimeout(() => { shown = true; draw(); }, m.paintMs); } else { shown = true; draw(); }
       continue;
     }
     if (buf.startsWith('\x1b[200~')) { inPaste = true; pasted = ''; buf = buf.slice(6); continue; }

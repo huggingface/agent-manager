@@ -38,15 +38,43 @@ that is waiting for readiness, between retries included. (Once the text is
 typed, the re-check runs to its end, as the first 10 s window always has.) A caller with its own client timeout
 should allow about two minutes beyond the CLI's usual time to answer.
 
-### A second prompt while one is retrying
+### For agent callers: timeouts, retries and duplicates
 
-It is refused with `409 input-line-busy` ("an earlier prompt to this session is
-still being delivered (…)"), never queued for a minute and a half and never
-typed onto the same line. Once that delivery fails with `input-not-confirmed`,
-the line stays marked unsent, **even if it looks empty**: text typed into a
-woken TUI can be painted long after AM stopped watching. The mark lifts when
-someone submits the line in the pane, the session restarts, or the operator
-dismisses the failed delivery (below).
+A prompt that wakes a stopped session can take about 30 s + 96 s + 10 s
+(about 2.5 min) before it answers, which is longer than a Claude Code Bash
+tool's default 120 s. Either give the call room (`curl --max-time 200`, or a
+Bash timeout of 200000 ms), or let it be killed and retry: **a retry is safe.**
+The server keeps delivering after the client goes away, and the same prompt
+is not typed twice:
+
+- with a `requestId` (JSON body) or `X-AM-Message-Id` header, a repeat with
+  the same id is the same delivery;
+- without one, an agent caller's repeat of the exact same text to the same
+  session is treated as the same delivery.
+
+While the first is still pending, a repeat waits for it and gets its outcome.
+For `AM_PROMPT_DEDUPE_MS` (default 180000) after it landed, a repeat answers
+200 at once. Either way the answer carries `"duplicate": "pending"` or
+`"delivered"`, and nothing is typed. A delivery that **failed** is forgotten at
+once, so a retry after a failure does go through. To send the same text again
+on purpose inside the window, use a new `requestId`. The operator's reply box
+is never deduplicated.
+
+### A second prompt while one is in flight
+
+It is refused at once with `409 input-line-busy` ("an earlier prompt to this
+session is still being delivered …"). It is never queued behind a delivery
+that can take a minute and a half, and never typed onto the same line. This
+covers the first readiness wait, the first 10 s window, and every retry.
+
+Once a delivery fails with `input-not-confirmed`, the line stays marked
+unsent, **even if it looks empty**: text typed into a woken TUI can be painted
+long after AM stopped watching. The mark lifts when someone submits the line
+in the pane, when the operator has typed in the pane (for example Ctrl+U) and
+the line then reads empty, when the session restarts, or when the failed
+delivery is dismissed (below). Operator input also clears the red mark, so the
+two always agree: there is no red mark while sends are being refused for an
+unsent line nobody can see.
 
 ### Logs
 
@@ -74,10 +102,17 @@ When a delivery finally fails (`input-not-confirmed`, `input-not-submitted` or
   "from": "board-manager",
   "at": "2026-11-30T10:00:00.000Z",
   "retries": 5,
+  "typed": true,
   "summary": "Prompt from board-manager not delivered (input-not-confirmed, 5 retries): the text may be on its input line, unsent",
   "message": "<the error the request answered with>"
 }
 ```
+
+`typed` is true when the text reached the terminal before the delivery
+failed. That includes an `input-not-ready` caused by the session stopping
+during the re-check, or by an OpenCode echo that never came. The summary then
+reads "the text was typed but never confirmed; check its input line" instead
+of "nothing was typed".
 
 It is stored on the session, so it is on every session in `GET /api/sessions`,
 `/api/tree`, `/api/meta` and on every row in `GET /api/agents`. A sender can

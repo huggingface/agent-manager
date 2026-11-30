@@ -472,6 +472,16 @@ try {
   pane.ws.send(JSON.stringify({ t: 'i', d: '\x15' }));   // the operator clears the line by hand
   const cleared = await until(async () => !(await sessionOf(pane.id)).deliveryError, 3000);
   check('the operator typing in the pane clears the red mark', () => assert.ok(cleared));
+  // Review of #266: the red mark and the unsent-line refusal must agree. The
+  // operator cleared the line with Ctrl+U (no Enter): no red, so not refused.
+  setMode({});
+  await sleep(300);
+  const afterClear = await send();
+  check('and once the operator has cleared the line by hand, the next send is not refused', () => {
+    assert.equal(afterClear.status, 200, JSON.stringify(afterClear.body));
+    assert.equal(read('submitted').length, 1);
+    assert.deepEqual(read('enters'), ['with-text']);
+  });
 
   console.log('\n# a dialog drawn instead of the typed prompt');
   await fresh('fake-codex-paste-dialog');
@@ -511,6 +521,67 @@ try {
     assert.equal(read('submitted').length, 1);
     assert.deepEqual(read('enters'), ['with-text']);
     assert.ok(!read('submitted')[0].includes('second prompt'), 'the second prompt was glued on');
+  });
+
+  console.log('\n# a second prompt during the first window');
+  await fresh('fake-codex-first-window');
+  setMode({ paintMs: 2000 });
+  const inWindowP = send();
+  await sleep(600);
+  const t2 = Date.now();
+  const early = await sendText('[message from y:] too early');
+  const earlyMs = Date.now() - t2;
+  const inWindow = await inWindowP;
+  check('is refused at once (input-line-busy), not held until the first one ends', () => {
+    assert.equal(early.status, 409, `answered ${early.status}: ${JSON.stringify(early.body)}`);
+    assert.equal(early.body.code, 'input-line-busy');
+    assert.ok(earlyMs < 1000, `took ${earlyMs} ms to refuse`);
+    assert.equal(inWindow.status, 200, JSON.stringify(inWindow.body));
+    assert.equal(read('submitted').length, 1);
+  });
+
+  console.log('\n# an agent whose curl gave up sends the same prompt again');
+  await fresh('fake-codex-dupe');
+  setMode({ paintMs: 5000 });
+  const agentSend = (text, extra = {}) => post(`/api/agents/${pane.id}/prompt?from=${viewer.id}`, { text, ...extra })
+    .then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+  const firstAgentP = agentSend('status, please\nbriefly');
+  await sleep(1500);
+  const again = await agentSend('status, please\nbriefly');
+  const firstAgent = await firstAgentP;
+  const late2 = await agentSend('status, please\nbriefly');
+  check('while the first is pending, and just after it landed, the repeat is not typed again', () => {
+    assert.equal(firstAgent.status, 200, JSON.stringify(firstAgent.body));
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.duplicate, 'pending', JSON.stringify(again.body));
+    assert.equal(late2.status, 200, JSON.stringify(late2.body));
+    assert.equal(late2.body.duplicate, 'delivered', JSON.stringify(late2.body));
+    assert.equal(read('submitted').length, 1, 'the prompt was delivered more than once');
+    assert.deepEqual(read('enters'), ['with-text']);
+  });
+  setMode({});
+  const keyed = await agentSend('status, please\nbriefly', { requestId: 'a-new-request' });
+  check('a caller that names a new requestId sends it again on purpose', () => {
+    assert.equal(keyed.status, 200, JSON.stringify(keyed.body));
+    assert.equal(keyed.body.duplicate, undefined);
+    assert.equal(read('submitted').length, 1);
+  });
+
+  console.log('\n# the session stops during the re-check, after the text was typed');
+  await fresh('fake-codex-stopped-recheck');
+  setMode({ paintMs: 60000 });
+  const stoppedP = send();
+  await sleep(4500);                      // in the re-check
+  await post(`/api/sessions/${pane.id}/stop`);
+  const stopped = await stoppedP;
+  await sleep(300);
+  const stoppedMark = (await sessionOf(pane.id)).deliveryError;
+  check('the red reason says the text was typed, not "nothing was typed"', () => {
+    assert.equal(stopped.status, 409, JSON.stringify(stopped.body));
+    assert.equal(stopped.body.code, 'input-not-ready');
+    assert.equal(stoppedMark?.typed, true);
+    assert.match(stoppedMark.summary, /typed but never confirmed/);
+    assert.doesNotMatch(stoppedMark.summary, /nothing was typed/);
   });
 
   console.log('\n# a stopped session woken by the prompt, busy for longer than the readiness window');

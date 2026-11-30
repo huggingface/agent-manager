@@ -2767,6 +2767,9 @@ function notePaneInput(host, data) {
   const text = String(data == null ? '' : data);
   if (!isTypedInput(text)) return;
   host.inputSeen = true;
+  // The operator is at the line AM could not confirm (UNSENT_LINE): from now
+  // on a line that reads empty is theirs to vouch for (unsubmittedInput).
+  if (lineEmpty.get(id) === UNSENT_LINE) unsentSeen.add(id);
   if (!lineTouched.has(id)) {
     const shape = shapeNow(host);
     if (shape) lineEmpty.set(id, shape); else lineEmpty.delete(id);
@@ -2779,7 +2782,7 @@ function notePaneInput(host, data) {
 }
 
 /** Forget the line: it was submitted by us, or the pane is gone. */
-function clearPaneInput(id) { lineTouched.delete(id); lineEmpty.delete(id); }
+function clearPaneInput(id) { lineTouched.delete(id); lineEmpty.delete(id); unsentSeen.delete(id); }
 
 /**
  * What is in the way of sending, or null when the line is clear.
@@ -2820,7 +2823,11 @@ export function lineVerdict(now, empty) {
 // watching, so an empty-looking line proves nothing: the mark holds until
 // someone submits the line in the pane, the pane restarts, or the operator
 // dismisses the failed delivery (clearUnsentLine).
+// Lifted too once the operator has typed in the pane and the line then
+// reads empty (Ctrl+U, a manual clear): the same operator input that clears the
+// red deliveryError mark, so the two never disagree — no red, yet refused.
 const UNSENT_LINE = Object.freeze({ alt: false, located: false, typed: '\u0000unsent', full: '\u0000unsent' });
+const unsentSeen = new Set();   // panes the operator typed in since an UNSENT_LINE
 export function clearUnsentLine(id) {
   if (lineEmpty.get(id) === UNSENT_LINE) clearPaneInput(id);
 }
@@ -2830,7 +2837,11 @@ export function unsubmittedInput(id) {
   if (!host) { clearPaneInput(id); return null; }
   if (!lineTouched.has(id)) return null;
   if (lineEmpty.get(id) === UNSENT_LINE) {
-    return lineVerdict(shapeNow(host), UNSENT_LINE) || 'an earlier prompt AM typed but could not confirm, which may still appear';
+    const shape = shapeNow(host);
+    const verdict = lineVerdict(shape, UNSENT_LINE);
+    // Positively empty, after the operator worked the line: clear.
+    if (!verdict && shape && unsentSeen.has(id)) { clearPaneInput(id); return null; }
+    return verdict || 'an earlier prompt AM typed but could not confirm, which may still appear';
   }
   const verdict = lineVerdict(shapeNow(host), lineEmpty.get(id));
   if (!verdict) lineTouched.delete(id);
@@ -2846,13 +2857,21 @@ export async function sendInput(id, text, opts = {}) {
   const ours = () => !opts.runId || (hosts.get(id) === host && host.runId === opts.runId && !stopping.has(id));
   if (!ours()) throw new ApiError(409, 'input-not-ready', 'session was restarted since this input was meant for it');
   refuseWhileRetrying(id);
-  // Sends are serialised per pane: two at once would interleave their text on
-  // one line as surely as a keystroke would.
+  // One delivery at a time per pane: two at once would interleave their text
+  // on one line as surely as a keystroke would. A second one is refused at
+  // once rather than queued: the first can take its whole cool-off schedule
+  // (up to ~106 s) to land or fail, and a caller left waiting that long
+  // retries — the duplicate this exists to prevent.
+  if (host.sendInFlight) {
+    throw new ApiError(409, 'input-line-busy',
+      'an earlier prompt to this session is still being delivered, and sending now could put both on one line. Try again once that delivery has finished.');
+  }
+  host.sendInFlight = true;
   const previous = host.sendChain || Promise.resolve();
   let done;
   host.sendChain = new Promise((resolve) => { done = resolve; });
   try { await previous; } catch {}
-  if (!ours()) { done(); throw new ApiError(409, 'input-not-ready', 'session was restarted since this input was meant for it'); }
+  if (!ours()) { host.sendInFlight = false; done(); throw new ApiError(409, 'input-not-ready', 'session was restarted since this input was meant for it'); }
   host.sending = true;
   host.heldInput = [];
   try {
@@ -2873,6 +2892,7 @@ export async function sendInput(id, text, opts = {}) {
       notePaneInput(host, chunk);
       try { host.pty.write(chunk); } catch {}
     }
+    host.sendInFlight = false;
     done();
   }
 }
@@ -2920,7 +2940,7 @@ async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
     let attempt = 0;
     let echoed = false;
     while (Date.now() < deadline && !echoed) {
-      if (hosts.get(id) !== host) throw new ApiError(409, 'input-not-ready', 'session stopped while waiting for input acknowledgement');
+      if (hosts.get(id) !== host) throw new ApiError(409, 'input-not-ready', 'session stopped while waiting for input acknowledgement', { typed: attempt > 0 });
       if (attempt++) {
         host.pty.write('\x15'); // clear any attempt accepted too late to paint
         await new Promise((r) => setTimeout(r, 100));
@@ -2931,7 +2951,7 @@ async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
       host.pty.write(payload);
       const attemptDeadline = Math.min(deadline, Date.now() + 1200);
       while (Date.now() < attemptDeadline) {
-        if (hosts.get(id) !== host) throw new ApiError(409, 'input-not-ready', 'session stopped while waiting for input acknowledgement');
+        if (hosts.get(id) !== host) throw new ApiError(409, 'input-not-ready', 'session stopped while waiting for input acknowledgement', { typed: true });
         let screen = '';
         try { screen = host.vt.getVisibleText(); } catch {}
         echoed = host.outputSeq > beforeOutput && screen !== beforeScreen
@@ -2940,7 +2960,8 @@ async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
         await new Promise((r) => setTimeout(r, 50));
       }
     }
-    if (!echoed) throw new ApiError(409, 'input-not-ready', 'session did not acknowledge the input before the timeout — prompt was not submitted');
+    // Typed (each attempt cleared with Ctrl+U before the next), never echoed.
+    if (!echoed) throw new ApiError(409, 'input-not-ready', 'session did not acknowledge the input before the timeout — prompt was not submitted', { typed: true });
     host.inputEchoed = true;
   } else {
     host.pty.write(payload);
@@ -2997,7 +3018,9 @@ async function submitConfirmed(host, id, confirm, text) {
   const until = async (test, ms) => {
     const deadline = Date.now() + ms;
     for (;;) {
-      if (hosts.get(id) !== host) throw new ApiError(409, 'input-not-ready', 'session stopped while its prompt was being submitted');
+      // The text is already in the pty: say so, so the red reason does not read
+      // "nothing was typed" (markDeliveryFailed).
+      if (hosts.get(id) !== host) throw new ApiError(409, 'input-not-ready', 'session stopped while its prompt was being submitted', { typed: true });
       if (test(look())) return true;
       if (Date.now() >= deadline) return false;
       await new Promise((r) => setTimeout(r, 50));

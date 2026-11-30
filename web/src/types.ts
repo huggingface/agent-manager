@@ -12,6 +12,8 @@ export interface DeliveryError {
   from: string;
   at: string;
   retries: number;
+  /** The text was typed before it failed (it may be on the input line). */
+  typed?: boolean;
   /** "Prompt from x not delivered (code, N retries): …" */
   summary: string;
   message: string;

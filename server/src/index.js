@@ -838,7 +838,54 @@ const operatorName = () => process.env.SPACE_AUTHOR_NAME || process.env.AM_USER 
  * agent-to-agent API) go through here, which is what makes remote agents
  * reachable from everywhere the local ones are without duplicating either path.
  */
-async function deliver(session, { text, attachments = [] }, from, { signal = null, agentSourceId = null, requestId = null, runId = null } = {}) {
+async function deliver(session, { text, attachments = [] }, from, { signal = null, agentSourceId = null, requestId = null, runId = null, outcome = null } = {}) {
+  // The same prompt again while it is still being delivered, or just after it
+  // landed, is answered from that delivery instead of being typed twice
+  // (deliveryKey). The case: a woken session can take 30 s + the 96 s
+  // cool-off + 10 s, longer than an agent's Bash tool waits for its curl; the
+  // curl is killed, the server delivers anyway, and the agent's retry would
+  // otherwise arrive as a second copy.
+  const key = deliveryKey(session, text, attachments, agentSourceId, requestId);
+  if (key) {
+    const now = Date.now();
+    for (const [k, v] of recentDeliveries) if (v.deliveredAt && now - v.deliveredAt > PROMPT_DEDUPE_MS) recentDeliveries.delete(k);
+    const seen = recentDeliveries.get(key);
+    if (seen) {
+      const state = seen.deliveredAt ? 'delivered' : 'pending';
+      console.warn(`[input] ${session.id}: duplicate prompt from ${from || 'the operator'} (${state}); not typed again`);
+      if (outcome) outcome.duplicate = state;
+      return seen.promise;
+    }
+    const entry = { deliveredAt: 0, promise: null };
+    entry.promise = deliverOnce(session, { text, attachments }, from, { signal, agentSourceId, requestId, runId });
+    recentDeliveries.set(key, entry);
+    entry.promise.then(() => { entry.deliveredAt = Date.now(); }, () => { if (recentDeliveries.get(key) === entry) recentDeliveries.delete(key); });
+    return entry.promise;
+  }
+  return deliverOnce(session, { text, attachments }, from, { signal, agentSourceId, requestId, runId });
+}
+
+// How long a delivered prompt is remembered for deduplication (deliver()).
+const PROMPT_DEDUPE_MS = Number(process.env.AM_PROMPT_DEDUPE_MS || 180000);
+const recentDeliveries = new Map();   // key -> { promise, deliveredAt (0 while pending) }
+/**
+ * What makes two deliveries the same one: the caller's own `requestId` (JSON
+ * body or X-AM-Message-Id) when it sends one, else — for an agent caller only —
+ * sender + exact text (+ attachments). The operator's reply box gets none: a
+ * person repeating a line means it. A failed delivery is forgotten at once, so
+ * a retry after a failure does go through. Shared Codex sessions keep their own
+ * requestId contract (codexInput).
+ */
+function deliveryKey(session, text, attachments, agentSourceId, requestId) {
+  if (sessionRuntime.shared(session)) return null;
+  if (requestId) return `${session.id}\0id\0${requestId}`;
+  if (!agentSourceId) return null;
+  const hash = crypto.createHash('sha256').update(String(text)).update('\0')
+    .update(attachments.map((a) => a.id).join(',')).digest('hex');
+  return `${session.id}\0${agentSourceId}\0${hash}`;
+}
+
+async function deliverOnce(session, { text, attachments = [] }, from, { signal = null, agentSourceId = null, requestId = null, runId = null } = {}) {
   // The privacy lock cancels admitted-but-uncommitted work: every effect below
   // is preceded by this check, so a prompt that was still waiting for its agent
   // to become ready is dropped when the lock lands — not typed a moment later
@@ -874,6 +921,9 @@ const DELIVERY_FAILURES = {
   'input-not-submitted': 'the text is on its input line, unsent',
   'input-not-ready': 'nothing was typed',
 };
+// The same codes after the text was already typed (error.data.typed): a
+// restart during the re-check, or an OpenCode echo that never came.
+const TYPED_FAILURE = 'the text was typed but never confirmed; check its input line';
 function markDeliveryFailed(id, from, error) {
   if (!store.get(id)) return;
   const retries = Number.isInteger(error?.data?.retries) ? error.data.retries : 0;
@@ -883,7 +933,8 @@ function markDeliveryFailed(id, from, error) {
     from: sender,
     at: new Date().toISOString(),
     retries,
-    summary: `Prompt from ${sender} not delivered (${error.code}${retries ? `, ${retries} ${retries === 1 ? 'retry' : 'retries'}` : ''}): ${DELIVERY_FAILURES[error.code]}`,
+    typed: !!error?.data?.typed || error.code !== 'input-not-ready',
+    summary: `Prompt from ${sender} not delivered (${error.code}${retries ? `, ${retries} ${retries === 1 ? 'retry' : 'retries'}` : ''}): ${error?.data?.typed ? TYPED_FAILURE : DELIVERY_FAILURES[error.code]}`,
     message: String(error.message || ''),
   };
   console.warn(`[input] ${id}: delivery failed — ${deliveryError.summary}`);
@@ -933,16 +984,19 @@ async function deliverInner(session, { text, attachments }, from, { cancelled, s
   if (started) {
     // Stop waiting the moment the lock lands rather than at readiness.
     const aborted = new Promise((resolve) => { if (signal.aborted) resolve(false); else signal.addEventListener('abort', () => resolve(false), { once: true }); });
-    let ready = await Promise.race([waitForInputReady(session.id), aborted]);
-    cancelled();
+    // Pending from the first wait on: another prompt meanwhile is refused
+    // (input-line-busy) rather than typed into a pane that is not ready.
+    beginDeliveryRetry(session.id, 'waiting for it to become ready for input');
+    let ready = false;
     // Nothing has been typed yet, so the whole delivery can simply be retried
     // (input-not-ready): wait for readiness again, up to each cool-off entry
     // longer — a resume on a busy box can take well over the first window —
-    // then type and confirm as usual. Another prompt to this session meanwhile
-    // is refused (input-line-busy), not stacked behind this one.
+    // then type and confirm as usual.
     const schedule = PROMPT_RETRY_SCHEDULE_MS;
     const t0 = Date.now();
     try {
+      ready = await Promise.race([waitForInputReady(session.id), aborted]);
+      cancelled();
       for (let n = 0; !ready && n < schedule.length; n++) {
         const tag = `retry ${n + 1}/${schedule.length}`;
         beginDeliveryRetry(session.id, `waiting for it to become ready for input, ${tag}`);
@@ -1000,9 +1054,11 @@ api.post('/api/sessions/:id/input', async (req, res) => {
       const result = await sessionRuntime.send(s, {text: prompt, attachments, requestId: req.body.requestId}, {signal: res.locals.lockSignal});
       touchInput(s.id); return res.json(result);
     }
-    const started = await deliver(s, { text, attachments }, undefined, { signal: res.locals.lockSignal });
+    const outcome = {};
+    const started = await deliver(s, { text, attachments }, undefined,
+      { signal: res.locals.lockSignal, requestId: req.body?.requestId ?? req.headers['x-am-message-id'], outcome });
     touchInput(s.id);
-    res.json({ ok: true, started });
+    res.json({ ok: true, started, ...(outcome.duplicate ? { duplicate: outcome.duplicate } : {}) });
   } catch (e) {
     throw e;
   }
@@ -1431,9 +1487,13 @@ api.post('/api/agents/:id/prompt', promptBody, async (req, res) => {
       const delegation=await delegations.create(from.session.id,s.id,{requestId,text});
       return res.status(202).json({ok:true,id:s.id,name:s.name,completionSubscribed:true,delegation});
     }
+    const outcome = {};
     const delivered = await deliver(s, {text: shared ? text : `[message from ${from.session.name}:] ${text}`}, from.session.name,
-      {signal:res.locals.lockSignal, agentSourceId:from.session.id, requestId});
-    res.json({ok:true, id:s.id, name:s.name, completionSubscribed:false, ...(shared ? {...delivered, started:false} : {started:delivered})});
+      {signal:res.locals.lockSignal, agentSourceId:from.session.id, requestId, outcome});
+    // `duplicate`: this prompt was already pending or delivered (deliver's
+    // deduplication); it was not typed again.
+    res.json({ok:true, id:s.id, name:s.name, completionSubscribed:false, ...(shared ? {...delivered, started:false} : {started:delivered}),
+      ...(outcome.duplicate ? {duplicate:outcome.duplicate} : {})});
   } catch (e) {
     throw e;
   }
@@ -2636,7 +2696,13 @@ work, not the state.
 ### Send an ordinary message
 
 Use the same endpoint with \`{"requestId":"a saved UUID","text":"message"}\`.
-This sends a message without a completion subscription. Shared Codex receivers
+This sends a message without a completion subscription. Delivery to a stopped
+session waits for it to wake and can take about 2.5 minutes: give curl
+\`--max-time 200\` (or a longer Bash timeout). A retry after a timeout is
+safe: a repeat of a pending or just-delivered prompt (same requestId, or same
+text from you to the same session) is not typed twice, and answers
+\`"duplicate":"pending"\` or \`"delivered"\`. A 409 \`input-line-busy\` means
+another prompt to that session is in flight: wait and retry. Shared Codex receivers
 require a request ID; keep it stable on retries. A successful response with
 \`completionSubscribed:false\` is explicit about this distinction. Do not infer
 subscription from \`from\`, successful resolve, or a successful prompt response.
