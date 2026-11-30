@@ -270,6 +270,19 @@ export function readAgySteps(dbPath, prev = null) {
   } finally { try { db.close(); } catch {} }
 }
 
+/** One step by its index, decoded, or null when the conversation has no such
+ *  step. A primary-key lookup: what serving one image of a large conversation
+ *  costs, instead of reading every step. Throws like readAgySteps. */
+export function readAgyStep(dbPath, idx) {
+  if (!DatabaseSync) { const e = new Error('node:sqlite unavailable'); e.code = 'unsupported-harness'; throw e; }
+  const { db, stable } = openAgy(dbPath);
+  try {
+    const row = db.prepare('select idx, step_type, status, step_payload from steps where idx = ?').get(idx);
+    if (!stable()) throw changedDuringRead();
+    return row ? decodeStep(row) : null;
+  } finally { try { db.close(); } catch {} }
+}
+
 // The folder a conversation runs in, from the first prompt step that names it.
 // It never changes, so it is remembered per file once found.
 // A conversation with no prompt yet is looked at again only once it changes.

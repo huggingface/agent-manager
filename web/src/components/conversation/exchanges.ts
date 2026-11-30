@@ -128,7 +128,7 @@ export type Step =
   | { kind: 'dispatch'; call: TraceBlock; failed: boolean; blocks: TraceBlock[] }
   | { kind: 'note'; text: string; more?: number; src?: string }
   | { kind: 'shell'; command: string; out: string; failed: boolean; src?: string }
-  | { kind: 'image'; src: string; from?: string }
+  | { kind: 'image'; src: string; from?: string; width?: number; height?: number }
   | { kind: 'compact'; text: string; src?: string };
 
 /**
@@ -365,7 +365,7 @@ export function stepsOf(turns: TraceTurn[], dispatched?: (call: TraceBlock) => b
       } else if (b.type === 'compaction') {
         out.push({ kind: 'compact', text: b.text, src });
       } else if (b.type === 'image') {
-        out.push({ kind: 'image', src: b.src, from: src });
+        out.push({ ...b, kind: 'image', from: src });
       } else if (b.type === 'text' && b.text.trim()) {
         out.push({ kind: 'note', text: b.text, more: b.more, src });
       }
