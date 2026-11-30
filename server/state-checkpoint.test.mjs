@@ -585,6 +585,20 @@ try {
     check('prune never follows a symlink, at the top or inside a junk tree',
       fs.readFileSync(path.join(outside, 'precious.txt'), 'utf8') === 'keep me'
         && fs.lstatSync(path.join(e.CODEX_DURABLE, 'cache')).isSymbolicLink(), out);
+    // An intermediate symlink (e.g. skills/ -> outside) must not cause prune to
+    // delete outside/synced/** either.
+    {
+      const { r: rs, e: es } = fresh('prune-symlink-parent');
+      const outsideSkills = path.join(rs, 'outside-skills');
+      put(path.join(outsideSkills, 'synced/precious.txt'), 'keep me');
+      fs.mkdirSync(es.CLAUDE_DURABLE, { recursive: true });
+      fs.symlinkSync(outsideSkills, path.join(es.CLAUDE_DURABLE, 'skills'));
+      const symOut = execFileSync('sh', [script, 'prune'], { env: es, encoding: 'utf8' });
+      check('prune never follows a symlink in an intermediate path component',
+        fs.readFileSync(path.join(outsideSkills, 'synced/precious.txt'), 'utf8') === 'keep me'
+          && fs.lstatSync(path.join(es.CLAUDE_DURABLE, 'skills')).isSymbolicLink(), symOut);
+      fs.rmSync(rs, { recursive: true, force: true });
+    }
     const left = fs.readdirSync(path.join(e.CLAUDE_DURABLE, 'backups')).filter((n) => n.startsWith('.claude.json.backup.')).sort();
     check('prune keeps the newest five Claude config backups',
       JSON.stringify(left) === JSON.stringify(stamps.slice(-5).map((s) => `.claude.json.backup.${s}`)), left.join(','));
@@ -718,6 +732,7 @@ try {
     put(path.join(e.CODEX_DURABLE, 'mcp-oauth-locks/4242'), 'pid');
     put(path.join(e.CODEX_DURABLE, 'logs_1.db'), 'not restored');
     put(path.join(e.CLAUDE_DURABLE, 'skills/synced/org_acct/xlsx/SKILL.md'), 'cached');
+    put(path.join(e.CLAUDE_DURABLE, 'skills/open-pr/SKILL.md'), 'mine');
     put(path.join(e.FX_DURABLE, 'sessions/s1/events.jsonl'), '{}\n');
     put(path.join(e.FX_DURABLE, 'sessions/s1/session.lock'), 'pid');
     put(path.join(e.GEMINI_DURABLE, 'settings.json'), '{}');
@@ -764,9 +779,14 @@ try {
     check('API: restored files keep the bucket\'s mtimes',
       Math.abs(fs.statSync(path.join(f.e.CLAUDE_CONFIG_DIR, 'projects/p0/s.jsonl')).mtimeMs / 1000 - old) < 1.5);
     const downloads = log.split('\n').filter((l) => l.startsWith('download '));
-    check('API: #180\'s discards are not downloaded (Codex *.db, mcp-oauth-locks, fx locks; Claude skills/synced, old backups)',
-      !downloads.some((l) => /logs_1\.db|mcp-oauth-locks|session\.lock|skills\/synced/.test(l))
+    check('API: #180\'s discards are not downloaded (Codex *.db, mcp-oauth-locks, fx locks; old backups)',
+      !downloads.some((l) => /logs_1\.db|mcp-oauth-locks|session\.lock/.test(l))
         && downloads.filter((l) => /backups\//.test(l)).length === 5, downloads.join(' | '));
+    check('API: Claude skills/synced/ is not downloaded; the user\'s own skills are',
+      !downloads.some((l) => /skills\/synced/.test(l))
+        && !fs.existsSync(path.join(f.e.CLAUDE_CONFIG_DIR, 'skills/synced'))
+        && downloads.some((l) => /skills\/open-pr\/SKILL\.md/.test(l))
+        && fs.existsSync(path.join(f.e.CLAUDE_CONFIG_DIR, 'skills/open-pr/SKILL.md')), downloads.join(' | '));
     check('API: the mirror is gone afterwards', !fs.existsSync(path.join(f.e.AM_LOCAL, 'agent-state-mirror')));
     fs.rmSync(f.r, { recursive: true, force: true });
   }

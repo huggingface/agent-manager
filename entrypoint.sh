@@ -243,10 +243,11 @@ if [ "$AM_DURABLE_HOME" != "$HOME" ] && [ -s "$SKILLS_MANIFEST" ] && command -v 
   fi
 fi
 
-# Junk an older version checkpointed (Codex tmp/plugin cache, old Claude config
-# backups) is excluded from every restore now, but still costs bucket space and
-# listing time. Remove it in the background: the app does not wait for it, and
-# it deletes only paths no restore reads and no checkpoint writes.
+# Junk an older version checkpointed (Codex tmp/plugin cache, Claude's
+# skills/synced/ cache, old Claude config backups) is excluded from every restore
+# now, but still costs bucket space and listing time. Remove it in the
+# background: the app does not wait for it, and it deletes only paths no restore
+# reads and no checkpoint writes.
 # In its own process group (setsid), so stop_prune below can stop it and its
 # rm workers together; -w keeps $! meaningful even if setsid has to fork.
 AGENT_STATE_LOG_PREFIX='[boot] ' setsid -w sh "$AGENT_STATE_SCRIPT" prune &
