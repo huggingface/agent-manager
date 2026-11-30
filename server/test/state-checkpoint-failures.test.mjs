@@ -24,10 +24,11 @@ const { readCheckpointHealth, WARN_AFTER_MS } = await import('../src/checkpoint-
 const isRoot = process.getuid?.() === 0; // root reads a chmod 000 file
 
 let n = 0;
-function world(extra = {}) {
+function world(extra = {}, { localBase = null } = {}) {
   const root = path.join(base, `w${++n}`);
   const data = path.join(root, 'durable');
-  const local = path.join(root, 'local');
+  // localBase: AM_LOCAL on another filesystem than DATA_DIR, as in the Space.
+  const local = localBase ? path.join(localBase, `w${n}`) : path.join(root, 'local');
   const env = {
     PATH: process.env.PATH, LANG: 'C.UTF-8', TMPDIR: path.join(root, 'tmp'),
     HOME: path.join(root, 'home'),
@@ -480,4 +481,140 @@ test("rsync's leftover .~tmp~ directories are never restored, and the prune remo
   assert.equal(w.run('prune').status, 0);
   assert.equal(tmpDirs(durable), '');
   assert.equal(read(path.join(durable, 'sessions/1.json')), '{}\n');
+});
+
+// The bucket mount refuses to create any name starting with `._` (EACCES), and
+// rsync's default temporary is `.<name>.XXXXXX` beside the target: every
+// `_`-prefixed file failed with exit 23. Every rsync that writes onto DATA_DIR
+// now keeps its temporaries in a --temp-dir on local disk (with --delay-updates,
+// which keeps the copy atomic once the rename crosses filesystems).
+//
+// There is no bucket mount here, so the refusal is emulated: an `rsync` first
+// on PATH records its argv, runs the real one slowed down (--bwlimit), and
+// meanwhile polls DATA_DIR for any `._*` name — each one it sees is a create the
+// mount would have refused — and for the target's size, which must only ever be
+// the old file's or the new one's. AM_LOCAL is put on /dev/shm when that is
+// another filesystem, so the cross-filesystem rename (EXDEV) path is the one
+// exercised, as in the Space.
+function rsyncSpy(w) {
+  const real = spawnSync('sh', ['-c', 'command -v rsync'], { encoding: 'utf8' }).stdout.trim();
+  const bin = path.join(w.root, 'bin');
+  const spy = {
+    argv: path.join(w.root, 'rsync.argv'),
+    refused: path.join(w.root, 'rsync.refused'),
+    sizes: path.join(w.root, 'rsync.sizes'),
+  };
+  put(path.join(bin, 'rsync'), `#!/bin/sh
+printf '%s\\037' "$@" >> '${spy.argv}'; echo >> '${spy.argv}'
+( while :; do
+    find '${w.data}' -name '._*' >> '${spy.refused}' 2>/dev/null
+    [ -n "$SPY_TARGET" ] && { stat -c %s "$SPY_TARGET" 2>/dev/null || echo absent; } >> '${spy.sizes}'
+    sleep 0.005
+  done ) &
+p=$!
+'${real}' --bwlimit="\${SPY_BWLIMIT:-4000}" "$@"; rc=$?
+kill $p 2>/dev/null; wait $p 2>/dev/null
+exit $rc
+`);
+  fs.chmodSync(path.join(bin, 'rsync'), 0o755);
+  Object.assign(w.env, { PATH: `${bin}:${w.env.PATH}` });
+  spy.calls = () => (read(spy.argv) || '').split('\n').filter(Boolean).map((l) => l.split('\x1f').slice(0, -1));
+  // The calls whose destination (last argument) is in DATA_DIR.
+  spy.writes = () => spy.calls().filter((a) => a.at(-1).startsWith(w.data + path.sep));
+  spy.seen = () => [...new Set((read(spy.refused) || '').split('\n').filter(Boolean))];
+  return spy;
+}
+const otherFs = (() => {
+  try { return fs.statSync('/dev/shm').dev !== fs.statSync(os.tmpdir()).dev ? '/dev/shm' : null; } catch { return null; }
+})();
+function localBase() {
+  if (!otherFs) return null;
+  const d = fs.mkdtempSync(path.join(otherFs, 'am-ckpt-local-'));
+  process.on('exit', () => fs.rmSync(d, { recursive: true, force: true }));
+  return d;
+}
+const noise = (bytes) => spawnSync('head', ['-c', String(bytes), '/dev/urandom']).stdout;
+const tempDirOf = (argv) => argv.find((a) => a.startsWith('--temp-dir='))?.slice('--temp-dir='.length);
+
+test('the spy sees the `._` temporary an rsync without --temp-dir creates (the emulation is real)', () => {
+  const w = world();
+  const spy = rsyncSpy(w);
+  put(path.join(w.root, 'src/pkg/__init__.py'), noise(2_000_000));
+  fs.mkdirSync(w.data, { recursive: true });
+  const r = spawnSync('rsync', ['-a', '--delay-updates', `${w.root}/src/`, `${w.data}/`], { env: w.env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(spy.seen().some((p) => /\/pkg\/\.__init__\.py\.[A-Za-z0-9]{6}$/.test(p)), `saw: ${spy.seen()}`);
+});
+
+test('`_`-prefixed files in the claude and codex trees checkpoint with no `._` name in DATA_DIR', () => {
+  const w = world({}, { localBase: localBase() });
+  const spy = rsyncSpy(w);
+  const claude = w.env.CLAUDE_CONFIG_DIR, codex = w.env.CODEX_HOME;
+  const big = noise(1_500_000);
+  put(path.join(claude, 'plugins/marketplaces/m/tool/__init__.py'), big);
+  put(path.join(claude, 'plugins/marketplaces/m/_config.yml'), 'title: claude\n');
+  put(path.join(claude, 'skills/synced/s/__init__.py'), 'synced, never checkpointed\n');
+  put(path.join(claude, 'projects/p/session.jsonl'), '{}\n');
+  put(path.join(codex, 'skills/k/pkg/__init__.py'), big);
+  put(path.join(codex, 'skills/k/_config.yml'), 'title: codex\n');
+  // The two SQLite paths write onto DATA_DIR as well.
+  fs.mkdirSync(w.env.OPENCODE_LIVE, { recursive: true });
+  spawnSync('sqlite3', [path.join(w.env.OPENCODE_LIVE, 'opencode.db'), 'create table t(x); insert into t values (1);']);
+  fs.mkdirSync(path.join(w.env.ANTIGRAVITY_LIVE, 'antigravity-cli'), { recursive: true });
+  spawnSync('sqlite3', [path.join(w.env.ANTIGRAVITY_LIVE, 'antigravity-cli/_state.db'), 'create table t(x); insert into t values (1);']);
+
+  const r = w.run('checkpoint');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(spy.seen(), [], 'a `._` name was created in DATA_DIR: the bucket would refuse it');
+
+  const cd = w.env.CLAUDE_DURABLE, xd = w.env.CODEX_DURABLE;
+  assert.ok(fs.readFileSync(path.join(cd, 'plugins/marketplaces/m/tool/__init__.py')).equals(big));
+  assert.equal(read(path.join(cd, 'plugins/marketplaces/m/_config.yml')), 'title: claude\n');
+  assert.equal(read(path.join(cd, 'projects/p/session.jsonl')), '{}\n');
+  assert.equal(read(path.join(cd, 'skills/synced/s/__init__.py')), null, "#264's exclusion holds");
+  assert.ok(fs.readFileSync(path.join(xd, 'skills/k/pkg/__init__.py')).equals(big));
+  assert.equal(read(path.join(xd, 'skills/k/_config.yml')), 'title: codex\n');
+  assert.ok(fs.existsSync(path.join(w.env.OPENCODE_DURABLE, 'checkpoints/opencode.db')));
+  assert.ok(fs.existsSync(path.join(w.env.ANTIGRAVITY_DURABLE, 'antigravity-cli/_state.db')));
+  assert.equal(tmpDirs(w.data), '', 'no .~tmp~ is left behind');
+  assert.equal(w.status('claude').failures, '0');
+  assert.equal(w.status('codex').failures, '0');
+
+  // Every rsync that wrote onto DATA_DIR (the log copy aside: a fixed name
+  // with no `_`) had --delay-updates and a --temp-dir on local disk that
+  // existed for it, and none of those directories outlives the pass.
+  const writes = spy.writes().filter((a) => !a.at(-1).startsWith(path.dirname(w.logFile) + path.sep + 'agent-state.log'));
+  for (const key of ['state/claude/', 'state/codex/', 'checkpoints/opencode.db', '_state.db']) {
+    assert.ok(writes.some((a) => a.at(-1).includes(key)), `no rsync to ${key}: ${JSON.stringify(writes)}`);
+  }
+  for (const argv of writes) {
+    const tmp = tempDirOf(argv);
+    assert.ok(argv.includes('--delay-updates'), `no --delay-updates: ${argv.join(' ')}`);
+    assert.ok(tmp && tmp.startsWith(w.local + path.sep), `--temp-dir not on local disk: ${argv.join(' ')}`);
+    assert.equal(fs.existsSync(tmp), false, `${tmp} outlived the pass`);
+  }
+});
+
+test('with the temporary on local disk, the durable file is replaced atomically (--delay-updates)', () => {
+  const w = world({}, { localBase: localBase() });
+  const spy = rsyncSpy(w);
+  const rel = 'plugins/marketplaces/m/tool/__init__.py';
+  const target = path.join(w.env.CLAUDE_DURABLE, rel);
+  const old = 'old\n', fresh = noise(3_000_000);
+  put(path.join(w.env.CLAUDE_CONFIG_DIR, rel), old);
+  assert.equal(w.run('checkpoint').status, 0);
+  assert.equal(read(target), old);
+
+  put(path.join(w.env.CLAUDE_CONFIG_DIR, rel), fresh);
+  Object.assign(w.env, { SPY_TARGET: target, SPY_BWLIMIT: '3000' });
+  const r = w.run('checkpoint');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.readFileSync(target).equals(fresh));
+  const sizes = (read(spy.sizes) || '').split('\n').filter(Boolean);
+  assert.ok(sizes.length > 20, `the copy was too quick to watch (${sizes.length} samples)`);
+  const odd = sizes.filter((s) => s !== String(old.length) && s !== String(fresh.length));
+  assert.deepEqual([...new Set(odd)], [], 'the target was seen partly written');
+  assert.ok(sizes.includes(String(old.length)), 'the old file stayed in place while the new one was copied');
+  assert.deepEqual(spy.seen(), []);
+  assert.equal(tmpDirs(w.data), '');
 });
