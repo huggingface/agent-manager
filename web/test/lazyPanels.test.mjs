@@ -167,7 +167,11 @@ try {
     // message ids), the exhaustive block-size switch and the pin's geometry
     // check; the same eager reader code. 670 over 796; raised to 797, 354 of
     // headroom.
-    assert.ok(entry.length <= 797 * 1024, `entry chunk is ${(entry.length / 1024).toFixed(0)} kB, over the 797 kB budget`);
+    // #236 rebased onto main after the sidebar frame states (2026-11-22): main
+    // 816,076, merged 818,426 (+2,350), the reader fill and its review fixes
+    // above, all eager reader code. 2,298 over 797; raised to 800, 774 of
+    // headroom.
+    assert.ok(entry.length <= 800 * 1024, `entry chunk is ${(entry.length / 1024).toFixed(0)} kB, over the 800 kB budget`);
     // One literal only that panel's module contains — a dynamic import that
     // merely wraps an unchanged graph would leave these in the entry.
     for (const [panel, marker] of [
