@@ -2562,9 +2562,11 @@ tell you what actually happened.
 
 ### Check harness usage and quota
 The same API exposes usage from harness logs on this Space. Claude and Codex
-include their latest 5-hour and weekly quota snapshots. Antigravity, OpenCode,
-pi, Hermes, and OpenClaw expose tokens and estimated model cost without a local
-plan quota:
+include their latest 5-hour and weekly quota snapshots. OpenCode, pi, Hermes, and
+OpenClaw expose tokens and estimated model cost; they have no single quota
+because sessions may use different providers. Antigravity exposes tokens and
+estimated cost, with no per-model quota recorded in its local logs (when
+\`unpricedModels\` is non-empty, estimated cost is a lower bound):
 
 \`\`\`sh
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=claude" | jq .providers.claude
