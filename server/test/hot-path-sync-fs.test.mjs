@@ -68,10 +68,20 @@ const TAIL_MS = 6000;
 // One line per offender.
 const KNOWN = [
   // A3: sessions.js persist() from touchInput, on the first keystroke of each
-  // minute per session (#235 step 5): once in 41 keystrokes.
-  ['ws:i', 'writeFileSync', 'sessions.json.tmp', 1],
-  ['ws:i', 'renameSync', 'sessions.json.tmp', 1],
+  // minute per session (#235 step 5): once in 41 keystrokes. Since #253 it is
+  // an atomic write: a uniquely named leading-dot temp file (pid and uuid,
+  // normalized to <pid>-<uuid> by tmpName below), written and fsynced, renamed
+  // over sessions.json, then the directory is opened and fsynced.
+  ['ws:i', 'openSync', '.sessions.json.<pid>-<uuid>.tmp', 1],
+  ['ws:i', 'writeFileSync', 'fd', 1],
+  ['ws:i', 'fsyncSync', 'fd', 2],
+  ['ws:i', 'closeSync', 'fd', 2],
+  ['ws:i', 'renameSync', '.sessions.json.<pid>-<uuid>.tmp', 1],
+  ['ws:i', 'openSync', '.', 1],
 ];
+// Atomic writes (#253) name their temp file .<name>.<pid>-<uuid>.tmp; one line
+// per file, not per write.
+const tmpName = (file) => file.replace(/\.\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/, '.<pid>-<uuid>.tmp');
 // What the server's periodic timers may do during the window, with the most
 // calls each can make in it. Optional: whether a 30 s timer fires inside the
 // window depends on the machine.
@@ -188,7 +198,11 @@ try {
   ws.send(JSON.stringify({ t: 'i', d: '\u0015' })); // ^U: clear the line again
   await sleep(TAIL_MS);
   const report = await ask('fakefs-report');
-  const busy = report.sync;
+  const busy = [...report.sync.reduce((m, x) => {
+    const row = { ...x, file: tmpName(x.file) }, k = key(row);
+    if (m.has(k)) m.get(k).n += x.n; else m.set(k, row);
+    return m;
+  }, new Map()).values()];
   if (observed.reads === reads) fail('the polls never refreshed the bound row\'s status, so the status path was not measured');
   if (observed.refused.length) fail(`a poll asked the observer for more than a read: ${observed.refused.join(', ')}`);
 
