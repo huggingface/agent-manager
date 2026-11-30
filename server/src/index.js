@@ -38,7 +38,7 @@ import * as crons from './crons.js';
 import { ensureClaudeDialogDefaults, trustWorkspacesRoot } from './first-run.js';
 import {
   attach, agentInfo, deriveState, stop, stopAll, ensureRunning, sendInput, pasteInput, isRunning,
-  waitForInputReady, runIdOf, capturePane, ghosttyReady, ghosttyError, startedAt, restart as restartSession,
+  waitForInputReady, INPUT_READY_TIMEOUT_MS, PROMPT_RETRY_SCHEDULE_MS, beginDeliveryRetry, endDeliveryRetry, clearUnsentLine, runIdOf, capturePane, ghosttyReady, ghosttyError, startedAt, restart as restartSession,
   installClaudeRepinHook, installOpencodeRepinPlugin,
 } from './runner.js';
 
@@ -637,6 +637,7 @@ configureCliUpdate({
     const s = store.get(id);
     if (!s) throw new Error('the session no longer exists');
     await restartSession(s);
+    clearDeliveryError(s.id);
   },
 });
 
@@ -847,10 +848,49 @@ async function deliver(session, { text, attachments = [] }, from, { signal = nul
   const scope = lockScope();
   const cancelled = () => { if (scope.signal.aborted || signal?.aborted) throw lockedError(); };
   try {
-    return await deliverInner(session, { text, attachments }, from, { cancelled, signal: scope.signal, agentSourceId, requestId, runId });
+    const result = await deliverInner(session, { text, attachments }, from, { cancelled, signal: scope.signal, agentSourceId, requestId, runId });
+    clearDeliveryError(session.id);
+    return result;
+  } catch (e) {
+    if (DELIVERY_FAILURES[e?.code]) markDeliveryFailed(session.id, from, e);
+    throw e;
   } finally {
     scope.release();
   }
+}
+
+/**
+ * A delivery that finally failed — after every retry — marks its session red
+ * (`deliveryError`, stored on the session so /api/sessions, /api/tree and
+ * /api/agents all carry it): a prompt nobody sees fail is a prompt nobody
+ * resends. Cleared by the next prompt delivered to it, by the operator typing
+ * in its pane, by stopping or archiving it, or by dismissing it
+ * (POST /api/sessions/:id/delivery-error/dismiss). Only failures that leave the
+ * prompt undelivered count; a refusal (input-line-busy) answers its caller at
+ * once and changes nothing on the session.
+ */
+const DELIVERY_FAILURES = {
+  'input-not-confirmed': 'the text may be on its input line, unsent',
+  'input-not-submitted': 'the text is on its input line, unsent',
+  'input-not-ready': 'nothing was typed',
+};
+function markDeliveryFailed(id, from, error) {
+  if (!store.get(id)) return;
+  const retries = Number.isInteger(error?.data?.retries) ? error.data.retries : 0;
+  const sender = from || 'the operator';
+  const deliveryError = {
+    code: error.code,
+    from: sender,
+    at: new Date().toISOString(),
+    retries,
+    summary: `Prompt from ${sender} not delivered (${error.code}${retries ? `, ${retries} ${retries === 1 ? 'retry' : 'retries'}` : ''}): ${DELIVERY_FAILURES[error.code]}`,
+    message: String(error.message || ''),
+  };
+  console.warn(`[input] ${id}: delivery failed — ${deliveryError.summary}`);
+  store.update(id, { deliveryError });
+}
+function clearDeliveryError(id) {
+  if (store.get(id)?.deliveryError) store.update(id, { deliveryError: undefined });
 }
 
 // `runId` pins the delivery to one launch of the pane (boot revival's
@@ -892,12 +932,32 @@ async function deliverInner(session, { text, attachments }, from, { cancelled, s
   const started = runId ? false : ensureRunning(session);
   if (started) {
     // Stop waiting the moment the lock lands rather than at readiness.
-    const ready = await Promise.race([
-      waitForInputReady(session.id),
-      new Promise((resolve) => { if (signal.aborted) resolve(false); else signal.addEventListener('abort', () => resolve(false), { once: true }); }),
-    ]);
+    const aborted = new Promise((resolve) => { if (signal.aborted) resolve(false); else signal.addEventListener('abort', () => resolve(false), { once: true }); });
+    let ready = await Promise.race([waitForInputReady(session.id), aborted]);
     cancelled();
-    if (!ready) throw new ApiError(409, 'input-not-ready', 'session did not become ready for input within 30 seconds — prompt was not sent');
+    // Nothing has been typed yet, so the whole delivery can simply be retried
+    // (input-not-ready): wait for readiness again, up to each cool-off entry
+    // longer — a resume on a busy box can take well over the first window —
+    // then type and confirm as usual. Another prompt to this session meanwhile
+    // is refused (input-line-busy), not stacked behind this one.
+    const schedule = PROMPT_RETRY_SCHEDULE_MS;
+    const t0 = Date.now();
+    try {
+      for (let n = 0; !ready && n < schedule.length; n++) {
+        const tag = `retry ${n + 1}/${schedule.length}`;
+        beginDeliveryRetry(session.id, `waiting for it to become ready for input, ${tag}`);
+        console.warn(`[input] ${session.id}: not ready for input; ${tag}, waiting up to ${schedule[n]} ms more`);
+        ready = await Promise.race([waitForInputReady(session.id, schedule[n]), aborted]);
+        cancelled();
+        console.warn(`[input] ${session.id}: ${tag}: ${ready ? `ready after ${Date.now() - t0} ms more; delivering` : 'still not ready'}`);
+      }
+    } finally {
+      endDeliveryRetry(session.id);
+    }
+    if (!ready) {
+      const secs = Math.round((INPUT_READY_TIMEOUT_MS + schedule.reduce((a, b) => a + b, 0)) / 1000);
+      throw new ApiError(409, 'input-not-ready', `session did not become ready for input within ${secs} seconds (${schedule.length} retries) — prompt was not sent`, { retries: schedule.length });
+    }
   }
   for (const command of prelude) {
     cancelled();
@@ -1134,6 +1194,8 @@ function agentRow(s, act, d, selfId, mates) {
     recentFiles: d ? d.sinceFiles : [],
     createdAt: s.createdAt,
     archivedAt: s.archivedAt || null,
+    // A prompt to it that finally failed: re-deliver once it is dealt with.
+    deliveryError: s.deliveryError || null,
     ...conversationActivity(d),
   };
 }
@@ -3668,7 +3730,7 @@ api.post('/api/sessions/:id/archive', (req, res) => {
   if (!isRemote(s.cli) && !PASSIVE_CLIS.includes(s.cli)) stop(s.id);
   // Archiving a pinned session is allowed and clears the pin: see the pin
   // routes below for why the two cannot both be true.
-  res.json(store.update(s.id, { archivedAt: new Date().toISOString(), pinnedAt: undefined }));
+  res.json(store.update(s.id, { archivedAt: new Date().toISOString(), pinnedAt: undefined, deliveryError: undefined }));
 });
 
 // ---------- pinning ----------
@@ -3735,6 +3797,18 @@ api.post('/api/sessions/:id/stop', (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
   stop(s.id);
+  clearDeliveryError(s.id);
+  res.json({ ok: true });
+});
+
+// The operator has seen a failed delivery (deliveryError) and dealt with it.
+// Also lifts the pane's unsent-line mark, so the next send is not refused for
+// a prompt the operator has already sent or cleared by hand.
+api.post('/api/sessions/:id/delivery-error/dismiss', (req, res) => {
+  const s = store.get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'not found' });
+  clearDeliveryError(s.id);
+  clearUnsentLine(s.id);
   res.json({ ok: true });
 });
 
@@ -4306,7 +4380,7 @@ wss.on('connection', (ws, req) => {
       // Not every frame on this channel is you: the emulator answers the TUI's
       // device-attribute and cursor queries down the same path, instantly on
       // attach. Opening a pane is not sending it something.
-      if (!terminalReply) touchInput(session.id);
+      if (!terminalReply) { touchInput(session.id); clearDeliveryError(session.id); }
     }
     else if (msg.t === 'r') handle.resize(msg.cols, msg.rows);
     else if (msg.t === 'claim') handle.claim();

@@ -66,6 +66,10 @@ export const reconnectSession = (id: string, recoveryKey: string) => fetch(`/api
 export const interruptSession = (id: string, turnId: string): Promise<{ok: boolean; requested: boolean; turnId: string}> =>
   fetch(`/api/sessions/${encodeURIComponent(id)}/interrupt`, {method:'POST',headers:HEADERS,body:JSON.stringify({turnId})}).then(json);
 
+// Lift a failed delivery's red mark (Session.deliveryError) by hand.
+export const dismissDeliveryError = (id: string) =>
+  fetch(`/api/sessions/${encodeURIComponent(id)}/delivery-error/dismiss`, { method: 'POST' }).then(json);
+
 export const stopSession = (id: string) =>
   fetch(`/api/sessions/${id}/stop`, { method: 'POST' }).then(json);
 

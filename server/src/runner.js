@@ -100,12 +100,48 @@ const REPAINT_QUIET_MS = Number(process.env.AM_REPAINT_QUIET_MS || 1000);
 // startup repaint and a genuinely quiet screen instead of guessing a boot
 // duration in the API layer.
 const INPUT_READY_QUIET_MS = Number(process.env.AM_INPUT_READY_QUIET_MS || BUSY_SECS * 1000);
-const INPUT_READY_TIMEOUT_MS = Number(process.env.AM_INPUT_READY_TIMEOUT_MS || 30000);
+export const INPUT_READY_TIMEOUT_MS = Number(process.env.AM_INPUT_READY_TIMEOUT_MS || 30000);
 const INPUT_ECHO_TIMEOUT_MS = Number(process.env.AM_INPUT_ECHO_TIMEOUT_MS || 20000);
 // For a CLI whose composer AM can read back (submitConfirmed): how long the
 // prompt gets to show there, how long startup may hold the Enter off, and how
 // long an Enter gets to take before AM presses again or reports the send failed.
 const PASTE_SHOWN_TIMEOUT_MS = Number(process.env.AM_PASTE_SHOWN_TIMEOUT_MS || 10000);
+// The cool-off schedule a delivery that has not gone through yet keeps trying
+// on, in ms, comma-separated: each entry is one more retry, this long after the
+// previous one. A session just woken on a busy box can take far longer than
+// one window to become ready or to paint what was typed (2026-11-30: 15 Claude
+// panes resumed at once; 14 sends answered input-not-confirmed and the text
+// showed up on the line later, unsent). "" turns the retries off.
+//  - input-not-ready (nothing typed yet): readiness is waited for again, up to
+//    each entry longer, and the whole delivery then goes ahead (index.js).
+//  - input-not-confirmed (typed, not yet seen): nothing is typed again; the
+//    composer is re-read until each checkpoint, and Enter is pressed only once
+//    THIS prompt is positively in the live composer (submitConfirmed).
+// The default adds at most 96 s on top of the first window.
+export const PROMPT_RETRY_SCHEDULE_MS = parseRetrySchedule(process.env.AM_PROMPT_RETRY_SCHEDULE_MS);
+export function parseRetrySchedule(raw, fallback = [1000, 5000, 10000, 20000, 60000]) {
+  if (raw === undefined) return fallback;
+  const parts = String(raw).split(',').map((v) => v.trim()).filter(Boolean);
+  const ms = parts.map(Number);
+  if (ms.some((v) => !Number.isFinite(v) || v < 0)) {
+    console.warn(`[input] AM_PROMPT_RETRY_SCHEDULE_MS=${JSON.stringify(raw)} is not a list of ms; using the default`);
+    return fallback;
+  }
+  return ms;
+}
+// Sessions with a delivery between retries. Another prompt to such a session
+// is refused (input-line-busy) rather than queued behind up to a minute and a
+// half of cool-off — and never typed onto a line that may yet show the first.
+const retryPending = new Map();   // session id -> what is pending, for the message
+export function beginDeliveryRetry(id, what) { retryPending.set(id, what); }
+export function endDeliveryRetry(id) { retryPending.delete(id); }
+function refuseWhileRetrying(id) {
+  const what = retryPending.get(id);
+  if (what) {
+    throw new ApiError(409, 'input-line-busy',
+      `an earlier prompt to this session is still being delivered (${what}), and sending now could put both on one line. Try again once that delivery has finished.`);
+  }
+}
 const STARTUP_WAIT_MS = Number(process.env.AM_STARTUP_WAIT_MS || 30000);
 const SUBMIT_CONFIRM_TIMEOUT_MS = Number(process.env.AM_SUBMIT_CONFIRM_TIMEOUT_MS || 3000);
 // A single-line prompt longer than this goes to such a CLI as a paste, not
@@ -2779,10 +2815,23 @@ export function lineVerdict(now, empty) {
   return shown || null;
 }
 
+// The line after a send AM typed but could not confirm (submitConfirmed's
+// unsent). Text typed into a woken TUI can be painted long after AM stopped
+// watching, so an empty-looking line proves nothing: the mark holds until
+// someone submits the line in the pane, the pane restarts, or the operator
+// dismisses the failed delivery (clearUnsentLine).
+const UNSENT_LINE = Object.freeze({ alt: false, located: false, typed: '\u0000unsent', full: '\u0000unsent' });
+export function clearUnsentLine(id) {
+  if (lineEmpty.get(id) === UNSENT_LINE) clearPaneInput(id);
+}
+
 export function unsubmittedInput(id) {
   const host = hosts.get(id);
   if (!host) { clearPaneInput(id); return null; }
   if (!lineTouched.has(id)) return null;
+  if (lineEmpty.get(id) === UNSENT_LINE) {
+    return lineVerdict(shapeNow(host), UNSENT_LINE) || 'an earlier prompt AM typed but could not confirm, which may still appear';
+  }
   const verdict = lineVerdict(shapeNow(host), lineEmpty.get(id));
   if (!verdict) lineTouched.delete(id);
   return verdict;
@@ -2796,6 +2845,7 @@ export async function sendInput(id, text, opts = {}) {
   // process (a restart, a stop and reopen) must not inherit it.
   const ours = () => !opts.runId || (hosts.get(id) === host && host.runId === opts.runId && !stopping.has(id));
   if (!ours()) throw new ApiError(409, 'input-not-ready', 'session was restarted since this input was meant for it');
+  refuseWhileRetrying(id);
   // Sends are serialised per pane: two at once would interleave their text on
   // one line as surely as a keystroke would.
   const previous = host.sendChain || Promise.resolve();
@@ -2953,15 +3003,22 @@ async function submitConfirmed(host, id, confirm, text) {
       await new Promise((r) => setTimeout(r, 50));
     }
   };
-  const unsent = (code, message) => {
+  const unsent = (code, message, data) => {
     // A picture no screen can match reads as busy until someone submits the line.
+    // After input-not-confirmed the text may yet be painted, so the mark
+    // holds even over a line that reads empty (UNSENT_LINE). After
+    // input-not-submitted it was seen and Enter pressed: a line that later
+    // reads empty is clear, as before.
     lineTouched.add(id);
-    lineEmpty.set(id, { alt: false, located: false, typed: '\u0000unsent', full: '\u0000unsent' });
-    return new ApiError(409, code, message);
+    lineEmpty.set(id, code === 'input-not-confirmed' ? UNSENT_LINE
+      : { alt: false, located: false, typed: '\u0000unsent', full: '\u0000unsent' });
+    return new ApiError(409, code, message, data);
   };
-  if (!await until((v) => v.holds, PASTE_SHOWN_TIMEOUT_MS)) {
+  const tried = { count: 0 };
+  if (!await until((v) => v.holds, PASTE_SHOWN_TIMEOUT_MS) && !await recheckComposer(host, id, confirm, text, until, tried)) {
     throw unsent('input-not-confirmed',
-      'the prompt was typed into this session\'s terminal, but it never showed in the composer, so AM did not press Enter and cannot say it was delivered. Check the terminal: send or clear what is on its input line.');
+      `the prompt was typed into this session's terminal, but it never showed in the composer${tried.count ? ` (re-checked ${tried.count} time${tried.count === 1 ? '' : 's'})` : ''}, so AM did not press Enter and cannot say it was delivered. Check the terminal: send or clear what is on its input line.`,
+      { retries: tried.count });
   }
   if (confirm.starting) await until((v) => !v.starting, STARTUP_WAIT_MS);
   // The Enter still goes as its own keypress, apart from the paste burst.
@@ -2979,6 +3036,74 @@ async function submitConfirmed(host, id, confirm, text) {
   throw unsent('input-not-submitted', untouched
     ? 'the prompt was typed into this session\'s composer but pressing Enter did not submit it (tried twice). It is still on the input line: press Enter in the terminal to send it, or clear it.'
     : 'the prompt was typed into this session\'s composer and Enter was pressed, but the screen then showed neither an empty composer nor the session working, so AM cannot say it was delivered. Check the terminal before sending it again.');
+}
+
+/**
+ * The prompt was typed but has not shown in the composer within the first
+ * window: keep reading the composer on the cool-off schedule instead of
+ * failing at once (a woken TUI on a busy box can paint it tens of seconds
+ * late). Nothing is typed again — the keystrokes are already in the pty, and a
+ * second copy is exactly the glued-on prompt this all exists to prevent. True
+ * the moment `until` sees THIS prompt in the LIVE composer (promptInComposer,
+ * the same positive evidence the first window wants); the caller then presses
+ * Enter and confirms the submit as it would have. False when the schedule runs
+ * out, or at once when the line positively shows something that is not this
+ * prompt — other text, a dialog — since waiting can only end in an Enter into
+ * something we did not mean to answer. A screen that is still repainting (no
+ * composer to be found, an empty one) is "not yet", not "something else".
+ */
+async function recheckComposer(host, id, confirm, text, until, tried) {
+  const schedule = PROMPT_RETRY_SCHEDULE_MS;
+  if (!schedule.length) return false;
+  const start = Date.now();
+  try {
+    for (let n = 0; n < schedule.length; n++) {
+      const tag = `re-check ${n + 1}/${schedule.length}`;
+      const other = somethingElseOnTheLine(host, confirm, text);
+      if (other) {
+        console.warn(`[input] ${id}: prompt not in the composer; ${tag} not attempted: ${other} — giving up, no Enter`);
+        return false;
+      }
+      beginDeliveryRetry(id, `waiting for the typed prompt to show in its composer, ${tag}`);
+      tried.count = n + 1;
+      console.warn(`[input] ${id}: prompt not in the composer yet; ${tag}, watching for ${schedule[n]} ms`);
+      if (await until((v) => v.holds, schedule[n])) {
+        console.warn(`[input] ${id}: ${tag}: prompt now in the composer after ${Date.now() - start} ms more; pressing Enter`);
+        return true;
+      }
+    }
+    const other = somethingElseOnTheLine(host, confirm, text);
+    console.warn(`[input] ${id}: prompt never showed in the composer after ${schedule.length} re-checks (${Date.now() - start} ms)${other ? `; ${other}` : ''} — no Enter`);
+    return false;
+  } finally {
+    endDeliveryRetry(id);
+  }
+}
+
+/**
+ * During a re-check: does the line positively show something that is not this
+ * prompt? A reason, or null for "ours, partly painted, or nothing readable".
+ */
+function somethingElseOnTheLine(host, confirm, text) {
+  if (host.inputRequired?.get?.()) return 'the session is showing a question or dialog';
+  let snap;
+  try { snap = host.vt.snapshot({ includeCells: false }); } catch { return null; }
+  const shape = liveComposer(snap, { notice: confirm.notice });
+  if (!shape) {
+    const bottom = (snap.visibleLines || []).map((l) => l.text).filter((t) => t.trim()).slice(-8);
+    return bottom.some((row) => MENU_ROW.test(row) || DIALOG_HINT.test(row)) ? 'a dialog is on the screen' : null;
+  }
+  if (!(shape.located || shape.marked)) return null;
+  const squash = (v) => String(v || '').replace(/\s+/g, '');
+  const body = squash(composerBody(shape));
+  if (!body) return null;
+  // Our own prompt still being painted (a prefix of it), or its placeholder.
+  if (squash(text).startsWith(body) || confirm.pasted.test(body)) return null;
+  // A numbered question can open with a marker row of its own (`› 1. Yes`)
+  // and so read as a composer: name it for what it is.
+  const rows = (snap.visibleLines || []).filter((l) => l.row >= snap.cursorRow - 8).map((l) => l.text);
+  if (rows.some((row) => DIALOG_HINT.test(row)) || rows.filter((row) => MENU_ROW.test(row)).length > 1) return 'a dialog is on the screen';
+  return 'the composer holds other text';
 }
 
 /**

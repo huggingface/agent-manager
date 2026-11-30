@@ -17,7 +17,7 @@ import {
 } from '../lib/attachments';
 import type { PendingAttachment } from '../lib/attachments';
 import { canPin, partitionByPin, pinAfterDrop } from '../lib/pinned';
-import { rowMark } from '../lib/rowMark';
+import { rowMark, deliveryTitle } from '../lib/rowMark';
 import { PinGlyph, SlidersGlyph, SunGlyph, MoonGlyph, CloseGlyph, PencilGlyph, StopGlyph, PlayGlyph, UpGlyph, TrashGlyph, GridGlyph, PlusGlyph, AmMark, EyeGlyph, EyeOffGlyph } from './icons';
 
 import { dropZone, backgroundAnchor, isBackgroundTarget } from './sidebar-dnd';
@@ -598,7 +598,7 @@ export default function Sidebar({
         onDragStart={dnd.onDragStart} onDragEnd={dnd.onDragEnd} onDragOver={dnd.onDragOver} onDrop={dnd.onDrop}
         onClick={() => onOpenSession(s.id, groupId)}
         onDoubleClick={(e) => { e.stopPropagation(); startEdit(ref, s.name); }}
-        title={s.path ? `${s.name} · ${s.path}` : s.name}
+        title={[s.name, s.path, deliveryTitle(s)].filter(Boolean).join(' · ')}
       >
         {/* State rides the CLI tile itself, and only draws when the agent is
             busy or wants the operator (lib/rowMark.ts). For a remote agent

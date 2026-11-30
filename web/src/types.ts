@@ -7,6 +7,16 @@ export interface InputRequired {
   detectedAt: string;
 }
 
+export interface DeliveryError {
+  code: string;
+  from: string;
+  at: string;
+  retries: number;
+  /** "Prompt from x not delivered (code, N retries): …" */
+  summary: string;
+  message: string;
+}
+
 export interface Session {
   id: string;
   name: string;
@@ -38,6 +48,10 @@ export interface Session {
   pinnedAt?: string;
   /** Native CLI event says an interactive TUI dialog is currently pending. */
   inputRequired?: InputRequired | null;
+  /** A prompt to it finally failed after every retry (server index.js
+   *  markDeliveryFailed). Shown red until a later prompt lands, the operator
+   *  types in the pane, it is stopped or archived, or it is dismissed. */
+  deliveryError?: DeliveryError | null;
   // Only on `cli: 'trace'` panes: what the read-only trace view is pointed at.
   // A regular agent session needs no such record — it reads its own transcript.
   traceSource?: { kind: 'session' | 'bundle'; ref: string } | null;
