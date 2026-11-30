@@ -87,6 +87,22 @@ function hermesEnv() {
   } catch { return process.env; }
 }
 
+// Antigravity's live conversation DBs live on local POSIX storage at
+// $ANTIGRAVITY_LIVE/antigravity-cli (or $AM_LOCAL/antigravity-home/antigravity-cli),
+// and entrypoint.sh symlinks $HOME/.gemini/antigravity-cli there. When that
+// symlink already exists (or ANTIGRAVITY_DATA_DIR is set), let ccusage use its
+// normal discovery; otherwise pass ANTIGRAVITY_DATA_DIR directly.
+function antigravityEnv() {
+  if (process.env.ANTIGRAVITY_DATA_DIR) return process.env;
+  const home = process.env.HOME || '';
+  if (fs.existsSync(path.join(home, '.gemini', 'antigravity-cli'))) return process.env;
+  const liveRoot = process.env.ANTIGRAVITY_LIVE
+    || (process.env.AM_LOCAL ? path.join(process.env.AM_LOCAL, 'antigravity-home') : '');
+  const live = liveRoot ? path.join(liveRoot, 'antigravity-cli') : '';
+  if (!live || !fs.existsSync(live)) return process.env;
+  return { ...process.env, ANTIGRAVITY_DATA_DIR: live };
+}
+
 // YYYYMMDD a few days back — the widest window the card shows is "this week",
 // so ccusage never needs to aggregate the whole (possibly huge) history.
 function sinceArg(days = 9) {
@@ -100,7 +116,10 @@ function sinceArg(days = 9) {
 // the model-pricing network fetch (a real source of multi-second hangs).
 function providerUsage(prov) {
   return cached(`u:${prov}`, async () => {
-    const env = prov === 'claude' ? claudeEnv() : prov === 'hermes' ? hermesEnv() : process.env;
+    const env = prov === 'claude' ? claudeEnv()
+      : prov === 'hermes' ? hermesEnv()
+        : prov === 'antigravity' ? antigravityEnv()
+          : process.env;
     const args = [prov, 'daily', '--json', '--offline', '--single-thread', '--since', sinceArg()];
     // OpenClaw also lives on local disk, under an explicit state root rather
     // than ccusage's ~/.openclaw default. Unlike Hermes, ccusage has a path flag.
@@ -267,6 +286,7 @@ async function debugInfo() {
     raw: {
       claude: await raw('claude'),
       codex: await raw('codex'),
+      antigravity: await raw('antigravity'),
       opencode: await raw('opencode'),
       pi: await raw('pi'),
       hermes: await raw('hermes'),
@@ -285,9 +305,10 @@ async function buildUsageImpl(debug = false, only = null) {
   // parallel and render whichever answers first — one slow/hung provider
   // (ccusage has a 20s timeout) no longer blocks the rest.
   const wants = (p) => !only || only === p;
-  const [uClaude, uCodex, uOpencode, uPi, uHermes, uOpenclaw, uGemini, qClaude, qCodex] = await Promise.all([
+  const [uClaude, uCodex, uAntigravity, uOpencode, uPi, uHermes, uOpenclaw, uGemini, qClaude, qCodex] = await Promise.all([
     wants('claude') ? providerUsage('claude') : null,
     wants('codex') ? providerUsage('codex') : null,
+    wants('antigravity') ? providerUsage('antigravity') : null,
     wants('opencode') ? providerUsage('opencode') : null,
     wants('pi') ? providerUsage('pi') : null,
     wants('hermes') ? providerUsage('hermes') : null,
@@ -299,6 +320,7 @@ async function buildUsageImpl(debug = false, only = null) {
   const providers = {};
   if (wants('claude')) providers.claude = { ...(uClaude || {}), quota: qClaude };
   if (wants('codex')) providers.codex = { ...(uCodex || {}), quota: qCodex };
+  if (wants('antigravity')) providers.antigravity = { ...(uAntigravity || {}), quota: null };
   // OpenCode records token and model-cost data that ccusage can aggregate, but
   // it has no single subscription quota: the underlying provider depends on
   // the model selected for each session.

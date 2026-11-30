@@ -13,6 +13,7 @@ import Logo from './Logo';
 const PROVS = [
   { id: 'claude', label: 'Claude Code', color: '#d97757' },
   { id: 'codex', label: 'Codex', color: '#5eb6a6' },
+  { id: 'antigravity', label: 'Antigravity CLI', color: '#3186ff' },
   { id: 'pi', label: 'pi', color: '#d08a6d' },
   { id: 'opencode', label: 'OpenCode', color: '#8a93a0' },
   { id: 'hermes', label: 'Hermes', color: '#a78bfa' },
@@ -168,6 +169,8 @@ export default function UsagePanel() {
                     <Bar label="Weekly" q={q.weekly} />
                     {!q.fiveHour && !q.weekly && <div className="s-help">No quota yet — run a session to populate.</div>}
                   </div>
+                ) : p.id === 'antigravity' ? (
+                  <div className="s-help">No local quota — Antigravity does not expose a plan quota locally.</div>
                 ) : p.id === 'gemini' ? (
                   <div className="s-help">No quota (consumer tier deprecated — uses an API key).</div>
                 ) : ['opencode', 'pi', 'hermes', 'openclaw'].includes(p.id) ? (
@@ -183,7 +186,7 @@ export default function UsagePanel() {
 
       <h3>Traces</h3>
       <div className="s-help">
-        Parsed from every agent transcript stored on this Space (Claude, Codex, opencode, pi, Hermes, OpenClaw, fx) —
+        Parsed from every agent transcript stored on this Space (Claude, Codex, Antigravity, opencode, pi, Hermes, OpenClaw, fx) —
         hover the tools count for the breakdown, tokens-in for the cache share. Zero-token session rows are hidden;
         the total still counts traces of deleted agents and all other parsed activity.
       </div>
