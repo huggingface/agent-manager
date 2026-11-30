@@ -2562,13 +2562,14 @@ tell you what actually happened.
 
 ### Check harness usage and quota
 The same API exposes usage from harness logs on this Space. Claude and Codex
-include their latest 5-hour and weekly quota snapshots. OpenCode, pi, Hermes, and
-OpenClaw expose tokens and estimated model cost; they have no single quota
-because sessions may use different providers:
+include their latest 5-hour and weekly quota snapshots. Antigravity, OpenCode,
+pi, Hermes, and OpenClaw expose tokens and estimated model cost without a local
+plan quota:
 
 \`\`\`sh
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=claude" | jq .providers.claude
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=codex" | jq .providers.codex
+curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=antigravity" | jq .providers.antigravity
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=opencode" | jq .providers.opencode
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=hermes" | jq .providers.hermes
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=pi" | jq .providers.pi

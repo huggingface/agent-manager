@@ -199,6 +199,11 @@ try {
   assert.equal((await lastActive.locator('.tr-sort-arrow').textContent()).trim(), '↓', 'active direction is visible');
 
   const providerBefore = await page.locator('.usage-card').allTextContents();
+  const antigravityCard = providerBefore.find((text) => text.includes('Antigravity CLI')) || '';
+  assert.match(antigravityCard, /1\.2K tok.*5\.7K tok.*No local quota/s,
+    'Antigravity CLI card renders today/week tokens and its local-quota note');
+  const requestedProviders = await page.evaluate(() => window.__apiCalls.filter(([k]) => k === 'usage').map(([, p]) => p));
+  assert.ok(requestedProviders.includes('antigravity'), 'UsagePanel fetches antigravity usage in parallel');
   const totalBefore = await page.locator('.tr-total').textContent();
   assert.match(totalBefore, /total \(42 files\).*9999.*8888.*7777.*6666.*4\.3K.*8\.8K/s,
     'the unchanged server total is formatted and remains last');
