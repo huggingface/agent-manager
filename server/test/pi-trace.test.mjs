@@ -1,4 +1,5 @@
 import test from 'node:test';
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -80,7 +81,10 @@ test('pi Reader retains image-only and mixed prompts in the turn index', async (
   assert.deepEqual(page.userTurns, [0, 2]);
   const summary = await traces.readTraceByPath(imageFile, { summary: true });
   assert.deepEqual(summary.userTurns, [0, 2]);
-  assert.deepEqual(page.turns[0].blocks[0], { type: 'image', src: 'data:image/png;base64,aGVsbG8=', mediaType: 'image/png' });
+  // By reference (the record's byte offset + a hash), never the data itself.
+  const offset = Buffer.byteLength(JSON.stringify(rows[0])) + 1;
+  assert.deepEqual(page.turns[0].blocks[0], { type: 'image', ref: `${offset.toString(36)}.${crypto.createHash('sha256').update('aGVsbG8=').digest('hex').slice(0, 24)}`, mediaType: 'image/png', bytes: 5 });
+  assert.ok(!JSON.stringify(page).includes('aGVsbG8='));
   assert.deepEqual(page.turns[2].blocks.map((b) => b.type), ['text', 'image']);
 });
 

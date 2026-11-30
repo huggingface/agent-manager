@@ -51,6 +51,7 @@ fs.writeFileSync(stub, `
   export const getSubAgentSummary = () => new Promise(() => {});
   // The input-required notice answers a permission request from the tile.
   export const answerSessionRequest = () => new Promise(() => {});
+  export const dismissDeliveryError = () => Promise.resolve({ ok: true });
 `);
 
 await build({

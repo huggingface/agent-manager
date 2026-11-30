@@ -187,6 +187,9 @@ const backend = spawn('node', ['src/index.js'], {
   cwd: path.join(HERE, '..'), stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...inherited, HOME: home, PORT, DATA_DIR, PUBLIC_DIR, AM_BASHRC: '/nonexistent', SPACE_HOST: '',
     AM_ALLOW_MISSING_ORIGIN: '1', AM_SUBMIT_CONFIRM_TIMEOUT_MS: '1500', AM_PASTE_SHOWN_TIMEOUT_MS: '3000', AM_STARTUP_WAIT_MS: '8000',
+    // The cool-off schedule, short (8 s in all after the 3 s first window),
+    // and a first readiness window short enough for a slow boot to miss it.
+    AM_PROMPT_RETRY_SCHEDULE_MS: '500,1000,1500,2000,3000', AM_INPUT_READY_TIMEOUT_MS: '3000', AM_INPUT_READY_QUIET_MS: '1000',
     // One command: the pane runs `exec <run>`, and the login shell may drop
     // a fixture's PATH, so the interpreter is named absolutely.
     AM_TEST_SUBMIT_CMD: `env FAKE_DIR=${FAKE_DIR} ${process.execPath} ${path.join(HERE, 'fixtures', 'fake-submit-tui.mjs')}` },
@@ -203,6 +206,7 @@ const until = async (fn, ms) => {
 const post = (p, body) => fetch(API + p, { method: 'POST',
   headers: { 'content-type': 'application/json', 'x-am-request': '1' },
   body: body === undefined ? undefined : JSON.stringify(body) });
+const sessionOf = async (id) => (await (await fetch(`${API}/api/sessions`)).json()).find((x) => x.id === id);
 const PROMPT = `[message from manager:] **Review PR #197**\n${'Check the install page and report. '.repeat(30)}`;
 const openPane = async (name, cols = 100) => {
   const made = await (await post('/api/sessions', { cli: 'test-submit', name, path: '.' })).json();
@@ -424,19 +428,210 @@ try {
     assert.deepEqual(read('enters'), ['with-text'], 'an Enter was pressed into the dialog');
   });
 
-  console.log('\n# a paste painted later than AM watches for it');
-  pane.ws.close();
-  pane = await openPane('fake-codex-late');
-  setMode({ paintMs: 5000 });
+  console.log('\n# a paste painted after the first window: re-checked on the cool-off schedule');
+  for (const paintMs of [5000, 9000]) {
+    await fresh(`fake-codex-late-${paintMs}`);
+    setMode({ paintMs });
+    const t0 = Date.now();
+    const late = await send();
+    check(`(${paintMs} ms) AM types once, re-reads the composer, and presses Enter exactly once when it shows`, () => {
+      assert.equal(late.status, 200, JSON.stringify(late.body));
+      assert.ok(Date.now() - t0 >= paintMs, 'answered before the prompt could have shown');
+      assert.equal(read('submitted').length, 1);
+      assert.deepEqual(read('enters'), ['with-text'], 'an Enter before the paste showed, or more than one');
+    });
+  }
+  check('each re-check is logged', () => assert.match(logs, /prompt not in the composer yet; re-check 3\/5/));
+
+  console.log('\n# a paste that never shows within the schedule');
+  await fresh('fake-codex-late');
+  setMode({ paintMs: 60000 });
   const unseen = await send();
-  await sleep(2500);                      // let the late paint land
   check('is not reported delivered, and AM presses no Enter into a screen it could not read', () => {
     assert.equal(unseen.status, 409, `answered ${unseen.status}: ${JSON.stringify(unseen.body)}`);
     assert.equal(unseen.body.code, 'input-not-confirmed');
     assert.equal(read('submitted').length, 0);
     assert.deepEqual(read('enters'), [], 'an Enter was pressed without the prompt in view');
+    assert.match(logs, /never showed in the composer after 5 re-checks/);
   });
+  const red = (await sessionOf(pane.id)).deliveryError;
+  check('the session is marked red with the reason, who sent it and when', () => {
+    assert.equal(red?.code, 'input-not-confirmed');
+    assert.equal(red.retries, 5);
+    assert.equal(red.from, 'the operator');
+    assert.ok(!Number.isNaN(Date.parse(red.at)));
+    assert.match(red.summary, /^Prompt from the operator not delivered \(input-not-confirmed, 5 retries\): the text may be on its input line/);
+  });
+  const behind = await send();
+  check('and the line is marked unsent: the next send is refused, not glued on', () => {
+    assert.equal(behind.status, 409);
+    assert.equal(behind.body.code, 'input-line-busy');
+  });
+  const stillRed = (await sessionOf(pane.id)).deliveryError?.at;
+  check('a refused send leaves the red mark as it was', () => assert.equal(stillRed, red.at));
+  pane.ws.send(JSON.stringify({ t: 'i', d: '\x15' }));   // the operator clears the line by hand
+  const cleared = await until(async () => !(await sessionOf(pane.id)).deliveryError, 3000);
+  check('the operator typing in the pane clears the red mark', () => assert.ok(cleared));
+  // Review of #266: the red mark and the unsent-line refusal must agree. The
+  // operator cleared the line with Ctrl+U (no Enter): no red, so not refused.
+  setMode({});
+  await sleep(300);
+  const afterClear = await send();
+  check('and once the operator has cleared the line by hand, the next send is not refused', () => {
+    assert.equal(afterClear.status, 200, JSON.stringify(afterClear.body));
+    assert.equal(read('submitted').length, 1);
+    assert.deepEqual(read('enters'), ['with-text']);
+  });
+
+  console.log('\n# a dialog drawn instead of the typed prompt');
+  await fresh('fake-codex-paste-dialog');
+  setMode({ pasteDialog: true });
+  const t1 = Date.now();
+  const asked = await send();
+  const askedMs = Date.now() - t1;
+  await sleep(1000);
+  check('the re-check stops at the dialog: the send fails and no Enter is ever pressed', () => {
+    assert.equal(asked.status, 409, `answered ${asked.status}: ${JSON.stringify(asked.body)}`);
+    assert.equal(asked.body.code, 'input-not-confirmed');
+    assert.deepEqual(read('enters'), [], 'an Enter went into the dialog');
+    assert.ok(askedMs < 6000, `kept waiting on a dialog for ${askedMs} ms`);
+    assert.match(logs, /a dialog is on the screen — giving up, no Enter/);
+  });
+  const viewer = await (await post('/api/sessions', { cli: 'test-submit', name: 'board-viewer', path: '.' })).json();
+  const listed = (await (await fetch(`${API}/api/agents?from=${viewer.id}`)).json()).agents?.find((a) => a.id === pane.id);
+  check('GET /api/agents carries the failed delivery, so a sender can see what to re-deliver', () => {
+    assert.equal(listed?.deliveryError?.code, 'input-not-confirmed');
+  });
+  const dismissed = await post(`/api/sessions/${pane.id}/delivery-error/dismiss`);
+  const afterDismiss = (await sessionOf(pane.id)).deliveryError ?? null;
+  check('dismissing it clears the red mark', () => { assert.equal(dismissed.status, 200); assert.equal(afterDismiss, null); });
+
+  console.log('\n# a second prompt while the first is between re-checks');
+  await fresh('fake-codex-pending');
+  setMode({ paintMs: 6000 });
+  const firstP = send();
+  await sleep(4200);                     // past the 3 s first window, before 6 s
+  const second = await sendText('[message from y:] second prompt');
+  const first = await firstP;
+  check('is refused (input-line-busy), and only the first is typed and submitted', () => {
+    assert.equal(second.status, 409, `answered ${second.status}: ${JSON.stringify(second.body)}`);
+    assert.equal(second.body.code, 'input-line-busy');
+    assert.match(String(second.body.error || ''), /still being delivered/);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(read('submitted').length, 1);
+    assert.deepEqual(read('enters'), ['with-text']);
+    assert.ok(!read('submitted')[0].includes('second prompt'), 'the second prompt was glued on');
+  });
+
+  console.log('\n# a second prompt during the first window');
+  await fresh('fake-codex-first-window');
+  setMode({ paintMs: 2000 });
+  const inWindowP = send();
+  await sleep(600);
+  const t2 = Date.now();
+  const early = await sendText('[message from y:] too early');
+  const earlyMs = Date.now() - t2;
+  const inWindow = await inWindowP;
+  check('is refused at once (input-line-busy), not held until the first one ends', () => {
+    assert.equal(early.status, 409, `answered ${early.status}: ${JSON.stringify(early.body)}`);
+    assert.equal(early.body.code, 'input-line-busy');
+    assert.ok(earlyMs < 1000, `took ${earlyMs} ms to refuse`);
+    assert.equal(inWindow.status, 200, JSON.stringify(inWindow.body));
+    assert.equal(read('submitted').length, 1);
+  });
+
+  console.log('\n# an agent whose curl gave up sends the same prompt again');
+  await fresh('fake-codex-dupe');
+  setMode({ paintMs: 5000 });
+  const agentSend = (text, extra = {}) => post(`/api/agents/${pane.id}/prompt?from=${viewer.id}`, { text, ...extra })
+    .then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+  const firstAgentP = agentSend('status, please\nbriefly');
+  await sleep(1500);
+  const again = await agentSend('status, please\nbriefly');
+  const firstAgent = await firstAgentP;
+  check('the same text while the first is still pending waits for it, and is not typed again', () => {
+    assert.equal(firstAgent.status, 200, JSON.stringify(firstAgent.body));
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.duplicate, 'pending', JSON.stringify(again.body));
+    assert.equal(read('submitted').length, 1, 'the prompt was delivered more than once');
+    assert.deepEqual(read('enters'), ['with-text']);
+  });
+  setMode({});
+  const repeat = await agentSend('status, please\nbriefly');
+  check('the same text after it landed, with no requestId, is a new prompt and is typed', () => {
+    assert.equal(repeat.status, 200, JSON.stringify(repeat.body));
+    assert.equal(repeat.body.duplicate, undefined, JSON.stringify(repeat.body));
+    assert.equal(read('submitted').length, 1);
+    assert.deepEqual(read('enters'), ['with-text']);
+  });
+  setMode({});
+  const keyed = await agentSend('yes', { requestId: 'req-1' });
+  const keyedAgain = await agentSend('yes', { requestId: 'req-1' });
+  const otherKey = await agentSend('yes', { requestId: 'req-2' });
+  check('the same requestId after delivery is not typed again; a new requestId is', () => {
+    assert.equal(keyed.status, 200, JSON.stringify(keyed.body));
+    assert.equal(keyed.body.duplicate, undefined);
+    assert.equal(keyedAgain.status, 200, JSON.stringify(keyedAgain.body));
+    assert.equal(keyedAgain.body.duplicate, 'delivered', JSON.stringify(keyedAgain.body));
+    assert.equal(otherKey.status, 200, JSON.stringify(otherKey.body));
+    assert.equal(otherKey.body.duplicate, undefined);
+    assert.equal(read('submitted').length, 2, 'req-1 once and req-2 once');
+  });
+
+  console.log('\n# the session stops during the re-check, after the text was typed');
+  await fresh('fake-codex-stopped-recheck');
+  setMode({ paintMs: 60000 });
+  const stoppedP = send();
+  await sleep(4500);                      // in the re-check
+  await post(`/api/sessions/${pane.id}/stop`);
+  const stopped = await stoppedP;
+  await sleep(300);
+  const stoppedMark = (await sessionOf(pane.id)).deliveryError;
+  check('the red reason says the text was typed, not "nothing was typed"', () => {
+    assert.equal(stopped.status, 409, JSON.stringify(stopped.body));
+    assert.equal(stopped.body.code, 'input-not-ready');
+    assert.equal(stoppedMark?.typed, true);
+    assert.match(stoppedMark.summary, /typed but never confirmed/);
+    assert.doesNotMatch(stoppedMark.summary, /nothing was typed/);
+  });
+
+  console.log('\n# a stopped session woken by the prompt, busy for longer than the readiness window');
   pane.ws.close();
+  setMode({ bootBusyMs: 6000 });
+  const asleep = await (await post('/api/sessions', { cli: 'test-submit', name: 'fake-codex-slow-boot', path: '.' })).json();
+  const woken = await post(`/api/sessions/${asleep.id}/input`, { text: PROMPT });
+  const wokenBody = await woken.json().catch(() => ({}));
+  check('the delivery is retried until it is ready, then submitted once', () => {
+    assert.equal(woken.status, 200, JSON.stringify(wokenBody));
+    assert.equal(wokenBody.started, true);
+    assert.match(logs, /not ready for input; retry 1\/5/);
+    assert.equal(read('submitted').length, 1);
+    assert.deepEqual(read('enters'), ['with-text']);
+  });
+
+  console.log('\n# a stopped session that stays busy past every retry');
+  setMode({ bootBusyMs: 13000 });
+  const stuckBoot = await (await post('/api/sessions', { cli: 'test-submit', name: 'fake-codex-stuck-boot', path: '.' })).json();
+  const neverReady = await post(`/api/sessions/${stuckBoot.id}/input`, { text: PROMPT });
+  const neverReadyBody = await neverReady.json().catch(() => ({}));
+  const notReadyMark = (await sessionOf(stuckBoot.id)).deliveryError;
+  check('fails input-not-ready after the schedule, nothing typed, and the session is marked red', () => {
+    assert.equal(neverReady.status, 409, JSON.stringify(neverReadyBody));
+    assert.equal(neverReadyBody.code, 'input-not-ready');
+    assert.deepEqual(read('enters'), []);
+    assert.equal(notReadyMark?.code, 'input-not-ready');
+    assert.equal(notReadyMark.retries, 5);
+  });
+  await sleep(4000);                      // the boot finishes
+  const later = await post(`/api/sessions/${stuckBoot.id}/input`, { text: PROMPT });
+  const laterBody = await later.json().catch(() => ({}));
+  const afterLater = (await sessionOf(stuckBoot.id)).deliveryError ?? null;
+  check('a later prompt delivered to it clears the red mark', () => {
+    assert.equal(later.status, 200, JSON.stringify(laterBody));
+    assert.equal(read('submitted').length, 1);
+    assert.equal(afterLater, null);
+  });
+  setMode({});
   pane = await openPane('fake-codex-2');
 
   console.log('\n# a TUI that swallows every Enter AM sends');

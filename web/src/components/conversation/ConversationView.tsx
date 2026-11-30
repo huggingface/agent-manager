@@ -15,11 +15,25 @@ export interface ConversationSeen {
   version: (OutputVersion & { id: string }) | null;
   onSeen: (marks: (OutputVersion & { id: string })[]) => Promise<boolean> | void;
 }
-import { reconcileTrace } from '../../lib/readerModel';
+import { holdsPrompt, reconcileTrace } from '../../lib/readerModel';
 import {
   HISTORY_MAX_EXCHANGES, HISTORY_TARGET_EXCHANGES, useTraceWindows,
   type TraceHeadInfo, type TraceSource,
 } from '../../lib/traceWindows';
+import { readerFor } from '../../lib/readerStore';
+
+/** The session's transcript, as the main reader reads it. */
+const sessionSource = (id: string): TraceSource => ({
+  window: (req, bytes, min, signal) => api.getTraceWindow(id, req, bytes, min, signal),
+  summary: (signal) => api.getTraceSummary(id, signal),
+});
+const readerKey = (id: string) => `session:${id}`;
+
+/** Read this session's first transcript window into the shared store before the
+ *  reader is ever shown (TerminalPane). One bounded read; see `prewarm`. */
+export function prewarmConversation(id: string): void {
+  readerFor(readerKey(id), sessionSource(id)).prewarm();
+}
 
 /** Longest a cold reader will hold its first transcript back (see `preparing`). */
 const PREPARE_MAX_MS = 2_000;
@@ -36,7 +50,7 @@ import {
 import type { PendingAttachment, PendingPrompt } from '../../lib/attachments';
 import { recallReading, rememberReading } from './readingPosition';
 import { useDraft } from './useDraft';
-import { splitExchanges } from './exchanges';
+import { keepLeadKey, splitExchanges, type LeadKey } from './exchanges';
 import { searchIndex } from './readerSearch';
 import { useVirtualRows } from './useVirtualRows';
 import { cachedRoster, loadRoster } from '../../lib/subagentRoster';
@@ -137,38 +151,42 @@ export default function ConversationView({
   const scanAbort = useRef<AbortController | null>(null);
   const hitAbort = useRef<AbortController | null>(null);
 
-  const src = useMemo<TraceSource>(() => ({
-    window: (req, bytes, min, signal) => api.getTraceWindow(session.id, req, bytes, min, signal),
-    summary: (signal) => api.getTraceSummary(session.id, signal),
-  }), [session.id]);
+  const src = useMemo(() => sessionSource(session.id), [session.id]);
   const onReset = useCallback(() => { following.current = true; setAtLatest(true); }, []);
   // The main reader asks for a useful amount of recent conversation up front.
   // Child transcripts and previews deliberately do not (see the hook).
-  const reader = useTraceWindows(src, `session:${session.id}`, { paused, onReset, history: HISTORY_TARGET_EXCHANGES });
+  // Set once the virtual rows exist (below); a prepend is announced before the
+  // render that shows it, which is when the first row's anchor must switch.
+  const beforePrepend = useRef<() => void>();
+  const onPrepend = useCallback(() => beforePrepend.current?.(), []);
+  const reader = useTraceWindows(src, readerKey(session.id), { paused, onReset, onPrepend, history: HISTORY_TARGET_EXCHANGES });
   const { head, error, phase, loading, notice, version, atStart, blocked, loadOlder, loadNewer, reload } = reader;
   // The automatic recent-history fill is loading too, and the row that says
   // so is the same row.
   const fillingHistory = reader.fill === 'filling';
   const loadingEarlier = loading === 'tail' || loading === 'before';
   const turns = reader.turns.current;
-  const exchanges = useMemo(() => splitExchanges(turns), [turns]);
+  // A cold reader can open mid-turn; that exchange keeps its key while the
+  // pages above it, and finally its prompt, arrive (see keepLeadKey).
+  const leadKey = useRef<LeadKey>(null);
+  const exchanges = useMemo(() => keepLeadKey(splitExchanges(turns), leadKey), [turns]);
   const index = useMemo(() => searchIndex(exchanges), [exchanges]);
   const shown = useMemo(() => exchanges.map((x, n) => ({ x, n })).filter(({ n }) => !q || index[n].includes(q)), [exchanges, index, q]);
   const keys = useMemo(() => shown.map(({ x }) => x.key), [shown]);
   const virtual = useVirtualRows(keys, scroller, following);
+  beforePrepend.current = virtual.pinFirstRowBottom;
   const keysRef = useRef(keys); keysRef.current = keys;
   /**
-   * A cold reader holds the first transcript back until it is worth showing.
+   * A cold reader shows "Opening the conversation…" only until its FIRST window
+   * lands, and then shows that window at once.
    *
-   * The first window is 128 KiB, which on a tool-heavy trace is two exchanges.
-   * Bottom-anchoring stops the pages that follow from pushing that text down,
-   * but it does not make two messages and a screen of empty space an acceptable
-   * first page — the reader is supposed to open on a page of conversation.
-   * Rows are laid out and measured throughout, so this is a paint delay and not
-   * a fetch delay, and it is bounded four ways: coverage, the start of the
-   * conversation, an unusable source, and a deadline. The composer is never
-   * part of it, and a warm store starts revealed because its text is already
-   * readable.
+   * It used to hold the transcript back until older pages filled the screen, so
+   * the first page was never two messages and empty space. That cost a cold open
+   * a dozen sequential page reads — about two seconds on a large trace — before
+   * any text. The latest exchange is what someone opening the reader came for,
+   * so it is shown as soon as it is here; bottom-anchoring keeps it still while
+   * older history fills in above (readerFirstViewport.test.mjs pins both). The
+   * deadline remains for a source that never answers.
    */
   const [preparing, setPreparing] = useState(() => !reader.turns.current.length);
   // A terminal redraw is not evidence of work. Only transcript lifecycle
@@ -453,13 +471,12 @@ export default function ConversationView({
   }, [virtual.offsets, virtual.measuredHeight, exchanges.length, atStart, blocked, error, paused, reader.wantHistory]);
   useLayoutEffect(() => {
     if (!preparing) return;
-    // Anything that means more history is not coming, or is not needed.
-    if (atStart || blocked || error || phase === 'empty' || reader.fill === 'limited' || covered()) setPreparing(false);
-  }, [preparing, atStart, blocked, error, phase, reader.fill, virtual.offsets, exchanges.length]);
+    // The first window is here (or will not come): show what there is.
+    if (exchanges.length || error || phase !== 'loading') setPreparing(false);
+  }, [preparing, error, phase, exchanges.length]);
   useEffect(() => {
     if (!preparing) return;
-    // The safety bound. Preparation is meant to be brief; if the source is slow
-    // enough that it is not, an honestly partial page beats a spinner.
+    // The safety bound, for a first read that hangs.
     const timer = setTimeout(() => setPreparing(false), PREPARE_MAX_MS);
     return () => clearTimeout(timer);
   }, [preparing]);
@@ -626,13 +643,17 @@ export default function ConversationView({
           // no more" never reads as "click me and nothing happens".
           const done = atStart || blocked;
           const busy = loadingEarlier || fillingHistory;
+          // The fill always tries to reach the latest prompt; when a cap or the
+          // source stopped it first, the turn shown has no start above it, and
+          // the row says so rather than looking like an ordinary partial view.
+          const headless = !done && !busy && turns.length > 0 && !holdsPrompt(turns);
           return <button className={`cxv-msg mono cxv-top${done ? ' cxv-top-done' : ''}${busy ? ' cxv-top-busy' : ''}`}
             disabled={done || busy} onClick={() => { following.current = false; void loadOlder(); }}>
             {busy && <span className="cxv-top-spin" aria-hidden="true" />}
             {blocked ? 'Earlier history contains a record too large to display'
               : atStart ? 'Full history loaded'
               : busy ? 'Loading earlier turns…'
-              : <><span className="cxv-top-arrow" aria-hidden="true">↑</span>Load earlier turns</>}
+              : <><span className="cxv-top-arrow" aria-hidden="true">↑</span>Load earlier turns{headless ? ' · the start of this turn is not loaded' : ''}</>}
           </button>;
         })()}
         {head?.note && <div className="cxv-msg mono">{head.note}</div>}

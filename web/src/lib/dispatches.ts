@@ -20,7 +20,7 @@ export type { Dispatch };
  * the records prove — the harness wrote an error turn, the call was refused,
  * the turn ended without a final message, or the prompt never started a turn.
  */
-export type Outcome = 'running' | 'queued' | 'finished' | 'failed' | 'gone' | 'unknown';
+export type Outcome = 'running' | 'queued' | 'finished' | 'failed' | 'gone' | 'unknown' | 'superseded';
 
 export interface DispatchResult {
   d: Dispatch;
@@ -64,7 +64,7 @@ export function resultOf(d: Dispatch, now = Date.now()): DispatchResult {
 }
 
 /** A call logged a moment after its tool turn was written still belongs to it. */
-const SKEW_MS = 2_000;
+export const SKEW_MS = 2_000;
 
 /**
  * Which loaded exchange made each dispatch: the last one that had started by

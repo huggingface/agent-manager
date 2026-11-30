@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import { kindOfFile, listDirectory, mimeOf, readTextHead } from './preview.js';
+import { kindOfFile, LIST_MAX, listDirectory, mimeOf, readTextHead } from './preview.js';
 
 export function fileLinkRoots(workspaces, extra = process.env.AM_FILE_LINK_ROOTS || '{}') {
   const configured = JSON.parse(extra);
@@ -97,9 +97,11 @@ export function fileLinksRouter({ roots, getSession }) {
       if (req.params.action === 'resolve') return res.json(publicTarget);
       if (req.params.action === 'list') {
         if (!dir) throw fail('This reference is a file, not a folder.', 400);
-        // Same rows as the Files pane. Entries are names only: opening one is a
-        // new request, checked again, so a symlink inside cannot lead out.
-        return res.json({ path: relative === '.' ? '' : relative, root, entries: listDirectory(real) });
+        // Same rows as the Files pane, except that a symlink leading out of the
+        // root is never followed and a large folder is capped at LIST_MAX (see
+        // listDirectory). Opening any entry is a new request, checked again.
+        const { entries, truncated } = listDirectory(real, { max: LIST_MAX, confine: fs.realpathSync(roots.get(root)) });
+        return res.json({ path: relative === '.' ? '' : relative, root, entries, ...(truncated ? { truncated } : {}) });
       }
       if (dir) return res.status(400).json({ error: 'This reference points to a folder.', code: 'is-directory' });
       const kind = kindOfFile(real);

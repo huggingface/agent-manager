@@ -308,6 +308,16 @@ mark_checkpoint_floor() {
 # `.~tmp~` is where --delay-updates keeps a file until its rename. An rsync
 # that died left some behind in the durable trees; they are never state, so no
 # restore brings one back and no checkpoint copies one out again.
+# --temp-dir: every rsync that writes onto $DATA_DIR keeps its temporaries on
+# LOCAL disk. Its default temporary is `.<name>.XXXXXX` beside the target, and
+# the bucket mount refuses to create any name starting with `._` (EACCES), so
+# every `_`-prefixed file (`__init__.py`, `_config.yml`) failed with exit 23.
+# A temporary in --temp-dir is `<name>.XXXXXX` and never on the mount. Its
+# rename to $DATA_DIR crosses filesystems (EXDEV), so rsync copies it to
+# `.~tmp~/<name>` there and --delay-updates renames that into place at the
+# end. --delay-updates is what keeps this atomic: without it, rsync answers
+# EXDEV by writing over the target in place. So the two always go together,
+# and the directory is one per pass, removed when the pass ends.
 rsync_tree() {
   bounded "rsync from ${SRC_DESC:-$DATA_DIR}" "" rsync --exclude '.~tmp~/' --exclude '**/.~tmp~/***' "$@"; _rs_rc=$?
   [ "$_rs_rc" -eq 24 ] && _rs_rc=0
@@ -368,11 +378,7 @@ bounded() {
 #          curated plugins Codex downloads again — and its install staging.
 #   claude backups/ come back as the newest few only (restore_claude_backups).
 #          file-history/ is kept: it is what /rewind restores edited files from,
-#          for resumed conversations too. skills/synced/ is Claude Code's copy
-#          of the account's claude.ai skills, which it downloads again; it also
-#          cannot be copied: those skills hold `__init__.py` files, rsync's
-#          temporary for one is `.__init__.py.XXXXXX`, and hf-mount refuses
-#          to create any name starting with `._` (EACCES).
+#          for resumed conversations too.
 rsync_adapter() {
   _dir="$1" _key="$2"; shift 2
   case "$_key" in
@@ -382,8 +388,13 @@ rsync_adapter() {
         --exclude '**/cache/***' --exclude '**/.tmp/***' --exclude '**/mcp-oauth-locks/***' \
         --exclude '/tmp/***' --exclude '/plugins/.remote-plugin-install-staging/***' "$@" ;;
     claude)
-      if [ "$_dir" = restore ]; then set -- --exclude '/backups/***' "$@"; fi
-      rsync_tree --exclude '/skills/synced/***' "$@" ;;
+      # skills/synced/ is Claude Code's copy of the account's claude.ai skills,
+      # downloaded again on start, so it is never checkpointed. It also cannot
+      # be: the bucket mount refuses names starting with `._`, and rsync's temp
+      # file for any `_`-prefixed name (their `__init__.py` files) is exactly
+      # that, so every pass failed on them (exit 23, EACCES on mkstemp).
+      if [ "$_dir" = restore ]; then rsync_tree --exclude '/backups/***' --exclude '/skills/synced/***' "$@"
+      else rsync_tree --exclude '/skills/synced/***' "$@"; fi ;;
     fx)
       rsync_tree --exclude '*.lock' --exclude 'index.pending' "$@" ;;
     pi) rsync_tree --exclude '*.lock' --exclude '/bin/***' --exclude '/tmp/***' "$@" ;;
@@ -605,7 +616,7 @@ checkpoint_tree() {
   hint="$stamp.batch"
   ct_work="$stamp.work.$$"
   rm -rf "$ct_work"
-  mkdir -p "$ct_work"
+  mkdir -p "$ct_work/rsync-tmp"
   mark_checkpoint_floor "$next"
   : > "$ct_work/old"; : > "$ct_work/keep.first"; : > "$ct_work/keep.last"
   : > "$ct_work/untested"; : > "$ct_work/single"
@@ -658,8 +669,9 @@ checkpoint_tree() {
     # the remote tree every 15 seconds — a critical property on the bucket
     # mount. Destination temporaries close before rename, retaining the prior
     # object if this process dies during transfer.
+    # --temp-dir on local disk: see rsync_tree.
     rsync_adapter checkpoint "$key" -a -r --from0 --files-from="$ct_chunk" --delay-updates \
-      "$live/" "$durable/" 2> "$ct_work/err"; ct_one=$?
+      --temp-dir="$ct_work/rsync-tmp" "$live/" "$durable/" 2> "$ct_work/err"; ct_one=$?
     if [ "$ct_one" -eq 0 ]; then
       cat "$ct_work/err" >&2
       ct_copied=$((ct_copied + ct_count))
@@ -860,6 +872,7 @@ checkpoint_sqlite_tree() {
   stage_dir="$AM_LOCAL/agent-state-snapshots"
   mkdir -p "$stage_dir" "$durable/checkpoints"
   staged="$stage_dir/$checkpoint_name.$$.tmp"
+  sqlite_tmp="$stage_dir/$checkpoint_name.$$.rsync-tmp"
   rm -f "$staged"
   escaped=$(printf '%s' "$staged" | sed "s/'/''/g")
 
@@ -879,7 +892,10 @@ checkpoint_sqlite_tree() {
     FAIL_REASON="the backup of $source is not a valid database; the previous checkpoint is kept"; FAIL_PATHS="$db_name"
     return 1
   fi
-  guard rsync -a -I --delay-updates "$staged" "$durable/checkpoints/$checkpoint_name" 2> "$staged.err"; sqlite_rc=$?
+  # --temp-dir on local disk: see rsync_tree.
+  rm -rf "$sqlite_tmp"; mkdir -p "$sqlite_tmp"
+  guard rsync -a -I --delay-updates --temp-dir="$sqlite_tmp" "$staged" "$durable/checkpoints/$checkpoint_name" 2> "$staged.err"; sqlite_rc=$?
+  rm -rf "$sqlite_tmp"
   cat "$staged.err" >&2
   if [ "$sqlite_rc" -ne 0 ]; then
     FAIL_RC="$sqlite_rc" FAIL_PATHS="checkpoints/$checkpoint_name"
@@ -969,6 +985,8 @@ checkpoint_antigravity() {
   stage_dir="$AM_LOCAL/agent-state-snapshots"
   mkdir -p "$stage_dir"
   staged="$stage_dir/antigravity.$$.tmp"
+  agy_tmp="$stage_dir/antigravity.$$.rsync-tmp"
+  rm -rf "$agy_tmp"; mkdir -p "$agy_tmp"
   db_failed=0
   while IFS= read -r rel; do
     [ -s "$live/$rel" ] || continue
@@ -977,7 +995,8 @@ checkpoint_antigravity() {
     if agy_backup "$live/$rel" "$staged"; then
       mkdir -p "$(dirname "$durable/$rel")"
       # -I, as in checkpoint_sqlite_tree: same size and second is not "unchanged".
-      guard rsync -a -I --delay-updates "$staged" "$durable/$rel" && continue
+      # --temp-dir on local disk: see rsync_tree.
+      guard rsync -a -I --delay-updates --temp-dir="$agy_tmp" "$staged" "$durable/$rel" && continue
     fi
     tries=$(awk -v r="$rel" '{ n = $1; sub(/^[0-9]+ /, "") } $0 == r { print n; exit }' "$db_retry" 2>/dev/null)
     tries=$(( ${tries:-0} + 1 ))
@@ -992,7 +1011,7 @@ checkpoint_antigravity() {
       [ -n "$FAIL_REASON" ] || FAIL_REASON="could not take a consistent copy of a database"
     fi
   done < "$db_list"
-  rm -f "$staged" "$db_list"
+  rm -rf "$staged" "$db_list" "$agy_tmp"
   mv "$retry_next" "$db_retry"
   mv "$left_next" "$db_left"
   mv "$db_next" "$db_stamp"
@@ -1132,7 +1151,6 @@ mirror_filters() {
       # fetch just those rather than all ~2,400 — which needs a listing we can
       # trust. A failed, hung or unreadable listing is NOT an empty one: it
       # fails this attempt, and the adapter falls back to the mount.
-      echo '- skills/synced/*'
       _ls="$MIRROR_ROOT/$1.backups.json"
       bounded "listing the Claude backups over the API" "$3" \
         hf buckets list "hf://buckets/$2/backups" --format json >"$_ls" 2>"$_ls.err"; _rc=$?
@@ -1152,7 +1170,7 @@ mirror_filters() {
           | grep -E '^\.claude\.json\.backup\.[0-9]+$' | sort -t . -k 5,5n | tail -n "$KEEP_CLAUDE_BACKUPS" \
           | sed 's|^|+ backups/|'
       fi
-      echo '- backups/*' ;;
+      printf '%s\n' '- skills/synced/*' '- backups/*' ;;  # synced skills: see rsync_adapter
   esac
 }
 
@@ -1440,11 +1458,14 @@ if [ "$MODE" = migrate-antigravity ]; then
     *) echo "usage: $0 migrate-antigravity <dir named antigravity-cli or config>" >&2; exit 2 ;;
   esac
   mkdir -p "$ANTIGRAVITY_DURABLE"
-  if ! rsync_adapter checkpoint antigravity -a --update "$legacy" "$ANTIGRAVITY_DURABLE/"; then
+  stage_dir="$AM_LOCAL/agent-state-snapshots"
+  # --temp-dir on local disk, with --delay-updates: see rsync_tree.
+  migrate_tmp="$stage_dir/antigravity-migrate.$$.rsync-tmp"
+  rm -rf "$migrate_tmp"; mkdir -p "$stage_dir" "$migrate_tmp"
+  if ! rsync_adapter checkpoint antigravity -a --update --delay-updates --temp-dir="$migrate_tmp" "$legacy" "$ANTIGRAVITY_DURABLE/"; then
+    rm -rf "$migrate_tmp"
     echo "agent-state: could not migrate $legacy" >&2; exit 1
   fi
-  stage_dir="$AM_LOCAL/agent-state-snapshots"
-  mkdir -p "$stage_dir"
   staged="$stage_dir/antigravity-migrate.$$.tmp"
   moved=0 skipped=0
   list="$stage_dir/antigravity-migrate.$$.list"
@@ -1453,14 +1474,14 @@ if [ "$MODE" = migrate-antigravity ]; then
     src="$parent/$rel" dst="$ANTIGRAVITY_DURABLE/$rel"
     # --update, as for every other file: a newer durable copy stays.
     if [ -e "$dst" ] && [ "$dst" -nt "$src" ] && { [ ! -e "$src-wal" ] || [ "$dst" -nt "$src-wal" ]; }; then continue; fi
-    if agy_backup "$src" "$staged" && mkdir -p "$(dirname "$dst")" && rsync -a "$staged" "$dst"; then
+    if agy_backup "$src" "$staged" && mkdir -p "$(dirname "$dst")" && rsync -a --delay-updates --temp-dir="$migrate_tmp" "$staged" "$dst"; then
       moved=$((moved + 1))
     else
       echo "agent-state: could not take a consistent copy of $src; it stays in the rollback copy" >&2
       skipped=$((skipped + 1))
     fi
   done < "$list"
-  rm -f "$staged" "$list"
+  rm -rf "$staged" "$list" "$migrate_tmp"
   log "migrate: $legacy: $moved database(s) copied through SQLite's backup, $skipped left in the rollback copy"
   exit 0
 fi

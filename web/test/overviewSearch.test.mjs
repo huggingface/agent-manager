@@ -50,6 +50,7 @@ fs.writeFileSync(stub, `
   export const getSubAgentSummary = () => Promise.reject(new Error('not used'));
   export const sendInput = () => Promise.resolve({ ok: true });
   export const answerSessionRequest = () => Promise.reject(new Error('not used'));
+  export const dismissDeliveryError = () => Promise.resolve({ ok: true });
 `);
 const sessions = [
   { ...session, id: 'one', name: 'Research Agent' },

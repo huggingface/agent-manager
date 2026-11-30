@@ -17,7 +17,7 @@ import { Rails } from '../Rails';
 import { renderMarkdown } from '../../lib/markdown';
 import FileLinkContent from '../FileLinkContent';
 import type { Exchange, Step } from './exchanges';
-import { agentSpawnsOf, agentStatus, anyLive, canOpenAgent, capRows, railIsLast, fmtClock, fmtDur, fmtTok, oneLine, proseOf, splitExchanges, stepSummary, stepText, stepsOf } from './exchanges';
+import { agentSpawnsOf, agentStatus, anyLive, canOpenAgent, capRows, railIsLast, fmtClock, fmtDur, fmtTok, oneLine, proseOf, splitExchanges, stepKeys, stepSummary, stepText, stepsOf } from './exchanges';
 import type { AgentSpawn, AgentStatus } from './exchanges';
 import ToolCall from './ToolCall';
 import { useLazyModule } from '../LazyPanel';
@@ -25,7 +25,8 @@ import { dispatchBlocks, type Dispatch } from '../../lib/dispatches';
 
 // The dispatched-sessions strip and step row are fetched the first time a turn
 // has any: most conversations dispatch nothing, and the reader ships in the
-// entry chunk, which has a size budget (test/lazyPanels.test.mjs).
+// entry chunk, which has a size budget (test/lazyPanels.test.mjs). The same
+// chunk draws an opened image step (TraceImage), for the same reason.
 const loadDispatchUi = () => import('./Dispatches');
 // Stands in while a turn has no dispatches, so the hook is called every render
 // without fetching anything.
@@ -100,6 +101,10 @@ function StepRow({ s, q }: { s: Step; q?: string }) {
   // body and all, so the hit is on screen and the ▲▼ nav can reach it.
   const hit = !!q && stepText(s).toLowerCase().includes(q);
   const open = selfOpen || hit;
+  // An image step fetches the chunk that draws it (its bytes wait until it is
+  // opened); anything else waits on nothing. `module` is only there once ready,
+  // and is read without a kind test, which the entry would pay for.
+  const img = (useLazyModule(s.kind === 'image' ? loadDispatchUi : noUi) as { module?: typeof import('./Dispatches') }).module;
   let label = '';
   let preview = '';
   let full = '';        // set for the kinds that expand in place
@@ -177,7 +182,7 @@ function StepRow({ s, q }: { s: Step; q?: string }) {
             ) : null
           ))}
           {s.kind === 'shell' && <pre className="cs-pre out"><Hi text={s.out} q={q} /></pre>}
-          {s.kind === 'image' && <img className="cs-img" src={s.src} alt="" />}
+          {img && <img.TraceImage s={s as Step & { kind: 'image' }} />}
         </div>
       )}
     </div>
@@ -501,6 +506,11 @@ export function ExchangeView({
   const dispatchUi = useLazyModule(dispatches?.length ? loadDispatchUi : noUi);
   const ui = dispatchUi.kind === 'ready' ? dispatchUi.module : null;
   const steps = useMemo(() => [...stepsBefore, ...stepsAfter], [stepsBefore, stepsAfter]);
+  // By identity, not position: a reader that opened mid-turn prepends steps
+  // here as earlier pages land (see stepKeys).
+  const stepMemo = useRef(new Map<string, string>());
+  const keysBefore = useMemo(() => stepKeys(stepsBefore, stepMemo.current), [stepsBefore]);
+  const keysAfter = useMemo(() => stepKeys(stepsAfter, stepMemo.current), [stepsAfter]);
   // A turn whose match is buried in the work unfolds it, or the search would
   // report a hit with nothing on screen to look at.
   const hitInWork = useMemo(
@@ -628,7 +638,7 @@ export function ExchangeView({
       </div>
       )}
       {isOpen && stepsBefore.length > 0 && (
-        <div className="cx-steps">{stepsBefore.map((s, i) => renderStep(s, `b${i}`))}</div>
+        <div className="cx-steps">{stepsBefore.map((s, i) => renderStep(s, `b${keysBefore[i]}`))}</div>
       )}
 
       {/* The answer sits where it was said. Usually that is after all the work;
@@ -641,7 +651,7 @@ export function ExchangeView({
         </div>
       ) : null}
       {isOpen && stepsAfter.length > 0 && (
-        <div className="cx-steps">{stepsAfter.map((s, i) => renderStep(s, `a${i}`))}</div>
+        <div className="cx-steps">{stepsAfter.map((s, i) => renderStep(s, `a${keysAfter[i]}`))}</div>
       )}
       {/* Dispatches no tool call in this window can be tied to (the call itself
           scrolled out of the loaded window, say) still belong to the turn. */}

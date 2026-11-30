@@ -66,6 +66,10 @@ export const reconnectSession = (id: string, recoveryKey: string) => fetch(`/api
 export const interruptSession = (id: string, turnId: string): Promise<{ok: boolean; requested: boolean; turnId: string}> =>
   fetch(`/api/sessions/${encodeURIComponent(id)}/interrupt`, {method:'POST',headers:HEADERS,body:JSON.stringify({turnId})}).then(json);
 
+// Lift a failed delivery's red mark (Session.deliveryError) by hand.
+export const dismissDeliveryError = (id: string) =>
+  fetch(`/api/sessions/${encodeURIComponent(id)}/delivery-error/dismiss`, { method: 'POST' }).then(json);
+
 export const stopSession = (id: string) =>
   fetch(`/api/sessions/${id}/stop`, { method: 'POST' }).then(json);
 
@@ -629,8 +633,10 @@ export const traceDownloadUrl = (id: string) => `/api/trace/${encodeURIComponent
 // 'trace' is content-detected, not name-detected: a transcript is a .jsonl like
 // any other until /preview reads a line of it (see the route).
 export type FileKind = 'text' | 'markdown' | 'html' | 'image' | 'pdf' | 'video' | 'audio' | 'binary' | 'trace';
-export interface FileEntry { name: string; dir: boolean; size: number; mtime: number; kind?: FileKind; }
-export interface FileListing { path: string; root: string; entries: FileEntry[]; }
+// symlink: a link a file-link listing did not follow (it leads out of the root), so nothing about its target is known.
+export interface FileEntry { name: string; dir: boolean; size: number; mtime: number; kind?: FileKind; symlink?: boolean; }
+// truncated: how many more entries the folder holds than the server listed.
+export interface FileListing { path: string; root: string; entries: FileEntry[]; truncated?: number; }
 export interface FilePreview {
   path: string; name: string; size: number; mtime: number; kind: FileKind; mime: string;
   /** Content tag a save is checked against — null for files too big to edit. */
@@ -835,7 +841,11 @@ export type TraceBlock =
   | { type: 'tool_use'; id?: string; name: string; text: string; more?: number }
   | { type: 'tool_result'; id?: string; text: string; more?: number; failed?: boolean; durationMs?: number }
   | { type: 'shell'; command: string; stdout?: string; stderr?: string; exitCode?: number }
-  | { type: 'image'; src: string; mediaType?: string }
+  /**
+   * `src` is the trace image route for `ref` (the server never sends the bytes
+   * inline any more); an inline data-URL `src` from an older server still works.
+   */
+  | { type: 'image'; src: string; ref?: string; mediaType?: string; bytes?: number; width?: number; height?: number }
   | { type: 'compaction'; text: string };
 
 export interface TraceTurn {

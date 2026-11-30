@@ -38,7 +38,7 @@ import * as crons from './crons.js';
 import { ensureClaudeDialogDefaults, trustWorkspacesRoot } from './first-run.js';
 import {
   attach, agentInfo, deriveState, stop, stopAll, ensureRunning, sendInput, pasteInput, isRunning,
-  waitForInputReady, runIdOf, capturePane, ghosttyReady, ghosttyError, startedAt, restart as restartSession,
+  waitForInputReady, INPUT_READY_TIMEOUT_MS, PROMPT_RETRY_SCHEDULE_MS, beginDeliveryRetry, endDeliveryRetry, clearUnsentLine, runIdOf, capturePane, ghosttyReady, ghosttyError, startedAt, restart as restartSession,
   installClaudeRepinHook, installOpencodeRepinPlugin,
 } from './runner.js';
 
@@ -47,7 +47,8 @@ import {
 // frontend's framing is unchanged.
 const TERM_CTRL = '\x00\x00AM:';
 import { buildUsage } from './usage.js';
-import { buildTraces, traceDigests, digestFor, traceLocation, readTrace, readTraceBundle, readTraceByPath, searchTrace, traceHarnessOf, subagentRoster, readSubagentTrace } from './traces.js';
+import { buildTraces, traceDigests, digestFor, traceLocation, readTrace, readTraceBundle, readTraceByPath, searchTrace, traceHarnessOf, subagentRoster, readSubagentTrace,
+  traceImage, traceImageBundle, traceImageByPath, subagentTraceImage, withImageUrls } from './traces.js';
 import { initPush, publicKey, deviceCount, addSubscription, removeSubscription, sendToAll } from './push.js';
 import { startVisibilityWatch, isLocked, lockState, visibility, onVisibilityChange, lockError } from './visibility.js';
 import { kindOfFile, listDirectory, mimeOf, readTextHead, TEXT_MAX } from './preview.js';
@@ -636,6 +637,7 @@ configureCliUpdate({
     const s = store.get(id);
     if (!s) throw new Error('the session no longer exists');
     await restartSession(s);
+    clearDeliveryError(s.id);
   },
 });
 
@@ -836,7 +838,62 @@ const operatorName = () => process.env.SPACE_AUTHOR_NAME || process.env.AM_USER 
  * agent-to-agent API) go through here, which is what makes remote agents
  * reachable from everywhere the local ones are without duplicating either path.
  */
-async function deliver(session, { text, attachments = [] }, from, { signal = null, agentSourceId = null, requestId = null, runId = null } = {}) {
+async function deliver(session, { text, attachments = [] }, from, { signal = null, agentSourceId = null, requestId = null, runId = null, outcome = null } = {}) {
+  // The same prompt again while it is still being delivered — or, under the
+  // same explicit requestId, just after it landed — is answered from that
+  // delivery instead of being typed twice (deliveryKey). The case: a woken session can take 30 s + the 96 s
+  // cool-off + 10 s, longer than an agent's Bash tool waits for its curl; the
+  // curl is killed, the server delivers anyway, and the agent's retry would
+  // otherwise arrive as a second copy.
+  const key = deliveryKey(session, text, attachments, agentSourceId, requestId);
+  if (key) {
+    const now = Date.now();
+    for (const [k, v] of recentDeliveries) if (v.deliveredAt && now - v.deliveredAt > PROMPT_DEDUPE_MS) recentDeliveries.delete(k);
+    const seen = recentDeliveries.get(key);
+    if (seen) {
+      const state = seen.deliveredAt ? 'delivered' : 'pending';
+      console.warn(`[input] ${session.id}: duplicate prompt from ${from || 'the operator'} (${state}); not typed again`);
+      if (outcome) outcome.duplicate = state;
+      return seen.promise;
+    }
+    const entry = { deliveredAt: 0, promise: null };
+    entry.promise = deliverOnce(session, { text, attachments }, from, { signal, agentSourceId, requestId, runId });
+    recentDeliveries.set(key, entry);
+    // Landed: remembered only under the caller's own requestId. Without one,
+    // the same text again is a new prompt ("yes", "continue", a reminder).
+    // Failed: forgotten, so a retry goes through.
+    const forget = () => { if (recentDeliveries.get(key) === entry) recentDeliveries.delete(key); };
+    entry.promise.then(() => { if (requestId) entry.deliveredAt = Date.now(); else forget(); }, forget);
+    return entry.promise;
+  }
+  return deliverOnce(session, { text, attachments }, from, { signal, agentSourceId, requestId, runId });
+}
+
+// How long a delivered prompt is remembered for deduplication (deliver()).
+// (explicit requestId only; a sender + text key lasts only while pending).
+const PROMPT_DEDUPE_MS = Number(process.env.AM_PROMPT_DEDUPE_MS || 180000);
+const recentDeliveries = new Map();   // key -> { promise, deliveredAt (0 while pending) }
+/**
+ * What makes two deliveries the same one: the caller's own `requestId` (JSON
+ * body or X-AM-Message-Id) when it sends one — remembered while pending and for
+ * PROMPT_DEDUPE_MS after it landed. Else, for an agent caller only, sender +
+ * exact text (+ attachments), and only WHILE THE FIRST IS STILL PENDING: that is
+ * the killed-curl retry overlapping its own delivery. Once it has landed, the
+ * same text again is a deliberate new prompt and is typed. The operator's reply
+ * box gets no key. A failed delivery is forgotten at once, so a retry after a
+ * failure goes through. Shared Codex sessions keep their own requestId
+ * contract (codexInput).
+ */
+function deliveryKey(session, text, attachments, agentSourceId, requestId) {
+  if (sessionRuntime.shared(session)) return null;
+  if (requestId) return `${session.id}\0id\0${requestId}`;
+  if (!agentSourceId) return null;
+  const hash = crypto.createHash('sha256').update(String(text)).update('\0')
+    .update(attachments.map((a) => a.id).join(',')).digest('hex');
+  return `${session.id}\0${agentSourceId}\0${hash}`;
+}
+
+async function deliverOnce(session, { text, attachments = [] }, from, { signal = null, agentSourceId = null, requestId = null, runId = null } = {}) {
   // The privacy lock cancels admitted-but-uncommitted work: every effect below
   // is preceded by this check, so a prompt that was still waiting for its agent
   // to become ready is dropped when the lock lands — not typed a moment later
@@ -846,10 +903,53 @@ async function deliver(session, { text, attachments = [] }, from, { signal = nul
   const scope = lockScope();
   const cancelled = () => { if (scope.signal.aborted || signal?.aborted) throw lockedError(); };
   try {
-    return await deliverInner(session, { text, attachments }, from, { cancelled, signal: scope.signal, agentSourceId, requestId, runId });
+    const result = await deliverInner(session, { text, attachments }, from, { cancelled, signal: scope.signal, agentSourceId, requestId, runId });
+    clearDeliveryError(session.id);
+    return result;
+  } catch (e) {
+    if (DELIVERY_FAILURES[e?.code]) markDeliveryFailed(session.id, from, e);
+    throw e;
   } finally {
     scope.release();
   }
+}
+
+/**
+ * A delivery that finally failed — after every retry — marks its session red
+ * (`deliveryError`, stored on the session so /api/sessions, /api/tree and
+ * /api/agents all carry it): a prompt nobody sees fail is a prompt nobody
+ * resends. Cleared by the next prompt delivered to it, by the operator typing
+ * in its pane, by stopping or archiving it, or by dismissing it
+ * (POST /api/sessions/:id/delivery-error/dismiss). Only failures that leave the
+ * prompt undelivered count; a refusal (input-line-busy) answers its caller at
+ * once and changes nothing on the session.
+ */
+const DELIVERY_FAILURES = {
+  'input-not-confirmed': 'the text may be on its input line, unsent',
+  'input-not-submitted': 'the text is on its input line, unsent',
+  'input-not-ready': 'nothing was typed',
+};
+// The same codes after the text was already typed (error.data.typed): a
+// restart during the re-check, or an OpenCode echo that never came.
+const TYPED_FAILURE = 'the text was typed but never confirmed; check its input line';
+function markDeliveryFailed(id, from, error) {
+  if (!store.get(id)) return;
+  const retries = Number.isInteger(error?.data?.retries) ? error.data.retries : 0;
+  const sender = from || 'the operator';
+  const deliveryError = {
+    code: error.code,
+    from: sender,
+    at: new Date().toISOString(),
+    retries,
+    typed: !!error?.data?.typed || error.code !== 'input-not-ready',
+    summary: `Prompt from ${sender} not delivered (${error.code}${retries ? `, ${retries} ${retries === 1 ? 'retry' : 'retries'}` : ''}): ${error?.data?.typed ? TYPED_FAILURE : DELIVERY_FAILURES[error.code]}`,
+    message: String(error.message || ''),
+  };
+  console.warn(`[input] ${id}: delivery failed — ${deliveryError.summary}`);
+  store.update(id, { deliveryError });
+}
+function clearDeliveryError(id) {
+  if (store.get(id)?.deliveryError) store.update(id, { deliveryError: undefined });
 }
 
 // `runId` pins the delivery to one launch of the pane (boot revival's
@@ -891,12 +991,35 @@ async function deliverInner(session, { text, attachments }, from, { cancelled, s
   const started = runId ? false : ensureRunning(session);
   if (started) {
     // Stop waiting the moment the lock lands rather than at readiness.
-    const ready = await Promise.race([
-      waitForInputReady(session.id),
-      new Promise((resolve) => { if (signal.aborted) resolve(false); else signal.addEventListener('abort', () => resolve(false), { once: true }); }),
-    ]);
-    cancelled();
-    if (!ready) throw new ApiError(409, 'input-not-ready', 'session did not become ready for input within 30 seconds — prompt was not sent');
+    const aborted = new Promise((resolve) => { if (signal.aborted) resolve(false); else signal.addEventListener('abort', () => resolve(false), { once: true }); });
+    // Pending from the first wait on: another prompt meanwhile is refused
+    // (input-line-busy) rather than typed into a pane that is not ready.
+    beginDeliveryRetry(session.id, 'waiting for it to become ready for input');
+    let ready = false;
+    // Nothing has been typed yet, so the whole delivery can simply be retried
+    // (input-not-ready): wait for readiness again, up to each cool-off entry
+    // longer — a resume on a busy box can take well over the first window —
+    // then type and confirm as usual.
+    const schedule = PROMPT_RETRY_SCHEDULE_MS;
+    const t0 = Date.now();
+    try {
+      ready = await Promise.race([waitForInputReady(session.id), aborted]);
+      cancelled();
+      for (let n = 0; !ready && n < schedule.length; n++) {
+        const tag = `retry ${n + 1}/${schedule.length}`;
+        beginDeliveryRetry(session.id, `waiting for it to become ready for input, ${tag}`);
+        console.warn(`[input] ${session.id}: not ready for input; ${tag}, waiting up to ${schedule[n]} ms more`);
+        ready = await Promise.race([waitForInputReady(session.id, schedule[n]), aborted]);
+        cancelled();
+        console.warn(`[input] ${session.id}: ${tag}: ${ready ? `ready after ${Date.now() - t0} ms more; delivering` : 'still not ready'}`);
+      }
+    } finally {
+      endDeliveryRetry(session.id);
+    }
+    if (!ready) {
+      const secs = Math.round((INPUT_READY_TIMEOUT_MS + schedule.reduce((a, b) => a + b, 0)) / 1000);
+      throw new ApiError(409, 'input-not-ready', `session did not become ready for input within ${secs} seconds (${schedule.length} retries) — prompt was not sent`, { retries: schedule.length });
+    }
   }
   for (const command of prelude) {
     cancelled();
@@ -939,9 +1062,11 @@ api.post('/api/sessions/:id/input', async (req, res) => {
       const result = await sessionRuntime.send(s, {text: prompt, attachments, requestId: req.body.requestId}, {signal: res.locals.lockSignal});
       touchInput(s.id); return res.json(result);
     }
-    const started = await deliver(s, { text, attachments }, undefined, { signal: res.locals.lockSignal });
+    const outcome = {};
+    const started = await deliver(s, { text, attachments }, undefined,
+      { signal: res.locals.lockSignal, requestId: req.body?.requestId ?? req.headers['x-am-message-id'], outcome });
     touchInput(s.id);
-    res.json({ ok: true, started });
+    res.json({ ok: true, started, ...(outcome.duplicate ? { duplicate: outcome.duplicate } : {}) });
   } catch (e) {
     throw e;
   }
@@ -1133,6 +1258,8 @@ function agentRow(s, act, d, selfId, mates) {
     recentFiles: d ? d.sinceFiles : [],
     createdAt: s.createdAt,
     archivedAt: s.archivedAt || null,
+    // A prompt to it that finally failed: re-deliver once it is dealt with.
+    deliveryError: s.deliveryError || null,
     ...conversationActivity(d),
   };
 }
@@ -1233,11 +1360,45 @@ api.get('/api/agents/:id/subagents', async (req, res) => {
   }
 });
 
+// One image a conversation response referred to by `ref` instead of carrying
+// it (server/src/trace-images.js). The bytes are what the trace holds, so they
+// are served the way the Files pane serves workspace files: the real type,
+// never sniffed, and a CSP sandbox so an SVG opened directly in a tab is an
+// inert document in an opaque origin. The ref names the bytes (offset + hash),
+// so the same URL can never mean different bytes and the browser may keep it.
+async function sendTraceImage(res, find) {
+  try {
+    const { body, type } = await find();
+    res.set({
+      'Content-Type': type,
+      'Content-Length': String(body.length),
+      'Content-Disposition': 'inline',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': 'sandbox',
+      'Cache-Control': 'private, max-age=31536000, immutable',
+    });
+    res.end(body);
+  } catch (e) {
+    if (e && e.code === 'not-an-image') return res.status(415).json({ error: e.message, code: e.code });
+    if (['no-image', 'no-trace', 'unsupported-harness'].includes(e && e.code)) {
+      return res.status(404).json({ error: e.message, code: e.code === 'no-image' ? 'no-image' : e.code });
+    }
+    throw e;
+  }
+}
+
+api.get('/api/agents/:id/subagents/:agentId/image/:ref', async (req, res) => {
+  const s = store.get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'not found' });
+  return sendTraceImage(res, () => subagentTraceImage(s, req.params.agentId, req.params.ref));
+});
+
 api.get('/api/agents/:id/subagents/:agentId', async (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
   try {
-    res.json(await readSubagentTrace(s, req.params.agentId, traceOpts(req.query)));
+    res.json(withImageUrls(await readSubagentTrace(s, req.params.agentId, traceOpts(req.query)),
+      `/api/agents/${encodeURIComponent(s.id)}/subagents/${encodeURIComponent(req.params.agentId)}/image/`));
   } catch (e) {
     if (['no-trace', 'unsupported-harness', 'trace-not-user-conversation'].includes(e && e.code)) {
       return res.status(404).json({ error: e.message, code: e.code });
@@ -1334,9 +1495,13 @@ api.post('/api/agents/:id/prompt', promptBody, async (req, res) => {
       const delegation=await delegations.create(from.session.id,s.id,{requestId,text});
       return res.status(202).json({ok:true,id:s.id,name:s.name,completionSubscribed:true,delegation});
     }
+    const outcome = {};
     const delivered = await deliver(s, {text: shared ? text : `[message from ${from.session.name}:] ${text}`}, from.session.name,
-      {signal:res.locals.lockSignal, agentSourceId:from.session.id, requestId});
-    res.json({ok:true, id:s.id, name:s.name, completionSubscribed:false, ...(shared ? {...delivered, started:false} : {started:delivered})});
+      {signal:res.locals.lockSignal, agentSourceId:from.session.id, requestId, outcome});
+    // `duplicate`: this prompt was already pending or delivered (deliver's
+    // deduplication); it was not typed again.
+    res.json({ok:true, id:s.id, name:s.name, completionSubscribed:false, ...(shared ? {...delivered, started:false} : {started:delivered}),
+      ...(outcome.duplicate ? {duplicate:outcome.duplicate} : {})});
   } catch (e) {
     throw e;
   }
@@ -2539,7 +2704,15 @@ work, not the state.
 ### Send an ordinary message
 
 Use the same endpoint with \`{"requestId":"a saved UUID","text":"message"}\`.
-This sends a message without a completion subscription. Shared Codex receivers
+This sends a message without a completion subscription. Delivery to a stopped
+session waits for it to wake and can take about 2.5 minutes: give curl
+\`--max-time 200\` (or a longer Bash timeout). A retry after a timeout is
+safe: the same text from you to the same session while the first is still
+being delivered waits for it and answers \`"duplicate":"pending"\`, and a
+repeat with the same requestId within 3 minutes of delivery answers
+\`"duplicate":"delivered"\`; neither is typed twice. Without a requestId, the
+same text after the first has landed is a new prompt and is typed. A 409 \`input-line-busy\` means
+another prompt to that session is in flight: wait and retry. Shared Codex receivers
 require a request ID; keep it stable on retries. A successful response with
 \`completionSubscribed:false\` is explicit about this distinction. Do not infer
 subscription from \`from\`, successful resolve, or a successful prompt response.
@@ -2827,7 +3000,8 @@ api.get('/api/files/:id', (req, res) => {
   fs.mkdirSync(root, { recursive: true });
   const dir = resolveSafe(root, req.query.path);
   if (!dir || !fs.existsSync(dir)) return res.status(400).json({ error: 'bad path' });
-  const entries = listDirectory(dir);
+  // Uncapped: this is the operator's own view (the cap is for file links).
+  const { entries } = listDirectory(dir);
   res.json({ path: path.relative(root, dir), root: path.basename(root), entries });
 });
 
@@ -3138,13 +3312,22 @@ function traceOpts(q) {
   };
 }
 
+api.get('/api/files/:id/trace/image/:ref', async (req, res) => {
+  const s = store.get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'not found' });
+  const f = resolveSafe(folderPathOf(s), req.query.path);
+  if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) return res.status(404).json({ error: 'not found' });
+  return sendTraceImage(res, () => traceImageByPath(f, req.params.ref));
+});
+
 api.get('/api/files/:id/trace', async (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
   const f = resolveSafe(folderPathOf(s), req.query.path);
   if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) return res.status(404).json({ error: 'not found' });
   try {
-    res.json(await readTraceByPath(f, traceOpts(req.query)));
+    res.json(withImageUrls(await readTraceByPath(f, traceOpts(req.query)),
+      `/api/files/${encodeURIComponent(s.id)}/trace/image/`, `?path=${encodeURIComponent(req.query.path)}`));
   } catch (e) {
     // "not a transcript" is an ordinary answer here, not a failure: the pane
     // falls back to showing the file as text. A codex guardian rollout is the
@@ -3230,14 +3413,18 @@ api.get('/api/folders', (req, res) => {
 
 function sessionsWithState() {
   const info = agentInfo();
+  // One bindings lookup for the whole roster, from memory: this runs on every
+  // poll of every tab, and the file lives on the bucket (#235). The snapshot
+  // is display only; every decision that acts on a binding reads the file.
+  const bindings = codexBindings.snapshot();
   // The roster must render with a damaged bindings file: without this, one bad
   // byte makes /api/tree and /api/sessions 500 and the sidebar never loads.
   let bound = [];
-  try { bound = codexBindings.read(); } catch { bound = []; }
+  try { bound = bindings.read(); } catch { bound = []; }
   const shared = new Set(bound.map((binding) => binding.amSessionId));
   return store.list().map((s) => {
     const state = deriveState(s, info.get(s.id));
-    const runtime = sessionRuntime.presentation(s);
+    const runtime = sessionRuntime.presentation(s, bindings);
     return { ...s, terminalRunning: isRunning(s.id), codexShared: s.cli === 'codex' && (s.codexSharedOnly || shared.has(s.id)), state, running: state !== 'stopped', inputRequired: info.get(s.id)?.inputRequired || null, ...runtime };
   });
 }
@@ -3619,7 +3806,7 @@ api.post('/api/sessions/:id/archive', (req, res) => {
   if (!isRemote(s.cli) && !PASSIVE_CLIS.includes(s.cli)) stop(s.id);
   // Archiving a pinned session is allowed and clears the pin: see the pin
   // routes below for why the two cannot both be true.
-  res.json(store.update(s.id, { archivedAt: new Date().toISOString(), pinnedAt: undefined }));
+  res.json(store.update(s.id, { archivedAt: new Date().toISOString(), pinnedAt: undefined, deliveryError: undefined }));
 });
 
 // ---------- pinning ----------
@@ -3686,6 +3873,18 @@ api.post('/api/sessions/:id/stop', (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
   stop(s.id);
+  clearDeliveryError(s.id);
+  res.json({ ok: true });
+});
+
+// The operator has seen a failed delivery (deliveryError) and dealt with it.
+// Also lifts the pane's unsent-line mark, so the next send is not refused for
+// a prompt the operator has already sent or cleared by hand.
+api.post('/api/sessions/:id/delivery-error/dismiss', (req, res) => {
+  const s = store.get(req.params.id);
+  if (!s) return res.status(404).json({ error: 'not found' });
+  clearDeliveryError(s.id);
+  clearUnsentLine(s.id);
   res.json({ ok: true });
 });
 
@@ -3872,17 +4071,18 @@ api.get('/api/trace/:id', async (req, res) => {
 
   const source = pane.traceSource || { kind: 'session', ref: pane.id };
   const opts = traceOpts(req.query);
+  const images = `/api/trace/${encodeURIComponent(pane.id)}/image/`;
 
   try {
     if (source.kind === 'bundle') {
       const dir = bundleDir(source.ref);
       if (!dir) return res.status(400).json({ error: 'bad bundle ref' });
-      return res.json(await readTraceBundle(dir, opts));
+      return res.json(withImageUrls(await readTraceBundle(dir, opts), images));
     }
     const target = store.get(source.ref);
     if (!target) return res.status(404).json({ error: 'source session is gone', code: 'no-trace' });
     const page = await readTrace(target, opts);
-    res.json(await sessionRuntime.trace(target, page, {interactive: pane.id === target.id && !opts.summary && !req.query.before}));
+    res.json(withImageUrls(await sessionRuntime.trace(target, page, {interactive: pane.id === target.id && !opts.summary && !req.query.before}), images));
   } catch (e) {
     // These are expected states, not failures: no transcript yet, an
     // unsupported CLI, or a codex guardian rollout. The pane renders the reason.
@@ -3899,6 +4099,22 @@ api.get('/api/trace/:id', async (req, res) => {
 //
 // Bounded per request and continued with `cursor`; the reader asks for this
 // explicitly, so nothing here runs on a keystroke or on mount.
+// An image in this pane's conversation, by the ref the conversation gave. The
+// pane resolves to its source exactly as GET /api/trace/:id does.
+api.get('/api/trace/:id/image/:ref', async (req, res) => {
+  const pane = store.get(req.params.id);
+  if (!pane) return res.status(404).json({ error: 'not found' });
+  const source = pane.traceSource || { kind: 'session', ref: pane.id };
+  if (source.kind === 'bundle') {
+    const dir = bundleDir(source.ref);
+    if (!dir) return res.status(400).json({ error: 'bad bundle ref' });
+    return sendTraceImage(res, () => traceImageBundle(dir, req.params.ref));
+  }
+  const target = store.get(source.ref);
+  if (!target) return res.status(404).json({ error: 'source session is gone', code: 'no-trace' });
+  return sendTraceImage(res, () => traceImage(target, req.params.ref));
+});
+
 api.get('/api/trace/:id/search', async (req, res) => {
   const pane = store.get(req.params.id);
   if (!pane) return res.status(404).json({ error: 'not found' });
@@ -4240,7 +4456,7 @@ wss.on('connection', (ws, req) => {
       // Not every frame on this channel is you: the emulator answers the TUI's
       // device-attribute and cursor queries down the same path, instantly on
       // attach. Opening a pane is not sending it something.
-      if (!terminalReply) touchInput(session.id);
+      if (!terminalReply) { touchInput(session.id); clearDeliveryError(session.id); }
     }
     else if (msg.t === 'r') handle.resize(msg.cols, msg.rows);
     else if (msg.t === 'claim') handle.claim();

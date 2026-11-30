@@ -25,6 +25,12 @@
 //              turns it into `Step 2 of 2` — a confirmation over the same
 //              rows, the prompt still selected — and nothing else moves.
 //   stepTail — text after the step counter, e.g. " (esc to interrupt)".
+//   pasteDialog — the paste is never shown: a numbered "Trust this folder?"
+//              dialog is drawn where the composer was (a woken TUI that put
+//              up a question instead of taking the text).
+// Read once at startup:
+//   bootBusyMs — keep repainting a boot spinner this long before drawing the
+//              composer or reading any input (a resume on a busy box).
 // Every Enter received is appended to $FAKE_DIR/enters, every submit to
 // $FAKE_DIR/submitted (and, with the pane's AM_ID, to $FAKE_DIR/submitted-by).
 import fs from 'node:fs';
@@ -51,6 +57,16 @@ const draw = () => {
   drawnRows = rows.reduce((n, l) => n + Math.max(1, Math.ceil([...l].length / cols)), 0);
 };
 process.stdin.setRawMode?.(true);
+const bootBusyMs = mode().bootBusyMs || 0;
+if (bootBusyMs) {
+  const until = Date.now() + bootBusyMs;
+  let n = 0;
+  while (Date.now() < until) {
+    process.stdout.write(`\rresuming conversation ${'|/-\\'[n++ % 4]} ${n}`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  }
+  process.stdout.write('\r\x1b[K');
+}
 process.stdout.write('fake codex\r\n');
 draw();
 let buf = '';
@@ -67,7 +83,12 @@ process.stdin.on('data', (chunk) => {
       if (m.startMs) { startingUntil = Date.now() + m.startMs; setTimeout(draw, m.startMs + 10); }
       line = pasted.length > 1000 ? `[Pasted Content ${pasted.length} chars]` : pasted;
       typedRun = 0;
-      if (m.paintMs) { shown = false; setTimeout(() => { shown = true; draw(); }, m.paintMs); } else draw();
+      if (m.pasteDialog) {
+        inDialog = true;
+        process.stdout.write(`\r${drawnRows > 1 ? `\x1b[${drawnRows - 1}A` : ''}\x1b[J  Trust this folder?\r\n› 1. Yes\r\n  2. No\r\n  Enter to confirm · Esc to cancel`);
+        continue;
+      }
+      if (m.paintMs) { shown = false; setTimeout(() => { shown = true; draw(); }, m.paintMs); } else { shown = true; draw(); }
       continue;
     }
     if (buf.startsWith('\x1b[200~')) { inPaste = true; pasted = ''; buf = buf.slice(6); continue; }
