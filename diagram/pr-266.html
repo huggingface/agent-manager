@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent Manager PR 266</title>
+<style>
+  @font-face { font-family: "Routed Gothic"; src: url("fonts/routed-gothic.ttf"); unicode-range: U+0000-0030, U+0032-FFFF; }
+  @font-face { font-family: "Routed Gothic Narrow"; src: url("fonts/routed-gothic-narrow.ttf"); unicode-range: U+0000-0030, U+0032-FFFF; }
+  @font-face { font-family: "Routed Gothic"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); unicode-range: U+0031; }
+  @font-face { font-family: "Routed Gothic Narrow"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); unicode-range: U+0031; }
+  @font-face { font-family: "Letter Gothic"; src: url("fonts/LetterGothicCode-R.ttf"); font-weight: 400; }
+  @font-face { font-family: "Letter Gothic"; src: url("fonts/LetterGothicCode-B.ttf"); font-weight: 700; }
+
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @media print { html, body { background: none; } }
+
+  :root {
+    --ink: #000000;
+    --paper: #ffffff;
+    --type: "Iowan Old Style", "Iowan", Georgia, serif;
+    --leroy: "Routed Gothic Narrow", "Routed Gothic", sans-serif;
+    --selectric: "Letter Gothic", "Courier", monospace;
+  }
+  @media print { :root { --paper: #ffffff; } }
+
+  .page {
+    position: relative;
+    width: 210mm;
+    height: 297mm;
+    margin: 0 auto;
+    padding: 9mm 15mm 0 16mm;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--type);
+    font-size: 8pt;
+    line-height: 1.33;
+    letter-spacing: 0.055em;
+    overflow: hidden;
+  }
+
+  .head { text-align: center; line-height: 1.25; }
+  .head .doc { font-weight: 700; font-size: 8.6pt; letter-spacing: 0.06em; }
+  .head .title { font-weight: 700; font-size: 8.6pt; letter-spacing: 0.08em; margin-top: 1.2mm; }
+  .head .ctype { display: inline-block; background: var(--ink); color: var(--paper); font-family: "Routed Gothic", sans-serif;
+    font-weight: 400; font-size: 7.6pt; letter-spacing: 0.1em; padding: 0.35mm 1.6mm 0.15mm; vertical-align: 0.2mm; }
+  .rule { height: 0; border-top: 1.5pt solid var(--ink); margin: 1.4mm -2mm 0; }
+
+  .foot { position: absolute; left: 16mm; right: 15mm; bottom: 9mm; }
+  .foot .rule { margin: 0 -2mm 1.6mm; }
+  .foot .facts { text-align: center; letter-spacing: 0.06em; font-size: 8pt; }
+
+  .para { display: grid; grid-template-columns: 19mm 1fr; position: relative; }
+  .para .num { letter-spacing: 0.08em; }
+  .para h2 { margin: 0 0 0.8mm; font: inherit; font-weight: 400; letter-spacing: 0.08em; }
+  .para p { margin: 0 0 1mm; text-indent: 9mm; text-align: left; }
+  .nowrap { white-space: nowrap; }
+
+  figure { margin: 2.0mm 0 0; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { text-align: center; margin-top: 0.6mm; letter-spacing: 0.07em; }
+  figcaption .n { margin-right: 3mm; }
+
+  svg text { font-family: var(--leroy); fill: var(--ink); letter-spacing: 0.04px; }
+  svg .t     { fill: none; stroke: var(--ink); stroke-width: 0.17; stroke-linecap: round; }
+  svg .panel { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-dasharray: 2 1; }
+  svg .wa    { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-linejoin: round; marker-end: url(#nh-arrow); }
+  svg .bx    { fill: var(--paper); stroke: var(--ink); stroke-width: 0.25; }
+  svg .bxh   { fill: var(--paper); stroke: var(--ink); stroke-width: 0.5; }
+  svg .bxd   { fill: var(--paper); stroke: var(--ink); stroke-width: 0.3; stroke-dasharray: 0.4 0.5; }
+  svg .wh    { fill: none; stroke: var(--ink); stroke-width: 0.5; stroke-linejoin: round; marker-end: url(#nh-arrow); }
+  svg .we    { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-dasharray: 1 0.7; marker-end: url(#nh-arrow); }
+  svg .tag   { fill: var(--ink); }
+  svg .tagt  { fill: var(--paper); font-size: 1.85px; font-family: "Routed Gothic", sans-serif; letter-spacing: 0.08px; }
+  svg .cn    { font-size: 1.8px; }
+  svg .lbl   { font-size: 2.35px; }
+  svg .lbl-s { font-size: 2.05px; }
+  svg .lbl-b { font-size: 2.5px; font-family: "Routed Gothic", sans-serif; }
+  svg .lbl2  { font-size: 2.4px; }
+  svg .code  { font-size: 2.4px; font-family: "Routed Gothic", sans-serif; }
+
+  .lower { display: grid; grid-template-columns: 1fr 64mm; column-gap: 6mm; margin-top: 2.8mm; }
+  .tcap { text-align: center; letter-spacing: 0.07em; margin: 0 0 0.8mm; }
+  table { width: 100%; border-collapse: collapse; font-size: 7.3pt; line-height: 1.2; }
+  th, td { border: 0.6pt solid var(--ink); padding: 0.4mm 1.6mm; text-align: left; vertical-align: top; font-weight: 400; }
+  thead th { text-align: center; letter-spacing: 0.1em; padding: 0.5mm 1.6mm; }
+  td.v { white-space: nowrap; }
+
+  .notice { text-align: left; margin-bottom: 1.8mm; }
+  .notice .tag { display: block; text-align: center; letter-spacing: 0.18em; font-weight: 700; text-decoration: underline; text-underline-offset: 1.6pt; text-decoration-thickness: 0.6pt; margin-bottom: 0.8mm; }
+  .notice p { margin: 0; font-size: 7.35pt; line-height: 1.26; }
+
+  .card { border: 0.8pt solid var(--ink); font-family: var(--selectric); font-size: 7.05pt; line-height: 1.28; letter-spacing: 0; }
+  .card .bar { background: var(--ink); color: var(--paper); font-weight: 700; padding: 0.5mm 1.8mm; display: flex; justify-content: space-between; }
+  .card ol { list-style: none; margin: 0; padding: 0.8mm 1.8mm 0.9mm; }
+  .card li { display: grid; grid-template-columns: 3.2mm 1fr; white-space: pre; }
+
+  .tab { position: absolute; right: 0; top: 112mm; width: 8.5mm; height: 17mm; background: var(--ink); color: var(--paper);
+    font-family: "Routed Gothic", sans-serif; font-size: 8pt; letter-spacing: 0.08em; display: flex; align-items: center; justify-content: center; }
+  svg .w    { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-linejoin: round; }
+  svg .ev   { fill: none; stroke: var(--ink); stroke-width: 0.18; stroke-dasharray: 1 0.7; }
+  svg .vid  { fill: url(#nh-hatch); stroke: var(--ink); stroke-width: 0.35; }
+  svg .aud  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.5; }
+  svg .gap  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.35; stroke-dasharray: 0.6 0.5; }
+  svg .dot  { fill: var(--ink); }
+</style>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<marker id="nh-arrow" viewBox="0 0 6 4" refX="5.6" refY="2" markerWidth="2.4" markerHeight="1.3" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M0,0 L6,2 L0,4 Z" fill="#000"/></marker>
+<pattern id="nh-hatch" width="1.1" height="1.1" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="1.1" stroke="#000" stroke-width="0.2"/></pattern>
+</defs></svg>
+<div class="page">
+  <header class="head">
+    <div class="doc">AGENT MANAGER - PR #266 - <span class="ctype">NEW FEATURE</span></div>
+    <div class="title">PROMPT DELIVERY: RETRY WITH COOL-OFF (1/5/10/20/60 S)<br>INSTEAD OF FAILING ON BUSY SESSIONS</div>
+    <div class="rule"></div>
+  </header>
+  <div class="tab">RTY</div>
+
+  <section class="para" style="margin-top:1.7mm">
+    <div class="num">1</div>
+    <div>
+      <h2>INTRODUCTION.</h2>
+      <p>On 30 Nov 2026 a reminder woke 18 sessions at once on a busy box; 14 sends failed <span class="nowrap">input-not-confirmed</span> after 17&ndash;42 s and the text later sat on the input line, unsent. This PR keeps looking on a cool-off schedule instead of failing after one window, never typing twice and still pressing Enter only on positive evidence, and marks a session red when a delivery finally fails (figure 1).</p>
+    </div>
+  </section>
+
+  <figure>
+    <svg viewBox="0 0 180 95" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Prompt delivery retry parts and flows">
+<rect class="panel" x="1.5" y="2.5" width="37" height="44"/><text class="lbl-s" x="3.4" y="5.6">CALLERS (HTTP, HELD OPEN)</text>
+<rect class="bx" x="3.5" y="9" width="33" height="14"/>
+<text class="lbl" x="20.00" y="13.90" text-anchor="middle">BOARD-MANAGER, AGENTS</text>
+<text class="lbl-s" x="20.00" y="16.80" text-anchor="middle">POST /API/AGENTS/:ID/PROMPT</text>
+<text class="lbl-s" x="20.00" y="19.70" text-anchor="middle">GET /API/AGENTS: DELIVERYERROR</text>
+<rect class="bx" x="3.5" y="28" width="33" height="13"/>
+<text class="lbl" x="20.00" y="33.85" text-anchor="middle">OVERVIEW REPLY BOX</text>
+<text class="lbl-s" x="20.00" y="36.75" text-anchor="middle">POST /API/SESSIONS/:ID/INPUT</text>
+<rect class="panel" x="44" y="2.5" width="74" height="88.5"/><text class="lbl-s" x="46" y="5.6">SERVER (NODE)</text>
+<rect class="bxh" x="46.5" y="9" width="69" height="19"/>
+<rect class="tag" x="108.5" y="6.6" width="6.6" height="2.4"/><text class="tagt" x="111.80" y="8.45" text-anchor="middle">MOD</text>
+<circle cx="48.70" cy="11.30" r="1.55" fill="#fff" stroke="#000" stroke-width="0.3"/><text class="cn" x="48.70" y="11.95" text-anchor="middle">1</text>
+<text class="lbl2" x="81.00" y="14.95" text-anchor="middle">INDEX.JS - DELIVER() / DELIVERINNER()</text>
+<text class="lbl-s" x="81.00" y="17.85" text-anchor="middle">INPUT-NOT-READY: WAITFORINPUTREADY() AGAIN</text>
+<text class="lbl-s" x="81.00" y="20.75" text-anchor="middle">MARKDELIVERYFAILED() - CLEARDELIVERYERROR()</text>
+<text class="lbl-s" x="81.00" y="23.65" text-anchor="middle">POST /API/SESSIONS/:ID/DELIVERY-ERROR/DISMISS</text>
+<rect class="bxh" x="46.5" y="33" width="69" height="14"/>
+<rect class="tag" x="108.5" y="30.6" width="6.6" height="2.4"/><text class="tagt" x="111.80" y="32.45" text-anchor="middle">MOD</text>
+<circle cx="48.70" cy="35.30" r="1.55" fill="#fff" stroke="#000" stroke-width="0.3"/><text class="cn" x="48.70" y="35.95" text-anchor="middle">2</text>
+<text class="lbl2" x="81.00" y="37.90" text-anchor="middle">RUNNER.JS - SENDINPUT() / UNSUBMITTEDINPUT()</text>
+<text class="lbl-s" x="81.00" y="40.80" text-anchor="middle">REFUSEWHILERETRYING() -&gt; 409 INPUT-LINE-BUSY</text>
+<text class="lbl-s" x="81.00" y="43.70" text-anchor="middle">UNSENT_LINE HOLDS OVER A LINE THAT READS EMPTY</text>
+<rect class="bxh" x="46.5" y="52" width="69" height="18"/>
+<rect class="tag" x="108.5" y="49.6" width="6.6" height="2.4"/><text class="tagt" x="111.80" y="51.45" text-anchor="middle">NEW</text>
+<circle cx="48.70" cy="54.30" r="1.55" fill="#fff" stroke="#000" stroke-width="0.3"/><text class="cn" x="48.70" y="54.95" text-anchor="middle">3</text>
+<text class="lbl2" x="81.00" y="57.45" text-anchor="middle">SUBMITCONFIRMED() - RECHECKCOMPOSER()</text>
+<text class="lbl-s" x="81.00" y="60.35" text-anchor="middle">NEVER TYPES AGAIN - RE-READS THE COMPOSER</text>
+<text class="lbl-s" x="81.00" y="63.25" text-anchor="middle">PROMPTINCOMPOSER() HOLDS -&gt; ONE ENTER</text>
+<text class="lbl-s" x="81.00" y="66.15" text-anchor="middle">SOMETHINGELSEONTHELINE() -&gt; STOP, NO ENTER</text>
+<rect class="bxh" x="46.5" y="75" width="69" height="12"/>
+<rect class="tag" x="108.5" y="72.6" width="6.6" height="2.4"/><text class="tagt" x="111.80" y="74.45" text-anchor="middle">NEW</text>
+<circle cx="48.70" cy="77.30" r="1.55" fill="#fff" stroke="#000" stroke-width="0.3"/><text class="cn" x="48.70" y="77.95" text-anchor="middle">4</text>
+<text class="lbl2" x="81.00" y="80.35" text-anchor="middle">PROMPT_RETRY_SCHEDULE_MS</text>
+<text class="lbl-s" x="81.00" y="83.25" text-anchor="middle">AM_PROMPT_RETRY_SCHEDULE_MS = 1000,5000,10000,20000,60000</text>
+<path class="bxh" d="M131,9 L131,24 A22.5,1.8 0 0 0 176,24 L176,9"/><ellipse class="bxh" cx="153.5" cy="9" rx="22.5" ry="1.8"/>
+<rect class="tag" x="167" y="6" width="6.6" height="2.4"/><text class="tagt" x="170.30" y="7.85" text-anchor="middle">NEW</text>
+<circle cx="134.20" cy="13.20" r="1.55" fill="#fff" stroke="#000" stroke-width="0.3"/><text class="cn" x="134.20" y="13.85" text-anchor="middle">5</text>
+<text class="lbl" x="153.5" y="14.60" text-anchor="middle">SESSIONS.JSON (STORE)</text>
+<text class="lbl-s" x="153.5" y="17.50" text-anchor="middle">DELIVERYERROR {CODE, FROM, AT,</text>
+<text class="lbl-s" x="153.5" y="20.40" text-anchor="middle">RETRIES, SUMMARY, MESSAGE}</text>
+<rect class="panel" x="128" y="31" width="50.5" height="21"/><text class="lbl-s" x="130" y="34.1">BROWSER</text>
+<rect class="bxh" x="131" y="36.5" width="45" height="13"/>
+<rect class="tag" x="169" y="34.1" width="6.6" height="2.4"/><text class="tagt" x="172.30" y="35.95" text-anchor="middle">MOD</text>
+<circle cx="133.20" cy="38.80" r="1.55" fill="#fff" stroke="#000" stroke-width="0.3"/><text class="cn" x="133.20" y="39.45" text-anchor="middle">6</text>
+<text class="lbl2" x="153.50" y="40.90" text-anchor="middle">ROW - CARD - PANE HEADER</text>
+<text class="lbl-s" x="153.50" y="43.80" text-anchor="middle">RED BLOCKED FRAME (ROWMARK)</text>
+<text class="lbl-s" x="153.50" y="46.70" text-anchor="middle">DELIVERYERRORNOTE: DISMISS</text>
+<rect class="panel" x="128" y="56" width="50.5" height="20"/><text class="lbl-s" x="130" y="59.1">PTY</text>
+<rect class="bx" x="131" y="61" width="45" height="12"/>
+<text class="lbl" x="153.50" y="66.35" text-anchor="middle">CLAUDE CODE / CODEX TUI</text>
+<text class="lbl-s" x="153.50" y="69.25" text-anchor="middle">LIVE COMPOSER - MAY PAINT LATE ON WAKE</text>
+<rect class="bx" x="131" y="80" width="45" height="10"/>
+<text class="lbl" x="153.50" y="84.35" text-anchor="middle">SERVER CONSOLE</text>
+<text class="lbl-s" x="153.50" y="87.25" text-anchor="middle">[INPUT] &lt;ID&gt;: RE-CHECK N/5 ...</text>
+<line class="wa" x1="36.5" y1="16" x2="46.1" y2="16"/>
+<polyline class="wa" points="36.5,34.5 41.3,34.5 41.3,22 46.1,22"/>
+<line class="wa" x1="81" y1="28" x2="81" y2="32.6"/>
+<line class="wa" x1="81" y1="47" x2="81" y2="51.6"/>
+<line class="we" x1="81" y1="75" x2="81" y2="70.4"/><text class="lbl-s" x="82.4" y="73.4">TIMER</text>
+<line class="wh" x1="115.5" y1="14" x2="130.6" y2="14"/><text class="lbl-s" x="123.2" y="13" text-anchor="middle">SET, CLEAR</text>
+<line class="we" x1="153.5" y1="25.8" x2="153.5" y2="36.1"/><text class="lbl-s" x="155" y="28.9">POLL /API/TREE</text>
+<polyline class="wh" points="131,46 120.5,46 120.5,24 115.9,24"/><text class="lbl-s" transform="translate(123.3 35) rotate(-90)" text-anchor="middle">DISMISS</text>
+<line class="wh" x1="115.5" y1="64" x2="130.6" y2="64"/><text class="lbl-s" x="123.2" y="63" text-anchor="middle">KEYS</text>
+<line class="we" x1="131" y1="68.5" x2="115.9" y2="68.5"/><text class="lbl-s" x="122.4" y="67.5" text-anchor="middle">SCREEN</text>
+<line class="we" x1="118" y1="85" x2="130.6" y2="85"/><text class="lbl-s" x="124.3" y="84" text-anchor="middle">LOG</text>
+<rect class="t" x="1.5" y="51" width="37" height="40" fill="none"/>
+<text class="lbl-s" x="3.4" y="54.2">LEGEND</text>
+<rect class="bx" x="3.4" y="56.2" width="6.6" height="2.3"/><text class="lbl-s" x="12" y="58.1">EXISTED, UNCHANGED</text>
+<rect class="tag" x="3.4" y="60.1" width="6.6" height="2.3"/><text class="tagt" x="6.7" y="61.9" text-anchor="middle">NEW</text><text class="lbl-s" x="12" y="62.0">ADDED BY THIS PR</text>
+<rect class="tag" x="3.4" y="64.0" width="6.6" height="2.3"/><text class="tagt" x="6.7" y="65.8" text-anchor="middle">MOD</text><text class="lbl-s" x="12" y="65.9">CHANGED BY THIS PR</text>
+<rect class="bxd" x="3.4" y="67.9" width="6.6" height="2.3"/><text class="lbl-s" x="6.7" y="69.7" text-anchor="middle" style="font-size:1.85px">DEP</text><text class="lbl-s" x="12" y="69.8">DEPRECATED OR HIDDEN</text>
+<line class="wa" x1="3.4" y1="72.9" x2="10" y2="72.9"/><text class="lbl-s" x="12" y="73.7">CALL / DATA, EXISTING</text>
+<line class="wh" x1="3.4" y1="76.8" x2="10" y2="76.8"/><text class="lbl-s" x="12" y="77.6">FLOW ADDED OR CHANGED</text>
+<line class="we" x1="3.4" y1="80.7" x2="10" y2="80.7"/><text class="lbl-s" x="12" y="81.5">EVENT / SIGNAL</text>
+<path class="bx" d="M3.4,84.4 L3.4,85.6 A3.3,0.8 0 0 0 10,85.6 L10,84.4"/><ellipse class="bx" cx="6.7" cy="84.4" rx="3.3" ry="0.8"/><text class="lbl-s" x="12" y="86.0">STORAGE</text>
+<text class="code" x="178.5" y="94.2" text-anchor="end">RTY-501A</text>
+
+    </svg>
+    <figcaption><span class="n">Figure 1.</span>Prompt Delivery Path, Retry Points and the Red Delivery Mark</figcaption>
+  </figure>
+
+  <section class="para" style="margin-top:1.6mm">
+    <div class="num">2</div>
+    <div>
+      <h2>HOW IT WORKS.</h2>
+      <p>A woken session not ready in 30 s gets up to five more waits before anything is typed (1). Typed text not seen in 10 s is not typed again: the composer is re-read on the same schedule and one Enter goes in once <span class="nowrap">promptInComposer()</span> sees this prompt; other text or a dialog stops it (3, 4). Meanwhile a second send is refused, and after a failure the unsent mark holds (2). A final failure stores <span class="nowrap">deliveryError</span> (5), drawn red in the UI until cleared (6) (figure 2).</p>
+    </div>
+  </section>
+
+  <figure>
+    <svg viewBox="0 0 180 47" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Retry timeline">
+<text class="lbl-s" x="2" y="6.4">SECONDS AFTER THE SEND</text>
+<line class="w" x1="34.0" y1="7.4" x2="170.50" y2="7.4"/>
+<line class="t" x1="34.00" x2="34.00" y1="7.4" y2="6"/><text class="lbl-s" x="34.00" y="5.3" text-anchor="middle">0</text><line class="t" x1="36.10" x2="36.10" y1="7.4" y2="6.8"/><line class="t" x1="38.20" x2="38.20" y1="7.4" y2="6.8"/><line class="t" x1="40.30" x2="40.30" y1="7.4" y2="6.8"/><line class="t" x1="42.40" x2="42.40" y1="7.4" y2="6.8"/><line class="t" x1="44.50" x2="44.50" y1="7.4" y2="6"/><text class="lbl-s" x="44.50" y="5.3" text-anchor="middle">10</text><line class="t" x1="46.60" x2="46.60" y1="7.4" y2="6.8"/><line class="t" x1="48.70" x2="48.70" y1="7.4" y2="6.8"/><line class="t" x1="50.80" x2="50.80" y1="7.4" y2="6.8"/><line class="t" x1="52.90" x2="52.90" y1="7.4" y2="6.8"/><line class="t" x1="55.00" x2="55.00" y1="7.4" y2="6"/><text class="lbl-s" x="55.00" y="5.3" text-anchor="middle">20</text><line class="t" x1="57.10" x2="57.10" y1="7.4" y2="6.8"/><line class="t" x1="59.20" x2="59.20" y1="7.4" y2="6.8"/><line class="t" x1="61.30" x2="61.30" y1="7.4" y2="6.8"/><line class="t" x1="63.40" x2="63.40" y1="7.4" y2="6.8"/><line class="t" x1="65.50" x2="65.50" y1="7.4" y2="6"/><text class="lbl-s" x="65.50" y="5.3" text-anchor="middle">30</text><line class="t" x1="67.60" x2="67.60" y1="7.4" y2="6.8"/><line class="t" x1="69.70" x2="69.70" y1="7.4" y2="6.8"/><line class="t" x1="71.80" x2="71.80" y1="7.4" y2="6.8"/><line class="t" x1="73.90" x2="73.90" y1="7.4" y2="6.8"/><line class="t" x1="76.00" x2="76.00" y1="7.4" y2="6"/><text class="lbl-s" x="76.00" y="5.3" text-anchor="middle">40</text><line class="t" x1="78.10" x2="78.10" y1="7.4" y2="6.8"/><line class="t" x1="80.20" x2="80.20" y1="7.4" y2="6.8"/><line class="t" x1="82.30" x2="82.30" y1="7.4" y2="6.8"/><line class="t" x1="84.40" x2="84.40" y1="7.4" y2="6.8"/><line class="t" x1="86.50" x2="86.50" y1="7.4" y2="6"/><text class="lbl-s" x="86.50" y="5.3" text-anchor="middle">50</text><line class="t" x1="88.60" x2="88.60" y1="7.4" y2="6.8"/><line class="t" x1="90.70" x2="90.70" y1="7.4" y2="6.8"/><line class="t" x1="92.80" x2="92.80" y1="7.4" y2="6.8"/><line class="t" x1="94.90" x2="94.90" y1="7.4" y2="6.8"/><line class="t" x1="97.00" x2="97.00" y1="7.4" y2="6"/><text class="lbl-s" x="97.00" y="5.3" text-anchor="middle">60</text><line class="t" x1="99.10" x2="99.10" y1="7.4" y2="6.8"/><line class="t" x1="101.20" x2="101.20" y1="7.4" y2="6.8"/><line class="t" x1="103.30" x2="103.30" y1="7.4" y2="6.8"/><line class="t" x1="105.40" x2="105.40" y1="7.4" y2="6.8"/><line class="t" x1="107.50" x2="107.50" y1="7.4" y2="6"/><text class="lbl-s" x="107.50" y="5.3" text-anchor="middle">70</text><line class="t" x1="109.60" x2="109.60" y1="7.4" y2="6.8"/><line class="t" x1="111.70" x2="111.70" y1="7.4" y2="6.8"/><line class="t" x1="113.80" x2="113.80" y1="7.4" y2="6.8"/><line class="t" x1="115.90" x2="115.90" y1="7.4" y2="6.8"/><line class="t" x1="118.00" x2="118.00" y1="7.4" y2="6"/><text class="lbl-s" x="118.00" y="5.3" text-anchor="middle">80</text><line class="t" x1="120.10" x2="120.10" y1="7.4" y2="6.8"/><line class="t" x1="122.20" x2="122.20" y1="7.4" y2="6.8"/><line class="t" x1="124.30" x2="124.30" y1="7.4" y2="6.8"/><line class="t" x1="126.40" x2="126.40" y1="7.4" y2="6.8"/><line class="t" x1="128.50" x2="128.50" y1="7.4" y2="6"/><text class="lbl-s" x="128.50" y="5.3" text-anchor="middle">90</text><line class="t" x1="130.60" x2="130.60" y1="7.4" y2="6.8"/><line class="t" x1="132.70" x2="132.70" y1="7.4" y2="6.8"/><line class="t" x1="134.80" x2="134.80" y1="7.4" y2="6.8"/><line class="t" x1="136.90" x2="136.90" y1="7.4" y2="6.8"/><line class="t" x1="139.00" x2="139.00" y1="7.4" y2="6"/><text class="lbl-s" x="139.00" y="5.3" text-anchor="middle">100</text><line class="t" x1="141.10" x2="141.10" y1="7.4" y2="6.8"/><line class="t" x1="143.20" x2="143.20" y1="7.4" y2="6.8"/><line class="t" x1="145.30" x2="145.30" y1="7.4" y2="6.8"/><line class="t" x1="147.40" x2="147.40" y1="7.4" y2="6.8"/><line class="t" x1="149.50" x2="149.50" y1="7.4" y2="6"/><text class="lbl-s" x="149.50" y="5.3" text-anchor="middle">110</text><line class="t" x1="151.60" x2="151.60" y1="7.4" y2="6.8"/><line class="t" x1="153.70" x2="153.70" y1="7.4" y2="6.8"/><line class="t" x1="155.80" x2="155.80" y1="7.4" y2="6.8"/><line class="t" x1="157.90" x2="157.90" y1="7.4" y2="6.8"/><line class="t" x1="160.00" x2="160.00" y1="7.4" y2="6"/><text class="lbl-s" x="160.00" y="5.3" text-anchor="middle">120</text><line class="t" x1="162.10" x2="162.10" y1="7.4" y2="6.8"/><line class="t" x1="164.20" x2="164.20" y1="7.4" y2="6.8"/><line class="t" x1="166.30" x2="166.30" y1="7.4" y2="6.8"/><line class="t" x1="168.40" x2="168.40" y1="7.4" y2="6.8"/><line class="t" x1="170.50" x2="170.50" y1="7.4" y2="6"/><text class="lbl-s" x="170.50" y="5.3" text-anchor="middle">130</text>
+<text class="lbl-s" x="2" y="13.1">INPUT-NOT-READY</text><text class="lbl-s" x="2" y="15.6">NOTHING TYPED YET</text>
+<rect class="vid" x="34.00" y="11" width="31.50" height="2.8"/><rect class="aud" x="65.50" y="11" width="1.05" height="2.8"/><rect class="aud" x="66.55" y="11" width="5.25" height="2.8"/><rect class="aud" x="71.80" y="11" width="10.50" height="2.8"/><text class="lbl-s" x="77.05" y="13.1" text-anchor="middle">3</text><rect class="aud" x="82.30" y="11" width="21.00" height="2.8"/><text class="lbl-s" x="92.80" y="13.1" text-anchor="middle">4</text><rect class="aud" x="103.30" y="11" width="63.00" height="2.8"/><text class="lbl-s" x="134.80" y="13.1" text-anchor="middle">5</text><text class="lbl-s" x="34.60" y="16.8">WAITFORINPUTREADY 30 S</text>
+<text class="lbl-s" x="167.50" y="13.1">FAIL</text>
+<text class="lbl-s" x="2" y="24.1">INPUT-NOT-CONFIRMED</text><text class="lbl-s" x="2" y="26.6">TYPED ONCE AT 0 S</text>
+<rect class="vid" x="34.00" y="22" width="10.50" height="2.8"/><rect class="aud" x="44.50" y="22" width="1.05" height="2.8"/><rect class="aud" x="45.55" y="22" width="5.25" height="2.8"/><rect class="aud" x="50.80" y="22" width="10.50" height="2.8"/><text class="lbl-s" x="56.05" y="24.1" text-anchor="middle">3</text><rect class="aud" x="61.30" y="22" width="21.00" height="2.8"/><text class="lbl-s" x="71.80" y="24.1" text-anchor="middle">4</text><rect class="aud" x="82.30" y="22" width="63.00" height="2.8"/><text class="lbl-s" x="113.80" y="24.1" text-anchor="middle">5</text><text class="lbl-s" x="34.60" y="27.8">PASTE_SHOWN 10 S</text>
+<text class="lbl-s" x="146.50" y="24.1">FAIL, NO ENTER</text>
+<line class="ev" x1="56.05" y1="17.6" x2="56.05" y2="22"/><path class="dot" d="M55.35,20.6 L56.75,20.6 L56.05,21.8 Z"/><text class="lbl-s" x="57.05" y="20.8">SHOWN AT 21 S -&gt; ONE ENTER, 200</text>
+<text class="lbl-s" x="2" y="34.1">ANOTHER SEND, SAME</text><text class="lbl-s" x="2" y="36.6">SESSION</text>
+<rect class="gap" x="44.50" y="32" width="100.80" height="2.8"/><text class="lbl-s" x="94.90" y="34.1" text-anchor="middle">409 INPUT-LINE-BUSY (NOT QUEUED, NOT GLUED ON)</text>
+<text class="lbl-s" x="146.50" y="34.1">THEN UNSENT MARK</text>
+<line class="ev" x1="145.30" y1="20.4" x2="145.30" y2="35.6"/><line class="ev" x1="166.30" y1="9" x2="166.30" y2="14.6"/>
+<rect class="vid" x="2" y="40.5" width="5" height="2.4"/><text class="lbl-s" x="8.2" y="42.5">FIRST WINDOW (EXISTED)</text><rect class="aud" x="48" y="40.5" width="5" height="2.4"/><text class="lbl-s" x="54.2" y="42.5">RETRY N OF 5 (NEW): 1, 5, 10, 20, 60 S</text><rect class="gap" x="112" y="40.5" width="5" height="2.4"/><text class="lbl-s" x="118.2" y="42.5">REFUSED WHILE PENDING</text>
+<text class="code" x="178.5" y="46.2" text-anchor="end">RTY-502A</text>
+
+    </svg>
+    <figcaption><span class="n">Figure 2.</span>Retry Timeline With the Default Schedule</figcaption>
+  </figure>
+
+  <div class="lower">
+    <div>
+      <section class="para"><div class="num">3</div><div><h2>DATA.</h2></div></section>
+      <div class="tcap">Table 1. Delivery Retry Constants and Codes</div>
+      <table>
+        <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>Default retry schedule, ms</td><td class="v">1000,5000,10000,20000,60000</td></tr>
+          <tr><td>Time added in the worst case</td><td class="v">96 s</td></tr>
+          <tr><td>First windows: paste shown / input ready</td><td class="v">10 s / 30 s</td></tr>
+          <tr><td>Send while a retry is pending</td><td class="v">409 input-line-busy</td></tr>
+          <tr><td>Codes that set deliveryError</td><td class="v">input-not-confirmed, -submitted, -ready</td></tr>
+          <tr><td>Dismiss route</td><td class="v">POST …/delivery-error/dismiss</td></tr>
+          <tr><td>Entry chunk budget (lazyPanels)</td><td class="v">802 → 803 kB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <div class="notice">
+        <span class="tag">CAUTION</span>
+        <p>After input-not-confirmed the text may still appear on the line. Sends to that session are refused until the line is submitted in the pane, it restarts, or the mark is dismissed.</p>
+      </div>
+      <div class="card">
+        <div class="bar"><span>VERIFY DELIVERY RETRY</span><span>OPERATOR</span></div>
+        <ol>
+          <li><span>1</span><span>LOGS - grep "[input]"</span></li>
+          <li><span></span><span>√ re-check N/5 ... pressing Enter</span></li>
+          <li><span>2</span><span>FAILED - row frame red</span></li>
+          <li><span></span><span>√ hover: "Prompt from ..."</span></li>
+          <li><span>3</span><span>API - GET /api/agents</span></li>
+          <li><span></span><span>√ .deliveryError.code set</span></li>
+          <li><span>4</span><span>CARD - press "Dismiss"</span></li>
+          <li><span></span><span>√ red gone, next send ok</span></li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <footer class="foot">
+    <div class="rule"></div>
+    <div class="facts">PR #266 - prompt-retry - opened 30 Nov 2026 - last commit 30 Nov 2026 - 1 commit, +539 / &minus;30</div>
+  </footer>
+</div>
+<script>
+  document.fonts.ready.then(() => {
+    const page = document.querySelector('.page')
+    const foot = page.querySelector('.foot')
+    let bottom = 0
+    for (const el of page.children) {
+      if (el === foot || el.classList.contains('tab')) continue
+      bottom = Math.max(bottom, el.getBoundingClientRect().bottom)
+    }
+    const free = (foot.getBoundingClientRect().top - bottom) * 25.4 / 96
+    document.documentElement.dataset.fit = free >= 0 ? `ok, ${free.toFixed(1)} mm free above the footer` : `OVERFLOW by ${(-free).toFixed(1)} mm`
+  })
+</script>
+</body>
+</html>
