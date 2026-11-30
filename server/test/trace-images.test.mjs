@@ -64,6 +64,10 @@ const IMG = {
   bogus: notImage,
   other: png(640, 480, 5),
   viewed: png(320, 200, 6),
+  piPasted: png(1024, 768, 7),
+  piRead: jpeg(400, 300, 8),
+  agyA: png(1440, 900, 9),
+  agyB: gif(48, 24, 10),
 };
 const b64 = (k) => IMG[k].toString('base64');
 const claudeImage = (k, mediaType = 'image/png') => ({ type: 'image', source: { type: 'base64', media_type: mediaType, data: b64(k) } });
@@ -95,6 +99,40 @@ const rollout = [
     output: [{ type: 'input_image', image_url: `data:image/png;base64,${b64('viewed')}`, detail: 'original' }] } },
   { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Seen.' }] } },
 ].map((l, i) => JSON.stringify({ timestamp: at(i), ...l })).join('\n') + '\n';
+
+// A pi session: an image pasted with the prompt, and one its read tool returned.
+const PI_UUID = 'bbbbbbbb-0000-4000-8000-000000000001';
+const piImage = (k, mimeType) => ({ type: 'image', mimeType, data: b64(k) });
+const piLines = [
+  { type: 'session', version: 3, id: PI_UUID, cwd: '/w' },
+  { type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'what is this?' }, piImage('piPasted', 'image/png')] } },
+  { type: 'message', message: { role: 'assistant', model: 'pi-test', content: [{ type: 'toolCall', id: 'r1', name: 'read', arguments: { path: '/w/p.jpg' } }] } },
+  { type: 'message', message: { role: 'toolResult', toolCallId: 'r1', content: [{ type: 'text', text: 'Read image file' }, piImage('piRead', 'image/jpeg')] } },
+  { type: 'message', message: { role: 'assistant', model: 'pi-test', content: [{ type: 'text', text: 'A chart.' }] } },
+].map((l, i) => JSON.stringify({ timestamp: at(i), ...l })).join('\n') + '\n';
+
+// An Antigravity conversation: agy's SQLite db, one protobuf per step. The
+// operator's prompt carries two images (UserInput field 9: mime type, bytes).
+const AGY_ID = 'cccccccc-0000-4000-8000-000000000001';
+const pbVarint = (n) => { const o = []; while (n >= 128) { o.push((n % 128) | 128); n = Math.floor(n / 128); } o.push(n); return Buffer.from(o); };
+const pb = (tree) => Buffer.concat(tree.flatMap(([f, v]) => {
+  if (typeof v === 'number') return [pbVarint(f * 8), pbVarint(v)];
+  const body = Buffer.isBuffer(v) ? v : typeof v === 'string' ? Buffer.from(v) : pb(v);
+  return [pbVarint(f * 8 + 2), pbVarint(body.length), body];
+}));
+const writeAgy = async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = path.join(HOME, '.gemini', 'antigravity-cli', 'conversations');
+  fs.mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(path.join(dir, `${AGY_ID}.db`));
+  db.exec('CREATE TABLE `steps` (`idx` integer,`step_type` integer NOT NULL DEFAULT 0,`status` integer NOT NULL DEFAULT 0,`has_subtrajectory` numeric NOT NULL DEFAULT false,`metadata` blob,`error_details` blob,`permissions` blob,`task_details` blob,`render_info` blob,`step_payload` blob,`step_format` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`));');
+  const put = db.prepare('insert into steps (idx, step_type, status, step_payload) values (?, ?, ?, ?)');
+  const md = (sec) => [5, [[1, [[1, 1767225600 + sec], [2, 0]]]]];
+  put.run(0, 14, 3, pb([[1, 14], [4, 3], md(0), [19, [[2, 'compare these'],
+    [9, [[1, 'image/png'], [2, IMG.agyA]]], [9, [[1, 'image/gif'], [2, IMG.agyB]]]]]]));
+  put.run(1, 15, 3, pb([[1, 15], [4, 3], md(1), [20, [[8, 'The second is smaller.']]]]));
+  db.close();
+};
 
 const { SPACE_ID, AM_DISTRIBUTE_SKILLS, ...BASE_ENV } = process.env;
 // For the locked run: the Space's own visibility check answers "public", which
@@ -142,6 +180,12 @@ try {
   await start();
   const shots = await (await post('/api/sessions', { cli: 'claude', name: 'shots', path: 'shots' })).json();
   const other = await (await post('/api/sessions', { cli: 'claude', name: 'other', path: 'other' })).json();
+  // Made as plain panes, turned into a pi and an Antigravity pane below.
+  const piPane = await (await post('/api/sessions', { cli: 'claude', name: 'pi', path: 'pi' })).json();
+  const agyPane = await (await post('/api/sessions', { cli: 'claude', name: 'agy', path: 'agy' })).json();
+  fs.mkdirSync(path.join(HOME, '.pi', 'agent', 'sessions', '--w--'), { recursive: true });
+  fs.writeFileSync(path.join(HOME, '.pi', 'agent', 'sessions', '--w--', `2026-01-01T00-00-00-000Z_${PI_UUID}.jsonl`), piLines);
+  await writeAgy();
   fs.writeFileSync(path.join(PROJECTS, 'aaaaaaaa-0000-4000-8000-000000000001.jsonl'), shotsLines(workdir('shots')));
   fs.writeFileSync(path.join(PROJECTS, 'aaaaaaaa-0000-4000-8000-000000000002.jsonl'), claudeTranscript(workdir('other'), [
     { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'mine' }, claudeImage('other')] } },
@@ -252,6 +296,8 @@ try {
   const sessionsFile = path.join(DATA_DIR, 'sessions.json');
   const stored = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'));
   stored.find((entry) => entry.id === shots.id).sessionUuid = 'aaaaaaaa-0000-4000-8000-000000000001';
+  Object.assign(stored.find((entry) => entry.id === piPane.id), { cli: 'pi', sessionUuid: PI_UUID });
+  Object.assign(stored.find((entry) => entry.id === agyPane.id), { cli: 'antigravity', antigravityConversationId: AGY_ID });
   fs.writeFileSync(sessionsFile, JSON.stringify(stored, null, 2));
   await start();
   const [subImg] = imagesOf(await (await fetch(`${API}/api/agents/${shots.id}/subagents/a1?tail=1&v=2`)).json());
@@ -260,6 +306,45 @@ try {
   check('a sub-agent serves its own images', fromSub?.status === 200 && fromSub.body.equals(IMG.anim));
   const subOther = await getBytes(`/api/agents/${other.id}/subagents/a1/image/${subImg?.ref}`);
   check('and not through a session that is not its parent', subOther.status === 404, String(subOther.status));
+
+  // ---- every reader on main gives refs: pi (JSONL) and Antigravity (SQLite) ----
+  const harnesses = [
+    ['pi', piPane, [['piPasted', 'image/png', 1024, 768], ['piRead', 'image/jpeg', 400, 300]]],
+    ['Antigravity', agyPane, [['agyA', 'image/png', 1440, 900], ['agyB', 'image/gif', 48, 24]]],
+  ];
+  const refsBy = {};
+  for (const [name, pane, want] of harnesses) {
+    for (const [mode, query] of [['window', 'tail=1&v=2'], ['index page', 'offset=0&limit=200']]) {
+      const r = await fetch(`${API}/api/trace/${pane.id}?${query}`);
+      const text = await r.text();
+      const imgs = r.ok ? imagesOf(JSON.parse(text)) : [];
+      check(`${name} ${mode}: its images are refs with their route, size and type`, r.status === 200 && imgs.length === want.length
+        && imgs.every((b, i) => b.src === `/api/trace/${pane.id}/image/${b.ref}` && b.mediaType === want[i][1]
+          && b.width === want[i][2] && b.height === want[i][3] && b.bytes === IMG[want[i][0]].length),
+        `${r.status} ${JSON.stringify(imgs)}`.slice(0, 400));
+      check(`${name} ${mode}: no image data in the response`,
+        !/base64/.test(text) && want.every(([k]) => !text.includes(b64(k).slice(0, 64))) && text.length < 20_000, `${text.length} bytes`);
+      if (mode === 'window') refsBy[name] = imgs;
+    }
+    for (const [i, [k, type]] of want.entries()) {
+      const got = refsBy[name][i] && await getBytes(refsBy[name][i].src);
+      check(`${name}: ${k} served as its exact bytes (${type})`, got?.status === 200 && got.body.equals(IMG[k]) && got.headers.get('content-type') === type,
+        JSON.stringify({ status: got?.status, type: got?.headers.get('content-type') }));
+    }
+  }
+  if (refsBy.pi?.length) {
+    const blocks = (await (await fetch(`${API}/api/trace/${piPane.id}?tail=1&v=2`)).json()).turns.flatMap((t) => t.blocks);
+    const res = blocks.find((x) => x.type === 'tool_result' && x.id === 'r1');
+    check('pi: a tool\'s image follows its result, not base64 in it',
+      res && res.text === 'Read image file' && blocks[blocks.indexOf(res) + 1]?.ref === refsBy.pi[1].ref, JSON.stringify(blocks.map((x) => x.type)));
+  }
+  const crossed = {
+    'an Antigravity ref asked of the pi pane': refsBy.Antigravity?.[0] && await getBytes(`/api/trace/${piPane.id}/image/${refsBy.Antigravity[0].ref}`),
+    'a pi ref asked of the Antigravity pane': refsBy.pi?.[0] && await getBytes(`/api/trace/${agyPane.id}/image/${refsBy.pi[0].ref}`),
+    'a Claude ref asked of the Antigravity pane': await getBytes(`/api/trace/${agyPane.id}/image/${pasted.ref}`),
+    'an Antigravity step that holds no image': refsBy.Antigravity?.[0] && await getBytes(`/api/trace/${agyPane.id}/image/1.${refsBy.Antigravity[0].ref.split('.')[1]}`),
+  };
+  for (const [what, r] of Object.entries(crossed)) check(`refused: ${what}`, r?.status === 404, String(r?.status));
 
   // ---- a locked manager serves none of it ----
   await stop();

@@ -41,7 +41,7 @@ function parseDataUrl(url) {
 
 /**
  * The base64 image a transcript content item embeds, as `{ b64, mediaType }`,
- * or null. Covers both harnesses' shapes; anything else (an http URL, a file
+ * or null. Covers Claude's, Codex's and pi's shapes; anything else (an http URL, a file
  * reference) is not data we hold.
  */
 export function embeddedImage(c) {
@@ -49,6 +49,10 @@ export function embeddedImage(c) {
   if (c.type === 'image' && c.source && typeof c.source.data === 'string' && c.source.data
     && (c.source.type === undefined || c.source.type === 'base64')) {
     return { b64: c.source.data, mediaType: typeof c.source.media_type === 'string' ? c.source.media_type : null };
+  }
+  // pi (and OpenAI-style tool output): { type:'image', data, mimeType }.
+  if (c.type === 'image' && typeof c.data === 'string' && c.data) {
+    return { b64: c.data, mediaType: typeof c.mimeType === 'string' ? c.mimeType : null };
   }
   if (c.type === 'input_image' || c.type === 'image') {
     const url = typeof c.image_url === 'string' ? c.image_url : typeof c.image_url?.url === 'string' ? c.image_url.url : null;
@@ -172,48 +176,79 @@ async function recordAt(file, offset) {
 }
 
 // Recently opened records, so the dozen images one Codex script output carries
-// cost one read of that (multi-MB) line rather than a dozen. A hit is still
-// matched by hash, so a stale entry can only miss, never serve wrong bytes.
-const recent = new Map(); // `${file}\0${offset}` -> Map<hash, img>
+// cost one read of that (multi-MB) line rather than a dozen. Each entry is the
+// record's index: image hash -> image. A hit is still matched by hash, so a
+// stale entry can only miss, never serve wrong bytes.
+//
+// A burst matters as much as a sequence: a reader that opens a step with a
+// dozen screenshots asks for them all at once. Lookups of the same record that
+// arrive while it is being read wait for that one read (`pending`) instead of
+// each starting their own, so N images in one huge line cost one read, not N.
+const recent = new Map(); // `${file}\0${locator}` -> Map<hash, img>
+const pending = new Map(); // same key -> Promise<Map<hash, img> | null>
 let recentChars = 0;
 const RECENT_MAX_CHARS = 48 * 1024 * 1024;
+const RECENT_MAX = 8;
+const charsOf = (images) => [...images.values()].reduce((n, i) => n + i.b64.length, 0);
 function remember(key, images) {
-  const chars = [...images.values()].reduce((n, i) => n + i.b64.length, 0);
+  const chars = charsOf(images);
   if (chars > RECENT_MAX_CHARS) return;
-  while (recent.size && (recent.size >= 8 || recentChars + chars > RECENT_MAX_CHARS)) {
+  if (recent.has(key)) { recentChars -= charsOf(recent.get(key)); recent.delete(key); }
+  while (recent.size && (recent.size >= RECENT_MAX || recentChars + chars > RECENT_MAX_CHARS)) {
     const [oldest, val] = recent.entries().next().value;
-    recentChars -= [...val.values()].reduce((n, i) => n + i.b64.length, 0);
+    recentChars -= charsOf(val);
     recent.delete(oldest);
   }
   recent.set(key, images); recentChars += chars;
+}
+
+let reads = 0; // records actually loaded, for tests
+
+/**
+ * The image with `hash` in the record that `locator` names inside `file`, or
+ * null. `load(locator)` returns that record's embedded images ({ b64,
+ * mediaType }, any iterable) or null when no such record exists; it runs at
+ * most once per record while the record stays cached, and once per burst of
+ * concurrent lookups.
+ */
+async function imageInRecord(file, locator, hash, load) {
+  const key = `${file}\0${locator}`;
+  const cached = recent.get(key);
+  if (cached) { recent.delete(key); recent.set(key, cached); return cached.get(hash) || null; }
+  let p = pending.get(key);
+  if (!p) {
+    p = (async () => {
+      reads++;
+      const imgs = await load(locator);
+      if (!imgs) return null;
+      const found = new Map();
+      for (const i of imgs) found.set(hashOf(i.b64), i);
+      remember(key, found);
+      return found;
+    })().finally(() => pending.delete(key));
+    pending.set(key, p);
+  }
+  const found = await p;
+  return found ? found.get(hash) || null : null;
 }
 
 // What may go out, and as what. An SVG is served too — the route's CSP sandbox
 // keeps it from running as a document — but only when it really is one.
 const SERVABLE = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif', 'image/svg+xml']);
 
-/**
- * The bytes behind `ref` in `file`: `{ body, type }`, or an error with
- * `code: 'no-image'` (unknown or stale ref) / `'not-an-image'`.
- */
-export async function readImageRef(file, ref) {
+const fail = (code, message) => Object.assign(new Error(message), { code });
+
+// `<locator>.<hash>` -> { locator (a number), hash }, or a no-image error.
+function parseRef(ref) {
   const m = REF.exec(String(ref || ''));
-  const fail = (code, message) => Object.assign(new Error(message), { code });
   if (!m) throw fail('no-image', 'not an image ref');
-  const offset = parseInt(m[1], 36);
-  const hash = m[2];
-  const key = `${file}\0${offset}`;
-  let img = recent.get(key)?.get(hash);
-  if (!img) {
-    const st = await fsp.stat(file).catch(() => null);
-    if (!st || !Number.isSafeInteger(offset) || offset >= st.size) throw fail('no-image', 'no such image in this trace');
-    const record = await recordAt(file, offset);
-    if (!record) throw fail('no-image', 'no such image in this trace');
-    const found = new Map();
-    for (const i of imagesIn(record)) found.set(hashOf(i.b64), i);
-    remember(key, found);
-    img = found.get(hash);
-  }
+  const locator = parseInt(m[1], 36);
+  if (!Number.isSafeInteger(locator)) throw fail('no-image', 'not an image ref');
+  return { locator, hash: m[2] };
+}
+
+// The found image as what goes out: its bytes and the type they really are.
+function served(img) {
   if (!img) throw fail('no-image', 'no such image in this trace');
   const body = Buffer.from(img.b64, 'base64');
   const type = sniffImageType(body);
@@ -221,4 +256,32 @@ export async function readImageRef(file, ref) {
   return { body, type };
 }
 
+/**
+ * The bytes behind `ref` in the JSONL transcript `file` (the locator is the
+ * byte offset a record starts at): `{ body, type }`, or an error with
+ * `code: 'no-image'` (unknown or stale ref) / `'not-an-image'`.
+ */
+export async function readImageRef(file, ref) {
+  const { locator: offset, hash } = parseRef(ref);
+  const img = await imageInRecord(file, offset, hash, async (at) => {
+    const st = await fsp.stat(file).catch(() => null);
+    if (!st || at >= st.size) return null;
+    const record = await recordAt(file, at);
+    return record ? imagesIn(record) : null;
+  });
+  return served(img);
+}
+
+/**
+ * The bytes behind `ref` in a transcript whose records are not lines: the
+ * locator is whatever `load` understands (an Antigravity step index), and
+ * `load(locator)` returns that record's images as `{ b64, mediaType }`, or null.
+ * `file` only keys the cache. Same answers and errors as readImageRef.
+ */
+export async function readImageRefWith(file, ref, load) {
+  const { locator, hash } = parseRef(ref);
+  return served(await imageInRecord(file, locator, hash, load));
+}
+
+export const __imageReadsForTest = () => reads;
 export const __recentForTest = () => recent;

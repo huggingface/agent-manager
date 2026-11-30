@@ -142,7 +142,13 @@ needed: the store uses immutable snapshots and React's external-store adapter.
   `GET …/image/:ref` beside the route the conversation came from seeks to that
   offset, reads that one record and serves the image only if the hash matches,
   so it cannot reach a file, a record or bytes the transcript does not hold, and
-  can be cached as immutable. Each conversation route fills in `src` for its
+  can be cached as immutable. Claude, Codex and pi transcripts are lines, so
+  their locator is the byte offset; an Antigravity conversation is a SQLite db,
+  so its locator is the step index, resolved from the reader's step cache. A
+  record that has been read is kept as an index (hash -> image) for the last 8
+  records, and lookups that arrive while a record is being read wait for that
+  one read: a dozen screenshots in one multi-MB line cost one read, not twelve
+  (`server/test/trace-images-cache.test.mjs`). Each conversation route fills in `src` for its
   own image route. The reader mounts an image when its step is opened, as
   `loading="lazy"` with its box laid out from the known size; the code that
   draws it (TraceImage) rides in the reader's on-demand Dispatches chunk, and

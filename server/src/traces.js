@@ -16,7 +16,7 @@ import { cachedTrace, traceRevision } from './trace-revision.js';
 import { outputHash } from './output-id.js';
 import { codeModeUses, codeModeResults, patchFiles, stripDataUrls } from './codex-code-mode.js';
 import { STEP, STATUS, readAgySteps, listAgyConversations, agyConversationPath, agyConversationExists, agyChangeKey, stepInFlight } from './antigravity.js';
-import { embeddedImage, imageBlock, readImageRef } from './trace-images.js';
+import { embeddedImage, imageBlock, readImageRef, readImageRefWith } from './trace-images.js';
 
 // Workspace-wide trace analytics: parse every Claude transcript and Codex
 // rollout on the Space into per-conversation stats (turns, tool calls, web
@@ -1051,7 +1051,8 @@ function normalizeAgyDb(dbPath, out) {
       if (s.cwd) out.cwd = s.cwd;
       const blocks = [];
       if (s.text?.trim()) blocks.push(textBlock('text', s.text));
-      for (const im of s.images) blocks.push({ type: 'image', src: dataUrl(im.data.toString('base64'), im.mediaType), mediaType: im.mediaType });
+      // By reference: the locator is the step index (agyImageRef serves it).
+      for (const im of s.images) blocks.push(imageBlock(s.idx, { b64: im.data.toString('base64'), mediaType: im.mediaType }));
       if (blocks.length) out.push({ role: 'user', ts, blocks });
       continue;
     }
@@ -2607,8 +2608,10 @@ async function normalizePi(file, out, range) {
     const m = j.message;
     if (m.role === 'system') continue;
     if (m.role === 'toolResult') {
-      const res = { type: 'tool_result', id: m.toolCallId, ...capText(flattenToolContent(m.content)), failed: !!m.isError };
-      if (!stitch.file(res.id, res)) out.push({ role: 'assistant', blocks: [res] });
+      // An image a tool returned (pi's read of a .png) follows its result.
+      const { text, images } = splitToolContent(m.content, j[RECORD_AT]);
+      const res = { type: 'tool_result', id: m.toolCallId, ...capText(text), failed: !!m.isError };
+      if (!stitch.file(res.id, res, images)) out.push({ role: 'assistant', blocks: [res, ...images] });
       continue;
     }
     if (m.role !== 'user' && m.role !== 'assistant') continue;
@@ -2617,7 +2620,7 @@ async function normalizePi(file, out, range) {
     if (m.usage) msg.usage = { in: (m.usage.input || 0) + (m.usage.cacheWrite || 0), out: m.usage.output || 0, cacheRead: m.usage.cacheRead || 0 };
     for (const c of Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }]) {
       if (c.type === 'toolCall') { const use = { type: 'tool_use', id: c.id, name: c.name || 'tool', ...capText(c.arguments) }; msg.blocks.push(use); stitch.register(use, msg); }
-      else if (c.type === 'image' && c.data) msg.blocks.push({ type: 'image', src: dataUrl(c.data, c.mimeType), mediaType: c.mimeType });
+      else if (embeddedImage(c)) msg.blocks.push(imageBlock(j[RECORD_AT], embeddedImage(c)));
       else if (c.type === 'thinking' && c.thinking) msg.blocks.push(textBlock('thinking', c.thinking));
       else if (c.type === 'text' && c.text) msg.blocks.push(textBlock('text', c.text));
     }
@@ -3689,16 +3692,28 @@ export function withImageUrls(response, base, suffix = '') {
   return { ...response, turns };
 }
 
-async function imageIn(file, ref) {
+// An Antigravity conversation is a SQLite db, not lines: its ref's locator is
+// the step index, looked up in the same step cache the reader fills.
+function agyImageRef(dbPath, ref) {
+  return readImageRefWith(`agy:${dbPath}`, ref, (idx) => {
+    const step = (agyStepsFor(dbPath) || []).find((st) => st.idx === idx);
+    return step && step.images?.length
+      ? step.images.map((im) => ({ b64: im.data.toString('base64'), mediaType: im.mediaType }))
+      : null;
+  });
+}
+
+async function imageIn(file, ref, harness = null) {
   const st = await statRetry(file);
   if (!st) { const e = new Error('trace file unreadable'); e.code = 'no-trace'; throw e; }
+  if (harness === 'antigravity') return agyImageRef(file, ref);
   return readImageRef(file, ref);
 }
 
 export async function traceImage(session, ref) {
   const hit = await findTrace(session, store.list());
   if (!hit) { const e = new Error('no trace found for this session'); e.code = 'no-trace'; throw e; }
-  return imageIn(hit.src, ref);
+  return imageIn(hit.src, ref, session.cli);
 }
 
 export async function subagentTraceImage(session, agentId, ref) {
@@ -3706,8 +3721,9 @@ export async function subagentTraceImage(session, agentId, ref) {
 }
 
 export async function traceImageByPath(file, ref) {
-  if (!await traceHarnessOf(file)) { const e = new Error('unrecognized trace format'); e.code = 'unsupported-harness'; throw e; }
-  return imageIn(file, ref);
+  const harness = await traceHarnessOf(file);
+  if (!harness) { const e = new Error('unrecognized trace format'); e.code = 'unsupported-harness'; throw e; }
+  return imageIn(file, ref, harness);
 }
 
 export async function traceImageBundle(dir, ref) {
