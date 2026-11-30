@@ -47,18 +47,19 @@ Bash timeout of 200000 ms), or let it be killed and retry: **a retry is safe.**
 The server keeps delivering after the client goes away, and the same prompt
 is not typed twice:
 
-- with a `requestId` (JSON body) or `X-AM-Message-Id` header, a repeat with
-  the same id is the same delivery;
-- without one, an agent caller's repeat of the exact same text to the same
-  session is treated as the same delivery.
+- **while the first is still pending**, a repeat of the exact same text from
+  the same agent to the same session waits for that delivery and gets its
+  outcome, with `"duplicate": "pending"`. Nothing is typed twice;
+- **after it has landed**, only an explicit `requestId` (JSON body) or
+  `X-AM-Message-Id` header dedupes: a repeat with the same id within
+  `AM_PROMPT_DEDUPE_MS` (default 180000) answers 200 at once with
+  `"duplicate": "delivered"`. Without an id, the same text again is a
+  deliberate new prompt ("yes", "continue", a reminder) and is typed.
 
-While the first is still pending, a repeat waits for it and gets its outcome.
-For `AM_PROMPT_DEDUPE_MS` (default 180000) after it landed, a repeat answers
-200 at once. Either way the answer carries `"duplicate": "pending"` or
-`"delivered"`, and nothing is typed. A delivery that **failed** is forgotten at
-once, so a retry after a failure does go through. To send the same text again
-on purpose inside the window, use a new `requestId`. The operator's reply box
-is never deduplicated.
+So a caller that wants retry-after-timeout safety past the pending window
+sends a `requestId` and keeps it on retries. A delivery that **failed** is
+forgotten at once, so a retry after a failure goes through. The operator's
+reply box is never deduplicated.
 
 ### A second prompt while one is in flight
 

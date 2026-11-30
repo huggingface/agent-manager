@@ -839,9 +839,9 @@ const operatorName = () => process.env.SPACE_AUTHOR_NAME || process.env.AM_USER 
  * reachable from everywhere the local ones are without duplicating either path.
  */
 async function deliver(session, { text, attachments = [] }, from, { signal = null, agentSourceId = null, requestId = null, runId = null, outcome = null } = {}) {
-  // The same prompt again while it is still being delivered, or just after it
-  // landed, is answered from that delivery instead of being typed twice
-  // (deliveryKey). The case: a woken session can take 30 s + the 96 s
+  // The same prompt again while it is still being delivered — or, under the
+  // same explicit requestId, just after it landed — is answered from that
+  // delivery instead of being typed twice (deliveryKey). The case: a woken session can take 30 s + the 96 s
   // cool-off + 10 s, longer than an agent's Bash tool waits for its curl; the
   // curl is killed, the server delivers anyway, and the agent's retry would
   // otherwise arrive as a second copy.
@@ -859,22 +859,30 @@ async function deliver(session, { text, attachments = [] }, from, { signal = nul
     const entry = { deliveredAt: 0, promise: null };
     entry.promise = deliverOnce(session, { text, attachments }, from, { signal, agentSourceId, requestId, runId });
     recentDeliveries.set(key, entry);
-    entry.promise.then(() => { entry.deliveredAt = Date.now(); }, () => { if (recentDeliveries.get(key) === entry) recentDeliveries.delete(key); });
+    // Landed: remembered only under the caller's own requestId. Without one,
+    // the same text again is a new prompt ("yes", "continue", a reminder).
+    // Failed: forgotten, so a retry goes through.
+    const forget = () => { if (recentDeliveries.get(key) === entry) recentDeliveries.delete(key); };
+    entry.promise.then(() => { if (requestId) entry.deliveredAt = Date.now(); else forget(); }, forget);
     return entry.promise;
   }
   return deliverOnce(session, { text, attachments }, from, { signal, agentSourceId, requestId, runId });
 }
 
 // How long a delivered prompt is remembered for deduplication (deliver()).
+// (explicit requestId only; a sender + text key lasts only while pending).
 const PROMPT_DEDUPE_MS = Number(process.env.AM_PROMPT_DEDUPE_MS || 180000);
 const recentDeliveries = new Map();   // key -> { promise, deliveredAt (0 while pending) }
 /**
  * What makes two deliveries the same one: the caller's own `requestId` (JSON
- * body or X-AM-Message-Id) when it sends one, else — for an agent caller only —
- * sender + exact text (+ attachments). The operator's reply box gets none: a
- * person repeating a line means it. A failed delivery is forgotten at once, so
- * a retry after a failure does go through. Shared Codex sessions keep their own
- * requestId contract (codexInput).
+ * body or X-AM-Message-Id) when it sends one — remembered while pending and for
+ * PROMPT_DEDUPE_MS after it landed. Else, for an agent caller only, sender +
+ * exact text (+ attachments), and only WHILE THE FIRST IS STILL PENDING: that is
+ * the killed-curl retry overlapping its own delivery. Once it has landed, the
+ * same text again is a deliberate new prompt and is typed. The operator's reply
+ * box gets no key. A failed delivery is forgotten at once, so a retry after a
+ * failure goes through. Shared Codex sessions keep their own requestId
+ * contract (codexInput).
  */
 function deliveryKey(session, text, attachments, agentSourceId, requestId) {
   if (sessionRuntime.shared(session)) return null;
@@ -2699,9 +2707,11 @@ Use the same endpoint with \`{"requestId":"a saved UUID","text":"message"}\`.
 This sends a message without a completion subscription. Delivery to a stopped
 session waits for it to wake and can take about 2.5 minutes: give curl
 \`--max-time 200\` (or a longer Bash timeout). A retry after a timeout is
-safe: a repeat of a pending or just-delivered prompt (same requestId, or same
-text from you to the same session) is not typed twice, and answers
-\`"duplicate":"pending"\` or \`"delivered"\`. A 409 \`input-line-busy\` means
+safe: the same text from you to the same session while the first is still
+being delivered waits for it and answers \`"duplicate":"pending"\`, and a
+repeat with the same requestId within 3 minutes of delivery answers
+\`"duplicate":"delivered"\`; neither is typed twice. Without a requestId, the
+same text after the first has landed is a new prompt and is typed. A 409 \`input-line-busy\` means
 another prompt to that session is in flight: wait and retry. Shared Codex receivers
 require a request ID; keep it stable on retries. A successful response with
 \`completionSubscribed:false\` is explicit about this distinction. Do not infer

@@ -549,22 +549,33 @@ try {
   await sleep(1500);
   const again = await agentSend('status, please\nbriefly');
   const firstAgent = await firstAgentP;
-  const late2 = await agentSend('status, please\nbriefly');
-  check('while the first is pending, and just after it landed, the repeat is not typed again', () => {
+  check('the same text while the first is still pending waits for it, and is not typed again', () => {
     assert.equal(firstAgent.status, 200, JSON.stringify(firstAgent.body));
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(again.body.duplicate, 'pending', JSON.stringify(again.body));
-    assert.equal(late2.status, 200, JSON.stringify(late2.body));
-    assert.equal(late2.body.duplicate, 'delivered', JSON.stringify(late2.body));
     assert.equal(read('submitted').length, 1, 'the prompt was delivered more than once');
     assert.deepEqual(read('enters'), ['with-text']);
   });
   setMode({});
-  const keyed = await agentSend('status, please\nbriefly', { requestId: 'a-new-request' });
-  check('a caller that names a new requestId sends it again on purpose', () => {
+  const repeat = await agentSend('status, please\nbriefly');
+  check('the same text after it landed, with no requestId, is a new prompt and is typed', () => {
+    assert.equal(repeat.status, 200, JSON.stringify(repeat.body));
+    assert.equal(repeat.body.duplicate, undefined, JSON.stringify(repeat.body));
+    assert.equal(read('submitted').length, 1);
+    assert.deepEqual(read('enters'), ['with-text']);
+  });
+  setMode({});
+  const keyed = await agentSend('yes', { requestId: 'req-1' });
+  const keyedAgain = await agentSend('yes', { requestId: 'req-1' });
+  const otherKey = await agentSend('yes', { requestId: 'req-2' });
+  check('the same requestId after delivery is not typed again; a new requestId is', () => {
     assert.equal(keyed.status, 200, JSON.stringify(keyed.body));
     assert.equal(keyed.body.duplicate, undefined);
-    assert.equal(read('submitted').length, 1);
+    assert.equal(keyedAgain.status, 200, JSON.stringify(keyedAgain.body));
+    assert.equal(keyedAgain.body.duplicate, 'delivered', JSON.stringify(keyedAgain.body));
+    assert.equal(otherKey.status, 200, JSON.stringify(otherKey.body));
+    assert.equal(otherKey.body.duplicate, undefined);
+    assert.equal(read('submitted').length, 2, 'req-1 once and req-2 once');
   });
 
   console.log('\n# the session stops during the re-check, after the text was typed');
