@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.resolve(here, '../../scripts/agent-state.sh');
+const entrypoint = path.resolve(here, '../../entrypoint.sh');
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'am-ckpt-fail-'));
 // checkpoint-health.js reads DATA_DIR through config.js when it is imported.
 process.env.DATA_DIR = path.join(base, 'server-data');
@@ -617,4 +618,54 @@ test('with the temporary on local disk, the durable file is replaced atomically 
   assert.ok(sizes.includes(String(old.length)), 'the old file stayed in place while the new one was copied');
   assert.deepEqual(spy.seen(), []);
   assert.equal(tmpDirs(w.data), '');
+});
+
+test('entrypoint.sh legacy migrations keep rsync temporaries on local disk (no `._` names in DATA_DIR)', () => {
+  const w = world({}, { localBase: localBase() });
+  const spy = rsyncSpy(w);
+  const durableHome = path.join(w.data, 'home');
+  const big = noise(1_500_000);
+
+  // Seed `_`-prefixed files across every legacy tree migrated by entrypoint.sh
+  // (Gemini, OpenClaw, Hermes, opencode, fx, and Antigravity).
+  put(path.join(durableHome, '.gemini/pkg/__init__.py'), big);
+  put(path.join(durableHome, '.gemini/antigravity-cli/brain/__init__.py'), 'agy\n');
+  put(path.join(durableHome, '.openclaw/plugins/__init__.py'), big);
+  put(path.join(durableHome, '.hermes/skills/pkg/__init__.py'), big);
+  put(path.join(durableHome, '.local/share/opencode/plugins/_init.py'), 'opencode\n');
+  put(path.join(durableHome, '.fx/_prefs.json'), '{"ok":true}\n');
+  for (const d of [
+    w.env.GEMINI_DURABLE, w.env.OPENCLAW_DURABLE, w.env.HERMES_DURABLE,
+    w.env.OPENCODE_DURABLE, w.env.FX_DURABLE, w.env.ANTIGRAVITY_DURABLE,
+  ]) fs.mkdirSync(d, { recursive: true });
+
+  const ep = fs.readFileSync(entrypoint, 'utf8');
+  const block = ep.slice(ep.indexOf('# Preserve existing Gemini state'), ep.indexOf('boot "migrations done'));
+  assert.ok(block.includes('migrate_tree'), 'fixture: the migration block was found');
+
+  const r = spawnSync('sh', ['-c', block], {
+    env: { ...w.env, AM_DURABLE_HOME: durableHome, AGENT_STATE_SCRIPT: script },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(spy.seen(), [], 'a `._` name was created in DATA_DIR: the bucket would refuse it');
+
+  assert.ok(fs.readFileSync(path.join(w.env.GEMINI_DURABLE, 'pkg/__init__.py')).equals(big));
+  assert.ok(fs.readFileSync(path.join(w.env.OPENCLAW_DURABLE, 'plugins/__init__.py')).equals(big));
+  assert.ok(fs.readFileSync(path.join(w.env.HERMES_DURABLE, 'skills/pkg/__init__.py')).equals(big));
+  assert.equal(read(path.join(w.env.OPENCODE_DURABLE, 'plugins/_init.py')), 'opencode\n');
+  assert.equal(read(path.join(w.env.FX_DURABLE, '_prefs.json')), '{"ok":true}\n');
+  assert.equal(read(path.join(w.env.ANTIGRAVITY_DURABLE, 'antigravity-cli/brain/__init__.py')), 'agy\n');
+  assert.equal(tmpDirs(w.data), '', 'no .~tmp~ is left behind');
+
+  const writes = spy.writes();
+  for (const key of ['state/gemini/', 'state/openclaw/', 'state/hermes/', 'state/opencode/', 'state/fx/', 'state/antigravity/']) {
+    assert.ok(writes.some((a) => a.at(-1).includes(key)), `no rsync to ${key}: ${JSON.stringify(writes)}`);
+  }
+  for (const argv of writes) {
+    const tmp = tempDirOf(argv);
+    assert.ok(argv.includes('--delay-updates'), `no --delay-updates: ${argv.join(' ')}`);
+    assert.ok(tmp && tmp.startsWith(w.local + path.sep), `--temp-dir not on local disk: ${argv.join(' ')}`);
+    assert.equal(fs.existsSync(tmp), false, `${tmp} outlived the migration`);
+  }
 });

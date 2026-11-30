@@ -109,8 +109,25 @@ done
 # legacy directory remains in place as a rollback copy.
 # Antigravity's two folders inside it are its own (linked below), not Gemini's.
 LEGACY_HOME="${AM_DURABLE_HOME:-$HOME}"
+# Every rsync writing onto $DATA_DIR keeps its temporaries on local disk with
+# --delay-updates: the bucket mount refuses `._*` names (EACCES), which rsync's
+# default `.<name>.XXXXXX` temporary hits for any `_`-prefixed file (such as
+# `__init__.py`), and --delay-updates keeps the cross-FS rename atomic via
+# `.~tmp~` (matching scripts/agent-state.sh).
+migrate_rsync() {
+  mkdir -p "$AM_LOCAL" || return 1
+  _mtmp=$(mktemp -d "$AM_LOCAL/entrypoint-migrate.XXXXXX") || return 1
+  if rsync --exclude '.~tmp~/' --exclude '**/.~tmp~/***' \
+    -a --update --delay-updates --temp-dir="$_mtmp" "$@"; then
+    _mrc=0
+  else
+    _mrc=$?
+  fi
+  rm -rf "$_mtmp"
+  return "$_mrc"
+}
 if [ -d "$LEGACY_HOME/.gemini" ] && [ ! -L "$LEGACY_HOME/.gemini" ]; then
-  if ! rsync -a --update --exclude '/antigravity-cli' --exclude '/config' \
+  if ! migrate_rsync --exclude '/antigravity-cli' --exclude '/config' \
     "$LEGACY_HOME/.gemini/" "$GEMINI_DURABLE/"; then
     echo "ERROR: could not migrate Gemini state; refusing to start with an empty live home" >&2
     exit 1
@@ -124,7 +141,7 @@ fi
 for legacy in "$LEGACY_HOME/.openclaw.pre-symlink" "$LEGACY_HOME/.openclaw" \
   "$HOME/.openclaw.pre-symlink" "$HOME/.openclaw"; do
   if [ -d "$legacy" ] && [ ! -L "$legacy" ]; then
-    if ! rsync -a --update "$legacy/" "$OPENCLAW_DURABLE/"; then
+    if ! migrate_rsync "$legacy/" "$OPENCLAW_DURABLE/"; then
       echo "ERROR: could not migrate OpenClaw state from $legacy" >&2
       exit 1
     fi
@@ -150,7 +167,7 @@ AGY_CONFIG_LINK="$HOME/.gemini/config"
 migrate_tree() {
   case "$1" in
     */.gemini/antigravity-cli|*/.gemini/config) sh "$AGENT_STATE_SCRIPT" migrate-antigravity "$1" ;;
-    *) rsync -a --update "$1/" "$2/" ;;
+    *) migrate_rsync "$1/" "$2/" ;;
   esac
 }
 for home_root in "$LEGACY_HOME" "$HOME"; do
