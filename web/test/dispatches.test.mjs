@@ -22,8 +22,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-'));
 for (const [name, entry] of [['d.mjs', '../src/lib/dispatches.ts'], ['v.mjs', '../src/lib/dispatchView.ts'], ['x.mjs', '../src/components/conversation/exchanges.ts']]) {
   await build({ entryPoints: [path.join(HERE, entry)], outfile: path.join(dir, name), format: 'esm', bundle: true, logLevel: 'error' });
 }
-const { resultOf, byExchange, dispatchBlocks, isResendOf } = await import(pathToFileURL(path.join(dir, 'd.mjs')).href);
-const { iconsOf, ordered, placeCard, within } = await import(pathToFileURL(path.join(dir, 'v.mjs')).href);
+const { resultOf, byExchange, dispatchBlocks } = await import(pathToFileURL(path.join(dir, 'd.mjs')).href);
+const { iconsOf, ordered, placeCard, within, isResendOf } = await import(pathToFileURL(path.join(dir, 'v.mjs')).href);
 const { splitExchanges, stepsOf } = await import(pathToFileURL(path.join(dir, 'x.mjs')).href);
 
 let failed = 0;
