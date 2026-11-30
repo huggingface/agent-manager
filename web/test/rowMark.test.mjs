@@ -13,7 +13,7 @@ await build({
   entryPoints: [path.join(HERE, '../src/lib/rowMark.ts')],
   outfile: out, format: 'esm', bundle: true, logLevel: 'error',
 });
-const { rowMark, leftWorking } = await import(pathToFileURL(out).href);
+const { rowMark, leftWorking, deliveryMark, deliveryTitle } = await import(pathToFileURL(out).href);
 
 const ask = { kind: 'permission', cli: 'claude', confidence: 'high', detectedAt: '2026-11-10T00:00:00Z' };
 
@@ -33,6 +33,19 @@ assert.equal(rowMark({ state: 'working' }, true), 'working', 'busy masks unread 
 assert.equal(rowMark({ state: 'idle', inputRequired: null }, true), 'unread');
 
 console.log('row-mark: precedence off > blocked > working > unread > read');
+
+// A prompt that finally failed to land (server deliveryError): red everywhere,
+// even over a stopped agent, and its reason names sender and code.
+const failedDelivery = { code: 'input-not-confirmed', from: 'board-manager', at: '2026-11-30T10:00:00Z', retries: 5,
+  summary: 'Prompt from board-manager not delivered (input-not-confirmed, 5 retries): the text may be on its input line, unsent', message: '' };
+assert.equal(rowMark({ state: 'working', deliveryError: failedDelivery }, true), 'blocked');
+assert.equal(rowMark({ state: 'stopped', deliveryError: failedDelivery }, false), 'blocked', 'a failed delivery outranks a stopped agent');
+assert.equal(rowMark({ state: 'waiting', deliveryError: null }, false), 'read', 'cleared: back to the ordinary mark');
+assert.equal(deliveryMark({ state: 'waiting', deliveryError: failedDelivery }), 'blocked');
+assert.equal(deliveryMark({ state: 'waiting', deliveryError: null }), 'waiting');
+assert.match(deliveryTitle({ deliveryError: failedDelivery }), /^Prompt from board-manager not delivered \(input-not-confirmed, 5 retries\)/);
+assert.equal(deliveryTitle({ deliveryError: null }), null);
+console.log('row-mark: a failed delivery is red, with its reason');
 
 // Settling: just finished, read tracking not caught up. Holds the spinner so
 // working goes straight to done, but never hides a dialog or a stopped agent.

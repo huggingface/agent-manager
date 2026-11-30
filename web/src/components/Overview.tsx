@@ -22,6 +22,8 @@ import StateLogo from './StateLogo';
 import DeprecatedNotice, { deprecationNote } from './DeprecatedNotice';
 import Composer from './conversation/Composer';
 import InputRequiredNotice from './conversation/InputRequiredNotice';
+import DeliveryErrorNote from './DeliveryErrorNote';
+import { deliveryMark, deliveryTitle } from '../lib/rowMark';
 import ExchangeView, { PendingExchange } from './conversation/Exchange';
 import { useDraft } from './conversation/useDraft';
 import { writePaneMode } from '../lib/paneMode';
@@ -345,7 +347,7 @@ export function Card({ s, color, deprecated, group, pending, isMobile, onOpen, o
   return (
     <div className={`ov-card${windowed ? '' : ' ov-compact'}`}>
       <div className="ov-id" onClick={() => onOpen(s.id)} title="Open pane">
-        <StateLogo cli={s.cli} state={s.state} size={12} tint={color} title={stateTitle(s)} />
+        <StateLogo cli={s.cli} state={deliveryMark(s)} size={12} tint={color} title={deliveryTitle(s) || stateTitle(s)} />
         {group && <span className="ov-gtag mono">[{group}]</span>}
         <span className="ov-name mono">{s.name}</span>
         <DeprecatedNotice note={deprecated} />
@@ -433,6 +435,7 @@ export function Card({ s, color, deprecated, group, pending, isMobile, onOpen, o
         )}
       </div>
 
+      <DeliveryErrorNote session={s} />
       {s.inputRequired && (
         <InputRequiredNotice
           input={s.inputRequired}
@@ -555,7 +558,7 @@ export function Tile({ s, color, deprecated, group, dim, pending, onOpen }: { s:
           browser whether anything in the row had to truncate, and drops it if
           so. Either the group is fully legible or it is not there. */}
       <div className="ovt-head" ref={groupFits.head}>
-        <StateLogo cli={s.cli} state={s.state} size={12} tint={color} title={stateTitle(s)} />
+        <StateLogo cli={s.cli} state={deliveryMark(s)} size={12} tint={color} title={deliveryTitle(s) || stateTitle(s)} />
         {group && groupFits.show && <span className="ovt-gtag mono" ref={groupFits.probe}>{group}</span>}
         <span className="ovt-name mono">{s.name}</span>
         <DeprecatedNotice note={deprecated} />

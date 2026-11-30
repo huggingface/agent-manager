@@ -10,7 +10,8 @@ import type { Session } from '../types';
 export type RowMark = 'working' | 'blocked' | 'unread' | 'read' | 'off';
 
 /**
- * Precedence, highest first: not running, needs input, busy, unread, read.
+ * Precedence, highest first: a failed delivery, not running, needs input,
+ * busy, unread, read.
  *
  * Busy masks unread on purpose: a streaming answer changes its hash on every
  * poll, so an agent mid-turn would otherwise flicker between the two. Its
@@ -21,13 +22,29 @@ export type RowMark = 'working' | 'blocked' | 'unread' | 'read' | 'off';
  * for that moment so the frame goes straight from working to done (or to read)
  * instead of dropping to a bare logo first.
  */
-export function rowMark(s: Pick<Session, 'state' | 'inputRequired'>, unread: boolean, settling = false): RowMark {
+export function rowMark(s: Pick<Session, 'state' | 'inputRequired' | 'deliveryError'>, unread: boolean, settling = false): RowMark {
+  // A prompt that finally failed to land wants the operator even if the agent
+  // has since exited: its sender believes it was asked something.
+  if (s.deliveryError) return 'blocked';
   if (s.state === 'stopped') return 'off';
   if (s.inputRequired) return 'blocked';
   if (s.state === 'working' || settling) return 'working';
   return unread ? 'unread' : 'read';
 }
 
+
+/**
+ * The mark for the surfaces that otherwise speak SessionState (pane header,
+ * Overview): the same red `blocked` frame while a delivery has failed, else the
+ * state itself. `title` is the reason, with who sent it and when.
+ */
+export function deliveryMark(s: Pick<Session, 'state' | 'deliveryError'>): Session['state'] | 'blocked' {
+  return s.deliveryError ? 'blocked' : s.state;
+}
+export function deliveryTitle(s: Pick<Session, 'deliveryError'>): string | null {
+  const e = s.deliveryError;
+  return e ? `${e.summary} · ${new Date(e.at).toLocaleString()}` : null;
+}
 
 /**
  * The sessions that were working in `prev` and are not any more.

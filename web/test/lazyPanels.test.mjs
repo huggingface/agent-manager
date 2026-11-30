@@ -180,7 +180,12 @@ try {
     // #214 rebased onto main after #236 (2026-11-30): main 818,792, this branch
     // 820,440 (+1,648, the same code). 216 over 801; raised to 802, 808 of
     // headroom.
-    assert.ok(entry.length <= 802 * 1024, `entry chunk is ${(entry.length / 1024).toFixed(0)} kB, over the 802 kB budget`);
+    // Failed-delivery red mark (2026-11-30): main 821,122 (126 under 802),
+    // this branch 821,692 (+570: rowMark's deliveryError, the Overview card's
+    // note with its Dismiss, the dismiss call). It marks the sidebar row, the
+    // Overview card and the pane header, all entry surfaces, so it cannot wait
+    // on a lazy chunk. 444 over 802; raised to 803, 580 of headroom.
+    assert.ok(entry.length <= 803 * 1024, `entry chunk is ${(entry.length / 1024).toFixed(0)} kB, over the 803 kB budget`);
     // One literal only that panel's module contains — a dynamic import that
     // merely wraps an unchanged graph would leave these in the entry.
     for (const [panel, marker] of [

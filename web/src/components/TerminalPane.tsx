@@ -13,6 +13,7 @@ import { isMacPlatform, terminalKeyAction } from '../lib/terminalKeys';
 import type { Cli, Session } from '../types';
 import { STATE_LABEL, isRemote } from '../types';
 import StateLogo from './StateLogo';
+import { deliveryMark, deliveryTitle } from '../lib/rowMark';
 import TraceInfo from './TraceInfo';
 import DeprecatedNotice, { deprecationNote } from './DeprecatedNotice';
 import ConversationView, { prewarmConversation } from './conversation/ConversationView';
@@ -1554,8 +1555,8 @@ export default function TerminalPane({
             </button>
           )}
           <StateLogo
-            cli={session.cli} state={session.state} size={16} tint={tint}
-            title={`${STATE_LABEL[session.state]} · ${conn}`}
+            cli={session.cli} state={deliveryMark(session)} size={16} tint={tint}
+            title={deliveryTitle(session) || `${STATE_LABEL[session.state]} · ${conn}`}
           />
           {/* Where the agent runs, beside what it is. It was on the right, in
               among the controls; it is not a control. Still hidden on a phone —
