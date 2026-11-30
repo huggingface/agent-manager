@@ -126,14 +126,9 @@ check('transcript catch-up still matches the operator text, not CLI path syntax'
 check('an attachment-only image uses the same screenshot fallback as the server',
   () => assert.match(buildPendingPrompt('claude', '', [screenshot]).displayText,
     /^Please inspect the attached screenshot\.\n\nAttached files:/));
-check('Gemini gets its actual @ path form rather than an invented Attached files label', () => {
-  const gemini = buildPendingPrompt('gemini', 'inspect it', [screenshot]).displayText;
-  assert.match(gemini, /\n\n@"\/state\/attachments\/reader\/Screenshot 1\.png"$/);
-  assert.doesNotMatch(gemini, /Attached files:/);
-});
 check('the optimistic formatter stays identical to the server delivery contract', () => {
   const file = { kind: 'file', path: '/state/attachments/reader/notes from review.md' };
-  for (const cli of ['claude', 'codex', 'gemini', 'hermes']) {
+  for (const cli of ['claude', 'codex', 'antigravity', 'hermes']) {
     for (const [text, attachments] of [['look here', [screenshot, file]], ['', [screenshot]], ['', [file]]]) {
       assert.equal(
         buildPendingPrompt(cli, text, attachments).displayText,

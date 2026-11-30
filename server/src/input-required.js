@@ -6,7 +6,6 @@ const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 const KINDS = new Set(['permission', 'question', 'confirmation']);
 const MARKER_SOURCES = new Map([
   ['claude', new Set(['claude-notification'])],
-  ['gemini', new Set(['gemini-notification'])],
   ['opencode', new Set(['opencode-event'])],
 ]);
 const configuredMaxAge = Number(process.env.AM_INPUT_REQUIRED_MAX_AGE_MS);
@@ -115,7 +114,7 @@ export function createInputRequiredTracker({ id, runId, cli, now = () => Date.no
   };
 
   const observeOutput = (chunk) => {
-    if ((cli !== 'codex' && cli !== 'gemini') || !chunk) return;
+    if (cli !== 'codex' || !chunk) return;
     osc += String(chunk);
     // Codex emits these OSC 9 messages only after its TUI has installed the
     // corresponding approval/question view. Invocation-local config forces
@@ -126,20 +125,12 @@ export function createInputRequiredTracker({ id, runId, cli, now = () => Date.no
     while ((match = re.exec(osc))) {
       consumed = re.lastIndex;
       const message = match[2];
-      if (cli === 'codex') {
-        if (message.startsWith('Plan mode prompt:')) {
-          set('question', 'codex-notification', now(), 'terminal');
-        } else if (message.startsWith('Approval requested:')
-          || message.startsWith('Codex wants to edit ')
-          || message.startsWith('Approval requested by ')) {
-          set('permission', 'codex-notification', now(), 'terminal');
-        }
-      } else if (message.startsWith('Gemini CLI needs your attention')) {
-        set(message.includes('Answer requested by agent') ? 'question' : 'confirmation',
-          'gemini-notification', now(), 'terminal');
-      } else if (message.startsWith('Gemini CLI session complete')) {
-        removeMatchingMarker(id, runId, cli, { oneShotOnly: true });
-        current = null;
+      if (message.startsWith('Plan mode prompt:')) {
+        set('question', 'codex-notification', now(), 'terminal');
+      } else if (message.startsWith('Approval requested:')
+        || message.startsWith('Codex wants to edit ')
+        || message.startsWith('Approval requested by ')) {
+        set('permission', 'codex-notification', now(), 'terminal');
       }
     }
     if (consumed) osc = osc.slice(consumed);

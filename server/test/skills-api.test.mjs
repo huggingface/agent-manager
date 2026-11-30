@@ -10,7 +10,7 @@ test('real routes, startup and generated caller share ownership and revisions', 
   const f = await skillsServer(); t.after(() => f.cleanup()); await f.start();
   const get = async (name = 'demo.md') => (await f.api(name)).body;
   const environment = await get('environment.md');
-  assert.equal(environment.managed, true); assert.equal(environment.installations.length, 5);
+  assert.equal(environment.managed, true); assert.equal(environment.installations.length, 4);
   assert.equal((await f.api('demo.md', 'PUT', 'implicit overwrite')).status, 428);
   const created = await f.api('demo.md', 'POST', '# first');
   assert.equal(created.status, 200); assert.equal(created.body.ok, true);
@@ -23,7 +23,7 @@ test('real routes, startup and generated caller share ownership and revisions', 
   assert.deepEqual(simultaneous.map((r) => r.status).sort(), [200, 409]);
   assert.equal((await f.api('demo.md', 'DELETE', undefined, initial.revision)).status, 409);
   const saved = await get();
-  for (let i = 0; i < 5; i++) assert.equal(fs.readFileSync(f.target(i, 'demo'), 'utf8'), generatedSkill('demo.md', saved.content));
+  for (let i = 0; i < 4; i++) assert.equal(fs.readFileSync(f.target(i, 'demo'), 'utf8'), generatedSkill('demo.md', saved.content));
   await f.stop(); await f.start();
   assert.equal((await get()).content, saved.content);
   assert.equal((await get()).revision, saved.revision); // idempotent unchanged boot
@@ -37,7 +37,7 @@ test('real routes, startup and generated caller share ownership and revisions', 
   f.fault({ method: 'unlinkSync', path: f.target(2, 'demo') });
   const partial = await f.api('demo.md', 'DELETE', undefined, (await get()).revision);
   assert.equal(partial.status, 207); assert.equal(partial.body.ok, false);
-  assert.deepEqual(partial.body.targets.map((r) => r.status), ['removed', 'removed', 'failed', 'removed', 'removed']);
+  assert.deepEqual(partial.body.targets.map((r) => r.status), ['removed', 'removed', 'failed', 'removed']);
   await f.stop(); await f.start();
   assert.equal((await get()).pending, 'delete');
   assert.equal(fs.existsSync(f.target(0, 'demo')), false);
@@ -64,7 +64,7 @@ test('real routes, startup and generated caller share ownership and revisions', 
   await f.stop(); await f.start(); // a new port: the generated text legitimately changes
   const regenerated = await get('environment.md');
   assert.equal(regenerated.readOnly, true); assert.equal(regenerated.pending, null);
-  for (let i = 0; i < 5; i++) assert.equal(fs.readFileSync(f.target(i, 'environment'), 'utf8'), generatedSkill('environment.md', regenerated.content));
+  for (let i = 0; i < 4; i++) assert.equal(fs.readFileSync(f.target(i, 'environment'), 'utf8'), generatedSkill('environment.md', regenerated.content));
   assert.equal((await fetch(`${f.url}/api/health`)).status, 200);
 });
 
@@ -98,17 +98,17 @@ test('real routes allow reviewed external source edits after restart while rejec
   const reviewed = (await f.api('demo.md')).body;
   assert.equal(reviewed.content, '# Edited in Files or by an agent');
   assert.match(reviewed.problem, /Source was modified/);
-  for (let i = 0; i < 5; i++) assert.equal(fs.readFileSync(f.target(i, 'demo'), 'utf8'), generatedSkill('demo.md', '# Original'));
+  for (let i = 0; i < 4; i++) assert.equal(fs.readFileSync(f.target(i, 'demo'), 'utf8'), generatedSkill('demo.md', '# Original'));
   const saved = await f.api('demo.md', 'PUT', '# Reviewed and published', reviewed.revision);
   assert.equal(saved.status, 200); assert.equal(saved.body.ok, true);
   await f.stop(); await f.start();
-  for (let i = 0; i < 5; i++) assert.equal(fs.readFileSync(f.target(i, 'demo'), 'utf8'), generatedSkill('demo.md', '# Reviewed and published'));
+  for (let i = 0; i < 4; i++) assert.equal(fs.readFileSync(f.target(i, 'demo'), 'utf8'), generatedSkill('demo.md', '# Reviewed and published'));
   fs.writeFileSync(f.source('demo.md'), '# Another external edit');
   const confirmed = (await f.api('demo.md')).body;
   const deleted = await f.api('demo.md', 'DELETE', undefined, confirmed.revision);
   assert.equal(deleted.status, 200); assert.equal(deleted.body.ok, true);
   assert.equal(fs.existsSync(f.source('demo.md')), false);
-  for (let i = 0; i < 5; i++) assert.equal(fs.existsSync(f.target(i, 'demo')), false);
+  for (let i = 0; i < 4; i++) assert.equal(fs.existsSync(f.target(i, 'demo')), false);
 });
 
 test('the environment skill regenerates after an interrupted generation, through Settings and on startup', async (t) => {
@@ -134,7 +134,7 @@ test('the environment skill regenerates after an interrupted generation, through
   assert.equal(after.pending, null);
   assert.notEqual(after.content, before.content);
   assert.match(after.content, /\$22\b/);
-  for (let i = 0; i < 5; i++) assert.equal(fs.readFileSync(f.target(i, 'environment'), 'utf8'), generatedSkill('environment.md', after.content));
+  for (let i = 0; i < 4; i++) assert.equal(fs.readFileSync(f.target(i, 'environment'), 'utf8'), generatedSkill('environment.md', after.content));
   // Boot N+1 with an interrupted generation left over from boot N.
   f.fault({ method: 'renameSync', path: f.target(0, 'environment') });
   assert.equal((await settings(33)).skillDistribution.ok, false);
@@ -143,6 +143,6 @@ test('the environment skill regenerates after an interrupted generation, through
   const booted = (await f.api('environment.md')).body;
   assert.equal(booted.pending, null); assert.equal(booted.readOnly, true);
   assert.match(booted.content, /\$33\b/);
-  for (let i = 0; i < 5; i++) assert.equal(fs.readFileSync(f.target(i, 'environment'), 'utf8'), generatedSkill('environment.md', booted.content));
+  for (let i = 0; i < 4; i++) assert.equal(fs.readFileSync(f.target(i, 'environment'), 'utf8'), generatedSkill('environment.md', booted.content));
   assert.doesNotMatch(f.log, /An incomplete save must be retried/);
 });

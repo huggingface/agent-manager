@@ -291,7 +291,6 @@ async function debugInfo() {
       pi: await raw('pi'),
       hermes: await raw('hermes'),
       openclaw: await raw('openclaw'),
-      gemini: await raw('gemini'),
     },
   };
 }
@@ -305,7 +304,7 @@ async function buildUsageImpl(debug = false, only = null) {
   // parallel and render whichever answers first — one slow/hung provider
   // (ccusage has a 20s timeout) no longer blocks the rest.
   const wants = (p) => !only || only === p;
-  const [uClaude, uCodex, uAntigravity, uOpencode, uPi, uHermes, uOpenclaw, uGemini, qClaude, qCodex] = await Promise.all([
+  const [uClaude, uCodex, uAntigravity, uOpencode, uPi, uHermes, uOpenclaw, qClaude, qCodex] = await Promise.all([
     wants('claude') ? providerUsage('claude') : null,
     wants('codex') ? providerUsage('codex') : null,
     wants('antigravity') ? providerUsage('antigravity') : null,
@@ -313,7 +312,6 @@ async function buildUsageImpl(debug = false, only = null) {
     wants('pi') ? providerUsage('pi') : null,
     wants('hermes') ? providerUsage('hermes') : null,
     wants('openclaw') ? providerUsage('openclaw') : null,
-    wants('gemini') ? providerUsage('gemini') : null,
     wants('claude') ? claudeQuota() : null,
     wants('codex') ? codexQuota() : null,
   ]);
@@ -328,7 +326,6 @@ async function buildUsageImpl(debug = false, only = null) {
   if (wants('pi')) providers.pi = { ...(uPi || {}), quota: null };
   if (wants('hermes')) providers.hermes = { ...(uHermes || {}), quota: null };
   if (wants('openclaw')) providers.openclaw = { ...(uOpenclaw || {}), quota: null };
-  if (wants('gemini')) providers.gemini = { ...(uGemini || {}), quota: null };
   const out = { providers, generatedAt: new Date().toISOString() };
   if (debug) out._debug = await debugInfo();
   return out;

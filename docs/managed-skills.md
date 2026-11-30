@@ -22,8 +22,8 @@ session/group `slugify` function is unchanged.
 
 Distribution is still enabled only by `SPACE_ID` or `AM_DISTRIBUTE_SKILLS=1`.
 The destinations remain ordinary `HOME/.agents/skills`, Claude's configured
-skills directory, `HOME/.hermes/skills`, and the `.agents/skills` directories
-under configured Gemini and OpenClaw homes. There are no new destinations.
+skills directory, `HOME/.hermes/skills`, and the `.agents/skills` directory
+under the configured OpenClaw home. There are no new destinations.
 The source, state and target roots are canonicalized; configured root aliases
 are supported and duplicate destinations are coalesced. Overlapping ownership
 roots are refused. Managed entries, including dangling symlinks and temporary

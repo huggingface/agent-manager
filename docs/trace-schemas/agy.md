@@ -181,7 +181,7 @@ with `readOnly`. Do not rely on mtimes of `-shm` as an activity signal. Use the
 On `feat/antigravity-cli@8c287ea` nothing is mapped. `findTrace` has no
 `antigravity` case, so the reader shows "No transcript yet.". There is no
 digest, so `lastPrompt`/`lastAnswer` are `null`. It is not shareable. Usage
-is not collected. This is the same as Gemini; see [gemini.md](gemini.md#how-am-maps-it).
+is not collected.
 
 A future mapping (not implemented):
 

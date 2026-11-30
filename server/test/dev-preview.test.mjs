@@ -45,7 +45,6 @@ const MAIN = {
   '.dockerignore': '**/node_modules\n',
   'entrypoint.sh': '#!/bin/sh\n',
   'codex-requirements.toml': '# req\n',
-  'gemini-system-defaults.json': '{}\n',
 };
 
 function makeOrigin(name, mainFiles) {

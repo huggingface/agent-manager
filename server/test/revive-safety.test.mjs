@@ -98,7 +98,7 @@ try {
     }
   });
   await check('nor a startup dialog: Gemini\'s OAuth code prompt, OpenClaw\'s [Y/n], fx\'s sign-in menu', () => {
-    for (const cli of ['gemini', 'openclaw', 'fx']) {
+    for (const cli of ['openclaw', 'fx']) {
       assert.equal(runner.emptyPrompt(SCREENS[cli].empty, text(SCREENS[cli].empty), cli), false, cli);
     }
   });
@@ -163,7 +163,7 @@ try {
   const log0 = console.log;
   console.log = (...a) => { logged.push(a.join(' ')); };
   try {
-    for (const cli of ['gemini', 'openclaw', 'fx']) {
+    for (const cli of ['openclaw', 'fx']) {
       config.cliById(cli).run = () => `${process.execPath} ${fixture} composer`;
       config.cliById(cli).cont = null;
       const s = make(`nodetect-${cli}`, cli);

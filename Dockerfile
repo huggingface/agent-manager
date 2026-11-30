@@ -61,11 +61,6 @@ COPY scripts/am-codex-repin-hook.sh /etc/codex/hooks/am-codex-repin-hook.sh
 RUN chmod 755 /etc/codex/hooks/am-codex-repin-hook.sh
 # Newer agents, best-effort so a publish hiccup can't break the image build;
 # the app marks any missing binary "unavailable" gracefully.
-RUN npm install -g @google/gemini-cli@latest || echo "gemini-cli install failed"
-# Gemini merges hook arrays across settings layers. The lowest-priority system
-# defaults layer adds an observation-only ToolPermission hook without replacing
-# any user or project hooks.
-COPY gemini-system-defaults.json /etc/gemini-cli/system-defaults.json
 RUN npm install -g @earendil-works/pi-coding-agent@latest || echo "pi install failed"
 RUN npm install -g opencode-ai@latest || echo "opencode install failed"
 RUN npm install -g openclaw@latest || echo "openclaw install failed"
@@ -236,7 +231,7 @@ RUN set +e; \
     printf '  %-10s %s\n' python3 "$(python3 --version 2>&1)"; \
     echo "  ----------------------------------------------------------"; \
     missing=""; \
-    for c in claude codex gemini agy opencode pi openclaw hermes fx ccusage uv hf; do \
+    for c in claude codex agy opencode pi openclaw hermes fx ccusage uv hf; do \
       path="$(command -v "$c" 2>/dev/null)"; \
       if [ -n "$path" ]; then \
         ver="$(timeout 30 "$c" --version 2>&1 | head -1 | tr -d '\r')"; \
@@ -278,7 +273,7 @@ COPY --chown=node:node session.bashrc /app/
 # tell whether a PR stack needs a full rebuild instead (server/src/dev-preview.js
 # REBUILD_FILES; the playwright pin is read from web/package.json). Small, and
 # inert unless the Space sets AM_DEV_PREVIEW=1.
-COPY --chown=node:node Dockerfile .dockerignore entrypoint.sh codex-requirements.toml gemini-system-defaults.json /app/.image-inputs/
+COPY --chown=node:node Dockerfile .dockerignore entrypoint.sh codex-requirements.toml /app/.image-inputs/
 COPY --chown=node:node scripts/am-codex-repin-hook.sh /app/.image-inputs/scripts/
 COPY --chown=node:node web/package.json web/package-lock.json /app/.image-inputs/web/
 

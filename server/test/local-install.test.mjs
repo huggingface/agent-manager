@@ -86,7 +86,6 @@ const writeFakeNpm = (failing) => {
     '  case "$a" in',
     '    @anthropic-ai/claude-code*) name=claude ;;',
     '    @openai/codex*) name=codex ;;',
-    '    @google/gemini-cli*) name=gemini ;;',
     '    opencode-ai*) name=opencode ;;',
     '    @earendil-works/pi-coding-agent*) name=pi ;;',
     '    openclaw*) name=openclaw ;;',

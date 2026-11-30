@@ -28,9 +28,6 @@ const env = {
   CODEX_DURABLE: path.join(data, 'state/codex'),
   CLAUDE_CONFIG_DIR: path.join(local, 'claude'),
   CLAUDE_DURABLE: path.join(data, 'state/claude'),
-  GEMINI_CLI_HOME: path.join(local, 'gemini-home'),
-  GEMINI_LIVE: path.join(local, 'gemini-home/.gemini'),
-  GEMINI_DURABLE: path.join(data, 'state/gemini'),
   OPENCLAW_STATE_DIR: path.join(local, 'openclaw'),
   OPENCLAW_DURABLE: path.join(data, 'state/openclaw'),
   PI_CODING_AGENT_DIR: path.join(local, 'pi-agent'),
@@ -74,12 +71,10 @@ try {
 
   const codexRel = 'sessions/2026/08/04/rollout-test.jsonl';
   const claudeRel = 'projects/work/session.jsonl';
-  const geminiRel = 'tmp/work/chats/session-test.jsonl';
   const clawRel = 'agents/main/sessions/session.jsonl';
   const fxRel = 'sessions/1787565046083-1787565046083966744-936b6f5838945f4a/events.jsonl';
   put(path.join(env.CODEX_DURABLE, codexRel), '{"turn":1}\n');
   put(path.join(env.CLAUDE_DURABLE, claudeRel), '{"turn":1}\n');
-  put(path.join(env.GEMINI_DURABLE, geminiRel), '{"turn":1}\n');
   put(path.join(env.OPENCLAW_DURABLE, clawRel), '{"turn":1}\n');
   put(path.join(env.PI_DURABLE, 'sessions/work/one.jsonl'), 'pi trace');
   put(path.join(env.PI_DURABLE, 'bin/fd'), 'binary');
@@ -96,8 +91,6 @@ try {
       && !fs.lstatSync(path.join(env.CODEX_HOME, 'sessions')).isSymbolicLink());
   check('Claude transcript restores locally',
     fs.readFileSync(path.join(env.CLAUDE_CONFIG_DIR, claudeRel), 'utf8') === '{"turn":1}\n');
-  check('Gemini transcript restores under GEMINI_CLI_HOME',
-    fs.readFileSync(path.join(env.GEMINI_LIVE, geminiRel), 'utf8') === '{"turn":1}\n');
   check('OpenClaw transcript restores locally',
     fs.readFileSync(path.join(env.OPENCLAW_STATE_DIR, clawRel), 'utf8') === '{"turn":1}\n');
   check('pi transcript restores without transient files',
@@ -701,7 +694,6 @@ try {
     put(path.join(e.CODEX_DURABLE, 'logs_1.db'), 'not restored');
     put(path.join(e.FX_DURABLE, 'sessions/s1/events.jsonl'), '{}\n');
     put(path.join(e.FX_DURABLE, 'sessions/s1/session.lock'), 'pid');
-    put(path.join(e.GEMINI_DURABLE, 'settings.json'), '{}');
     put(path.join(e.OPENCLAW_DURABLE, 'agents/main/sessions/s.jsonl'), '{}');
     for (const [dir, name] of [[e.OPENCODE_DURABLE, 'opencode.db'], [e.HERMES_DURABLE, 'state.db']]) {
       fs.mkdirSync(path.join(dir, 'checkpoints'), { recursive: true });
@@ -710,7 +702,6 @@ try {
     const restored = () => fs.existsSync(path.join(e.CODEX_HOME, 'sessions/2026/10/19/rollout.jsonl'))
       && fs.existsSync(path.join(e.CLAUDE_CONFIG_DIR, 'projects/p5/s.jsonl'))
       && fs.existsSync(path.join(e.FX_LIVE, 'sessions/s1/events.jsonl'))
-      && fs.existsSync(path.join(e.GEMINI_LIVE, 'settings.json'))
       && fs.existsSync(path.join(e.OPENCLAW_STATE_DIR, 'agents/main/sessions/s.jsonl'))
       && sql(path.join(e.OPENCODE_LIVE, 'opencode.db'), 'select x from t') === '42'
       && sql(path.join(e.HERMES_LIVE, 'state.db'), 'select x from t') === '42';
@@ -738,7 +729,7 @@ try {
     const log = f.hfLog();
     check('API: the restore succeeds over the bucket API', res.code === 0 && f.restored(), res.out.slice(-800));
     check('API: every adapter is planned and applied over the API',
-      (log.match(/ --plan /g) || []).length === 9 && (log.match(/ --apply /g) || []).length === 9, log);
+      (log.match(/ --plan /g) || []).length === 8 && (log.match(/ --apply /g) || []).length === 8, log);
     check('API: nothing is read from the mount directly', rsyncTrace(f.trace, 'mount').runs === 0, JSON.stringify(rsyncTrace(f.trace, 'mount')));
     check('API: copies from the local mirror still run in parallel', rsyncTrace(f.trace, 'other').most > 1, JSON.stringify(rsyncTrace(f.trace, 'other')));
     check('API: exactly the newest five Claude backups come back', f.backups());
@@ -764,8 +755,8 @@ try {
     check('no token: restores from the mount, with a hint to add HF_TOKEN',
       res.code === 0 && f.restored() && f.backups() && f.hfLog() === ''
         && /bucket API not usable \(HF_TOKEN is not set; add an HF_TOKEN that can read the bucket/.test(text), text.slice(-800));
-    check('mount reads run strictly one at a time across all nine adapters',
-      mount.runs >= 8 && mount.most === 1, JSON.stringify(mount));
+    check('mount reads run strictly one at a time across all eight adapters',
+      mount.runs >= 7 && mount.most === 1, JSON.stringify(mount));
     fs.rmSync(f.r, { recursive: true, force: true });
   }
 

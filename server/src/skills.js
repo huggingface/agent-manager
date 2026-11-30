@@ -44,7 +44,7 @@ export function skillTargetDirs(env = process.env) {
   if (!env.SPACE_ID && env.AM_DISTRIBUTE_SKILLS !== '1') return [];
   const home = env.HOME || os.homedir();
   const dirs = [path.join(home, '.agents', 'skills'), path.join(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills'), path.join(home, '.hermes', 'skills')];
-  for (const home of [env.GEMINI_CLI_HOME, env.OPENCLAW_HOME]) if (home) dirs.push(path.join(home, '.agents', 'skills'));
+  if (env.OPENCLAW_HOME) dirs.push(path.join(env.OPENCLAW_HOME, '.agents', 'skills'));
   return dirs;
 }
 

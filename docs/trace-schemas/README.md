@@ -12,7 +12,6 @@ One page per CLI:
 | --- | --- | --- |
 | Claude Code | [claude.md](claude.md) | 2.1.312 |
 | Codex | [codex.md](codex.md) | codex-cli 0.165.0 |
-| Gemini CLI | [gemini.md](gemini.md) | 0.66.0 |
 | OpenCode | [opencode.md](opencode.md) | 1.19.5 |
 | Hermes | [hermes.md](hermes.md) | v0.22.5 (git tag; `hermes --version` fails on this Space) |
 | pi | [pi.md](pi.md) | 1.6.1 |
@@ -34,7 +33,6 @@ state directories), the `codex-*.md` pages (shared Codex).
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | claude | JSONL | yes, plus `subagents/` | `parseClaude` | `normalizeClaude` | `sessionUuid` | no | yes | Notification hook → marker |
 | codex | JSONL rollout | yes, plus subagent rollouts | `parseCodex` | `normalizeCodex` | `codexSessionId` / `codexRollout`, or a shared binding | yes (`task_started` → `task_complete`) | yes | OSC 9; shared: app-server status |
-| gemini | JSONL, append-only, last record per id wins | yes, but a new file per launch | **none** | **none** | **none** | no | no | Notification hook → marker; OSC 9 |
 | opencode | SQLite (WAL), shared | no, one DB for all | `readOpencode` | `normalizeOpencodeDb` | `opencodeSessionId` | no | no | plugin events → marker |
 | hermes | SQLite, shared | no, one DB for all | `readHermes` | `normalizeHermesDb` | none (cwd only) | no | no | none |
 | pi | JSONL | yes | `parsePi` | `normalizePi` | `sessionUuid` | no | no | none |

@@ -55,7 +55,7 @@ function commandExists(cmd) {
 }
 
 // Installed CLI versions, resolved asynchronously (a few `--version` calls) and
-// cached so /api/clis stays fast. Slow starters (hermes = python venv, gemini)
+// cached so /api/clis stays fast. Slow starters (hermes = python venv)
 // can miss the boot-time pass — cliCatalog re-runs it for the gaps, throttled.
 const versionCache = new Map();
 let versionsAttemptedAt = 0;
@@ -165,11 +165,11 @@ const setupHint = (...keys) =>
 //    (auth.openai.com/codex/device plus a one-time code, completes in the
 //    pane), "Provide your own API key". So opening a session is enough, but
 //    the operator has to pick the second entry rather than the first.
-//  - gemini / opencode / hermes / openclaw / fx: no sign-in was observed that
+//  - opencode / hermes / openclaw / fx: no sign-in was observed that
 //    is confirmed to complete from a Space. fx offers a menu (Vercel / Codex /
 //    Grok) whose routes are unverified here; openclaw opens straight into a
-//    working TUI; gemini opens a folder-trust dialog first. Rather than guess,
-//    these are `null` and the UI recommends the API key.
+//    working TUI. Rather than guess, these are `null` and the UI recommends
+//    the API key.
 //
 // `note` is the one thing the operator must know that the pane does not make
 // obvious. Keep it to a sentence, or leave it out.
@@ -252,17 +252,14 @@ const AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions';
 const agySession = (tail = '') => agyCommand(join(AGY_SKIP_PERMISSIONS, tail));
 const CLAUDE_CONFIRM = { pasted: /\[Pastedtext#\d+/, busy: /esc to interrupt/ };
 
-const GEMINI_DEPRECATED = 'Gemini CLI is deprecated: Google replaced it with Antigravity CLI. '
-  + 'This session still works; start new ones with Antigravity.';
-
 /**
  * `promptDetector`: runner.promptReady can positively tell this CLI's empty
  * composer from everything else on its screen — checked on a pane captured
  * from the real CLI (test/fixtures/input-lines.json). Automatic input nobody
  * is watching (boot revival's continue message) goes only to these; for the
- * rest the sender skips and says so instead of guessing. Gemini, OpenClaw and
- * fx are absent because their only captures are startup dialogs, not a
- * composer; add the flag with a captured empty composer and a test.
+ * rest the sender skips and says so instead of guessing. OpenClaw and fx are
+ * absent because their only captures are startup dialogs, not a composer; add
+ * the flag with a captured empty composer and a test.
  * `{ idle: RegExp }` instead of `true` also requires that line below the
  * composer, for a CLI that keeps an empty composer on screen mid-turn.
  */
@@ -303,24 +300,8 @@ export const CLIS = [
     confirmSubmit: CODEX_CONFIRM, promptDetector: true,
     npm: '@openai/codex',
     secrets: ['OPENAI_API_KEY'], setup: setupHint('OPENAI_API_KEY') },
-  // Thinking is not a launch flag: only a settings file sets it. Model only.
-  // Deprecated: Google replaced Gemini CLI with Antigravity CLI. New sessions
-  // are refused (index.js assertCreatable); existing ones launch as before.
-  // The install, hooks and state handling go one release later.
-  { id: 'gemini',   label: 'Gemini CLI',  bin: 'gemini',   color: '#4796e3', cont: null, resizeMode: 'repaint',
-    run: (f) => withFlags('gemini', f),
-    withPrompt: (q, _images, f) => `${withFlags('gemini', f)} -i ${q}`, // -i = interactive session seeded with the prompt
-    launch: { model: true, flags: ({ model }) => join(model && `-m ${shq(model)}`) },
-    deprecated: {
-      replacement: 'antigravity',
-      note: GEMINI_DEPRECATED,
-      refusal: 'Gemini CLI is deprecated: Google replaced it with Antigravity CLI, so new Gemini sessions '
-        + 'can no longer be created. Existing ones keep working; start new ones with Antigravity CLI.',
-    },
-    npm: '@google/gemini-cli',
-    secrets: ['GEMINI_API_KEY'], setup: setupHint('GEMINI_API_KEY') },
-  // Antigravity CLI (`agy`) is Google's successor to Gemini CLI and the one
-  // Google recommends for Gemini 4 Argon. It ignores GEMINI_API_KEY unless its
+  // Antigravity CLI (`agy`) is Google's coding agent and the one Google
+  // recommends for Gemini 4 Argon. It ignores GEMINI_API_KEY unless its
   // provider is set to "gemini", and otherwise asks for a Google sign-in, so
   // that setting is passed per launch while the key is present. --settings is
   // never saved, so a later Google sign-in still works once the key is gone.
@@ -444,9 +425,6 @@ function isConfigured(id) {
     case 'codex':
       return hasEnv('OPENAI_API_KEY', 'CODEX_API_KEY')
         || fileOk(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'auth.json'));
-    case 'gemini':
-      return hasEnv('GEMINI_API_KEY', 'GOOGLE_API_KEY')
-        || fileOk(path.join(env.GEMINI_CLI_HOME || home, '.gemini', 'oauth_creds.json'));
     case 'antigravity':
       // Only the key is detected. A Google sign-in made inside the pane is not
       // (its credential location is unconfirmed), so it may still show "set up".

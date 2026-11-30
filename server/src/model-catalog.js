@@ -17,8 +17,6 @@
 //              it starts the operator's signed-in Claude, which a test or dev
 //              server must not do. Sessions never inherit the variable.
 //  - codex   : `codex debug models` — JSON with each model's effort levels
-//  - gemini  : the VALID_GEMINI_MODELS registry in the installed gemini-cli
-//              bundle (it has no list command)
 //  - opencode: `opencode models` — only providers that have credentials
 //  - antigravity: `agy models` — TSV `id<TAB>label`, asked over the network,
 //              with the same key provider as a launch
@@ -70,26 +68,6 @@ export function runList(command, { timeout = TIMEOUT_MS, env = process.env } = {
       if (failure) reject(new Error(failure)); else resolve(Buffer.concat(out).toString('utf8'));
     });
   });
-}
-
-/**
- * gemini-cli's VALID_GEMINI_MODELS set, from its bundled source: each name in
- * the set is a `var NAME = "id"` (or an alias of another one) in the same file.
- * Also its two "auto" routers, which `-m` takes as well.
- */
-export function parseGeminiRegistry(text) {
-  const set = /VALID_GEMINI_MODELS\s*=\s*(?:\/\*[^*]*\*\/\s*)?new Set\(\[([^\]]*)\]\)/.exec(text);
-  if (!set) return [];
-  const resolve = (expr, depth = 0) => {
-    const e = expr.trim();
-    const lit = /^["'`]([^"'`]+)["'`]$/.exec(e);
-    if (lit) return lit[1];
-    if (depth > 5 || !/^[A-Za-z_$][\w$]*$/.test(e)) return null;
-    const def = new RegExp(`(?:var|let|const)\\s+${e.replace(/\$/g, '\\$')}\\s*=\\s*([^;\\n]+)`).exec(text);
-    return def ? resolve(def[1], depth + 1) : null;
-  };
-  const names = [...set[1].split(','), 'PREVIEW_GEMINI_MODEL_AUTO', 'DEFAULT_GEMINI_MODEL_AUTO'];
-  return [...new Set(names.map((n) => resolve(n)).filter((id) => id && /^(?:gemini|gemma|auto)-[a-z0-9.-]+$/.test(id)))];
 }
 
 /** Every `claude-<family>-<major>[-<minor>]` id in some text (the binary). */
@@ -179,11 +157,6 @@ export function claudeSource({
 const SOURCES = {
   claude: claudeSource(),
   codex: async () => ({ models: parseCodexModels(await runList('codex debug models')), source: 'codex debug models' }),
-  gemini: async () => {
-    const file = (await runList(`grep -l 'VALID_GEMINI_MODELS *=' "$(dirname "$(readlink -f "$(command -v gemini)")")"/*.js`)).split('\n')[0].trim();
-    const models = parseGeminiRegistry(await fs.promises.readFile(file, 'utf8')).map((id) => ({ id }));
-    return { models, source: `gemini-cli bundle (${path.basename(file)})` };
-  },
   pi: async () => ({ models: parsePiModels(await runList('pi --list-models')), source: 'pi --list-models' }),
   opencode: async () => ({ models: parseOpencodeModels(await runList('opencode models')), source: 'opencode models' }),
   antigravity: async () => ({ models: parseAgyModels(await runList(agyCommand('models'))), source: 'agy models' }),

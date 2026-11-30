@@ -42,31 +42,6 @@ case "$AM_CLI" in
     esac
     source=claude-notification
     ;;
-  gemini)
-    # Gemini spawns `bash -c` for command hooks. Bash normally execs this
-    # single-command script, but allowing that one runner process keeps the
-    # attribution correct if it forks instead. A Gemini started by an agent
-    # tool still has its own CLI and tool shell between here and the pane root.
-    stat=$(cat "/proc/$$/stat" 2>/dev/null) || exit 0
-    rest=${stat##*) }
-    rest=${rest#* }
-    parent=${rest%% *}
-    if [ "$parent" != "$AM_PANE_PID" ]; then
-      stat=$(cat "/proc/$parent/stat" 2>/dev/null) || exit 0
-      rest=${stat##*) }
-      rest=${rest#* }
-      [ "${rest%% *}" = "$AM_PANE_PID" ] || exit 0
-    fi
-    case "$(jq -r '.hook_event_name // empty' "$payload")" in
-      Notification)
-        [ "$(jq -r '.notification_type // empty' "$payload")" = "ToolPermission" ] || exit 0
-        if [ "$(jq -r '.details.type // empty' "$payload")" = "ask_user" ]; then kind=question; else kind=permission; fi
-        ;;
-      AfterAgent | SessionEnd) clear=1 ;;
-      *) exit 0 ;;
-    esac
-    source=gemini-notification
-    ;;
   *) exit 0 ;;
 esac
 

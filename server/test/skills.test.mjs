@@ -394,10 +394,11 @@ test('generated skills obey ordinary ownership, collisions and pending deletion'
 
 test('development guard keeps all real target homes out of distribution', async (t) => {
   const f = fixture(t);
-  const env = { HOME: path.join(f.root, 'home'), CLAUDE_CONFIG_DIR: path.join(f.root, 'claude'), GEMINI_CLI_HOME: path.join(f.root, 'gemini'), OPENCLAW_HOME: path.join(f.root, 'openclaw') };
+  const env = { HOME: path.join(f.root, 'home'), CLAUDE_CONFIG_DIR: path.join(f.root, 'claude'), OPENCLAW_HOME: path.join(f.root, 'openclaw') };
   assert.deepEqual(skillTargetDirs(env), []);
   const targets = skillTargetDirs({ ...env, AM_DISTRIBUTE_SKILLS: '1' });
-  assert.equal(targets.length, 5); assert.ok(targets.every((p) => p.startsWith(f.root + '/')));
+  assert.equal(targets.length, 4); assert.ok(targets.every((p) => p.startsWith(f.root + '/')));
+  assert.ok(targets.includes(path.join(f.root, 'home', '.agents', 'skills')), 'HOME/.agents/skills (used by Antigravity and Codex) stays in distribution');
   assert.deepEqual(skillTargetDirs({ ...env, SPACE_ID: 'fixture/space' }), targets);
   const s = createSkillsService({ ...f.options, targetRoots: [] });
   assert.equal((await s.create('demo.md', 'first')).targets.length, 0);

@@ -17,14 +17,14 @@ export async function skillsServer() {
   const env = { PATH: `${bin}:/usr/bin:/bin`, LANG: 'C.UTF-8',
     DATA_DIR: path.join(root, 'data'), HOME: path.join(root, 'home'),
     CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'),
-    GEMINI_CLI_HOME: path.join(root, 'gemini'), OPENCLAW_HOME: path.join(root, 'openclaw'),
+    OPENCLAW_HOME: path.join(root, 'openclaw'),
     XDG_CONFIG_HOME: path.join(root, 'config'), XDG_DATA_HOME: path.join(root, 'xdg'),
     OPENCODE_CONFIG_DIR: path.join(root, 'opencode'), AM_REPIN_DIR: path.join(root, 'repin'),
     AM_BASHRC: path.join(root, 'no-bashrc'), PUBLIC_DIR: path.join(root, 'public'),
     AM_SKILLS_TEST_FAULT: path.join(root, 'fault.json'),
   };
   const targetRoots = skillTargetDirs({ ...env, AM_DISTRIBUTE_SKILLS: '1' }).sort();
-  if (targetRoots.length !== 5 || targetRoots.some((p) => !p.startsWith(root + '/'))) throw new Error('Unsafe skills test roots');
+  if (targetRoots.length !== 4 || targetRoots.some((p) => !p.startsWith(root + '/'))) throw new Error('Unsafe skills test roots');
   // Opt in only after validating every destination.
   env.AM_DISTRIBUTE_SKILLS = '1';
   let child, log = '', url;
