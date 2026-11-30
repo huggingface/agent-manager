@@ -15,7 +15,7 @@ import { piSessionsRoot, piTraceFiles } from './pi-traces.js';
 import { cachedTrace, traceRevision } from './trace-revision.js';
 import { outputHash } from './output-id.js';
 import { codeModeUses, codeModeResults, patchFiles, stripDataUrls } from './codex-code-mode.js';
-import { STEP, STATUS, readAgySteps, listAgyConversations, agyConversationPath, agyConversationExists, agyChangeKey, stepInFlight } from './antigravity.js';
+import { STEP, STATUS, readAgySteps, readAgyStep, listAgyConversations, agyConversationPath, agyConversationExists, agyChangeKey, stepInFlight } from './antigravity.js';
 import { embeddedImage, imageBlock, readImageRef, readImageRefWith } from './trace-images.js';
 
 // Workspace-wide trace analytics: parse every Claude transcript and Codex
@@ -3693,14 +3693,19 @@ export function withImageUrls(response, base, suffix = '') {
 }
 
 // An Antigravity conversation is a SQLite db, not lines: its ref's locator is
-// the step index, looked up in the same step cache the reader fills.
+// the step index. Indexing and serving each read just that step (a primary-key
+// lookup), so a conversation too large for the reader's step cache is never
+// read whole for one image.
 function agyImageRef(dbPath, ref) {
+  let version = '';
+  try { const st = fs.statSync(dbPath); version = `${st.dev}:${st.ino}`; } catch { /* imageIn checked it exists */ }
   return readImageRefWith(`agy:${dbPath}`, ref, (idx) => {
-    const step = (agyStepsFor(dbPath) || []).find((st) => st.idx === idx);
+    let step = null;
+    try { step = readAgyStep(dbPath, idx); } catch { return null; }
     return step && step.images?.length
       ? step.images.map((im) => ({ b64: im.data.toString('base64'), mediaType: im.mediaType }))
       : null;
-  });
+  }, version);
 }
 
 async function imageIn(file, ref, harness = null) {

@@ -144,10 +144,15 @@ needed: the store uses immutable snapshots and React's external-store adapter.
   so it cannot reach a file, a record or bytes the transcript does not hold, and
   can be cached as immutable. Claude, Codex and pi transcripts are lines, so
   their locator is the byte offset; an Antigravity conversation is a SQLite db,
-  so its locator is the step index, resolved from the reader's step cache. A
-  record that has been read is kept as an index (hash -> image) for the last 8
-  records, and lookups that arrive while a record is being read wait for that
-  one read: a dozen screenshots in one multi-MB line cost one read, not twelve
+  so its locator is the step index, and a lookup reads just that step (a
+  primary-key query), never the whole db. A JSONL record is read once and kept
+  as an index: for each image its hash, type and where its base64 sits in the
+  file, not the base64 itself. Serving reads only that span and re-checks its
+  hash, so scrolling through a record's screenshots costs one read of the
+  record however large it is, a stale entry can only miss, and an entry is
+  dropped when the file's inode changes or it shrinks (an append keeps it).
+  Lookups that arrive while a record is being read wait for that read, and at
+  most two records are read at a time
   (`server/test/trace-images-cache.test.mjs`). Each conversation route fills in `src` for its
   own image route. The reader mounts an image when its step is opened, as
   `loading="lazy"` with its box laid out from the known size; the code that
