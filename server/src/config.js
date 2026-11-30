@@ -384,6 +384,20 @@ export const CLIS = [
     ? [{ id: 'test-submit', label: 'Submit fixture', bin: 'node', color: '#8aa0ad', run: () => process.env.AM_TEST_SUBMIT_CMD, cont: null, promptDetector: true,
       confirmSubmit: CODEX_CONFIRM }]
     : []),
+  // Test-only deprecated CLI fixture for exercising assertCreatable and
+  // DeprecatedNotice. Absent from every normal runtime.
+  ...(process.env.AM_TEST_DEPRECATED_CLI === '1'
+    ? [{ id: 'test-deprecated', label: 'Deprecated fixture', bin: 'test-deprecated', color: '#4796e3', cont: null, resizeMode: 'repaint',
+      run: (f) => withFlags('test-deprecated', f),
+      withPrompt: (q, _images, f) => `${withFlags('test-deprecated', f)} -i ${q}`,
+      launch: { model: true, flags: ({ model }) => join(model && `-m ${shq(model)}`) },
+      deprecated: {
+        replacement: 'antigravity',
+        note: 'Deprecated fixture is deprecated: existing sessions still work; start new ones with Antigravity.',
+        refusal: 'Deprecated fixture is deprecated, so new sessions can no longer be created.',
+      },
+      secrets: ['GEMINI_API_KEY'], setup: setupHint('GEMINI_API_KEY') }]
+    : []),
 ];
 
 /**

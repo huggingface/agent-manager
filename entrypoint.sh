@@ -229,6 +229,27 @@ if [ "$AM_DURABLE_HOME" != "$HOME" ] && [ -s "$SKILLS_MANIFEST" ] && command -v 
     fi
   fi
 fi
+# Prune retired Gemini CLI skill destination from pre-upgrade manifests so
+# existing skills stay editable and environment.md regenerates on boot.
+if [ -s "$SKILLS_MANIFEST" ] && command -v jq >/dev/null 2>&1; then
+  _retired_gemini_skills="$(realpath -m "$AM_LOCAL/agent-state/gemini-home/.agents/skills" 2>/dev/null || echo "$AM_LOCAL/agent-state/gemini-home/.agents/skills")"
+  if grep -Fq "$_retired_gemini_skills" "$SKILLS_MANIFEST" 2>/dev/null; then
+    if jq --arg retired "$_retired_gemini_skills" '
+      if (.skills | type) == "object" then
+        .skills |= with_entries(
+          .value as $r |
+          if ($r.targets | type) == "array" then
+            .value.targets = ($r.targets | map(select(.root != $retired)))
+          else . end
+        )
+      else . end
+    ' "$SKILLS_MANIFEST" > "$SKILLS_MANIFEST.am-tmp.$$" 2>/dev/null && [ -s "$SKILLS_MANIFEST.am-tmp.$$" ]; then
+      mv -f "$SKILLS_MANIFEST.am-tmp.$$" "$SKILLS_MANIFEST"
+    else
+      rm -f "$SKILLS_MANIFEST.am-tmp.$$"
+    fi
+  fi
+fi
 
 # Junk an older version checkpointed (Codex tmp/plugin cache, old Claude config
 # backups) is excluded from every restore now, but still costs bucket space and

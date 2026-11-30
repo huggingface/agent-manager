@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { createSkillsService, generatedSkill, skillId, skillTargetDirs } from '../src/skills.js';
+import { createSkillsService, generatedSkill, retiredSkillTargetDirs, skillId, skillTargetDirs } from '../src/skills.js';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 function fixture(t, count = 5) {
@@ -403,6 +403,77 @@ test('development guard keeps all real target homes out of distribution', async 
   const s = createSkillsService({ ...f.options, targetRoots: [] });
   assert.equal((await s.create('demo.md', 'first')).targets.length, 0);
   assert.equal(fs.existsSync(env.HOME), false);
+});
+
+test('upgraded manifests drop retired gemini-home skill targets while still rejecting arbitrary missing targets', async (t) => {
+  const f = fixture(t);
+  const localDir = path.join(f.root, 'local');
+  const retiredGemini = path.join(localDir, 'agent-state', 'gemini-home', '.agents', 'skills');
+  const activeTargets = [
+    path.join(f.root, 'home', '.agents', 'skills'),
+    path.join(f.root, 'claude', 'skills'),
+    path.join(f.root, 'home', '.hermes', 'skills'),
+    path.join(f.root, 'openclaw', '.agents', 'skills'),
+  ];
+  // Simulate a main-era manifest containing the retired gemini-home destination.
+  const preUpgrade = createSkillsService({
+    sourceRoot: f.options.sourceRoot,
+    stateRoot: f.options.stateRoot,
+    targetRoots: [...activeTargets, retiredGemini],
+    generated: ['environment.md'],
+  });
+  assert.equal((await preUpgrade.create('demo.md', '# Original')).ok, true);
+  assert.equal((await preUpgrade.generate('environment.md', '# Env v1')).ok, true);
+  // Fresh container replacement wipes local gemini-home; only active roots remain.
+  fs.rmSync(localDir, { recursive: true, force: true });
+
+  const env = {
+    HOME: path.join(f.root, 'home'),
+    AM_LOCAL: localDir,
+    CLAUDE_CONFIG_DIR: path.join(f.root, 'claude'),
+    OPENCLAW_HOME: path.join(f.root, 'openclaw'),
+    AM_DISTRIBUTE_SKILLS: '1',
+  };
+  const postUpgrade = createSkillsService({
+    sourceRoot: f.options.sourceRoot,
+    stateRoot: f.options.stateRoot,
+    targetRoots: skillTargetDirs(env),
+    retiredRoots: retiredSkillTargetDirs(env),
+    generated: ['environment.md'],
+  });
+  assert.equal((await postUpgrade.redistribute()).ok, true);
+  assert.equal((await postUpgrade.generate('environment.md', '# Env v2')).ok, true);
+  const loaded = await postUpgrade.get('demo.md');
+  assert.equal(loaded.problem, undefined);
+  assert.equal(loaded.installations.length, 4);
+  const updated = await postUpgrade.update('demo.md', '# Updated', loaded.revision);
+  assert.equal(updated.ok, true);
+  const removed = await postUpgrade.remove('demo.md', (await postUpgrade.get('demo.md')).revision);
+  assert.equal(removed.ok, true);
+  const manifest = JSON.parse(read(path.join(f.options.stateRoot, 'skills-v1.json')));
+  for (const r of Object.values(manifest.skills)) {
+    assert.ok(!r.targets.some((tgt) => tgt.root.includes('gemini-home')), 'retired gemini-home target pruned from manifest');
+  }
+
+  // Non-retired unconfigured target roots must STILL fail with 409.
+  const rogue = path.join(f.root, 'unconfigured-target');
+  const withRogue = createSkillsService({
+    sourceRoot: f.options.sourceRoot,
+    stateRoot: f.options.stateRoot,
+    targetRoots: [...activeTargets, rogue],
+    generated: ['environment.md'],
+  });
+  assert.equal((await withRogue.create('rogue.md', '# Rogue')).ok, true);
+  const withoutRogue = createSkillsService({
+    sourceRoot: f.options.sourceRoot,
+    stateRoot: f.options.stateRoot,
+    targetRoots: activeTargets,
+    retiredRoots: retiredSkillTargetDirs(env),
+    generated: ['environment.md'],
+  });
+  const rogueView = await withoutRogue.get('rogue.md');
+  assert.match(rogueView.problem || '', /no longer configured/);
+  await rejects(withoutRogue.update('rogue.md', '# Blocked', rogueView.revision));
 });
 
 test('an incomplete create retries with the original content and cannot become an overwrite', async (t) => {

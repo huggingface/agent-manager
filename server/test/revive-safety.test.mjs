@@ -24,7 +24,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'revive-safety-'));
 // ones. Inside a Space the CLIs' state dirs are exported too, and revive's
 // trace digest would read the live transcripts through them.
 for (const k of Object.keys(process.env)) {
-  if (/^(CLAUDE_CONFIG_DIR|CODEX_HOME|GEMINI_CLI_HOME|OPENCODE_\w+|HERMES_HOME|OPENCLAW_HOME|FX_HOME|XDG_\w+|AM_\w+)$/.test(k)) delete process.env[k];
+  if (/^(CLAUDE_CONFIG_DIR|CODEX_HOME|OPENCODE_\w+|HERMES_HOME|OPENCLAW_HOME|FX_HOME|XDG_\w+|AM_\w+)$/.test(k)) delete process.env[k];
 }
 Object.assign(process.env, {
   DATA_DIR: path.join(root, 'data'), HOME: path.join(root, 'home'), AM_LOCAL: path.join(root, 'local'),
@@ -57,7 +57,7 @@ import fs from 'node:fs';
 const mode = process.argv[2];
 process.stdin.setRawMode(true);
 const acceptAt = Date.now() + (mode === 'late' ? 3000 : 0);
-if (mode === 'dialog-signal') process.stdout.write('\\x1b]9;Gemini CLI needs your attention: Answer requested by agent\\x07Login confirmation: press Enter to continue\\r\\n');
+if (mode === 'dialog-signal') process.stdout.write('\\x1b]9;Approval requested: run tests\\x07Login confirmation: press Enter to continue\\r\\n');
 else if (mode === 'dialog') process.stdout.write('Trust this folder?\\r\\n  1. Yes\\r\\n  2. No\\r\\n');
 else if (mode === 'late' || mode === 'oc') process.stdout.write('\\r\\n             \\u2503  \\r\\n             \\u2503\\r\\n             \\u2579\\u2580\\u2580\\u2580\\u2580\\u2580\\x1b[2A\\r\\x1b[16C');
 else process.stdout.write('Agent composer ready\\r\\n> ');
@@ -97,7 +97,7 @@ try {
       assert.equal(runner.emptyPrompt(SCREENS[cli].typed, text(SCREENS[cli].typed), cli), false, cli);
     }
   });
-  await check('nor a startup dialog: Gemini\'s OAuth code prompt, OpenClaw\'s [Y/n], fx\'s sign-in menu', () => {
+  await check('nor a startup dialog: OpenClaw\'s [Y/n], fx\'s sign-in menu', () => {
     for (const cli of ['openclaw', 'fx']) {
       assert.equal(runner.emptyPrompt(SCREENS[cli].empty, text(SCREENS[cli].empty), cli), false, cli);
     }

@@ -96,6 +96,21 @@ try {
   assert.equal(child.status, 0, child.stderr?.toString());
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'hook-pane.json'))).kind, 'permission');
 
+  // Nested Claude process outside this pane's process tree is rejected.
+  fs.unlinkSync(path.join(root, 'hook-pane.json'));
+  child = spawnSync('sh', [hook], {
+    input: JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt' }),
+    env: {
+      ...baseEnv,
+      AM_CLI: 'claude',
+      CLAUDE_CODE_ENTRYPOINT: 'cli',
+      CLAUDE_PID: String(process.pid),
+      AM_PANE_PID: '1',
+    },
+  });
+  assert.equal(child.status, 0, child.stderr?.toString());
+  assert.equal(fs.existsSync(path.join(root, 'hook-pane.json')), false, 'a nested Claude hook outside the pane process tree is ignored');
+
   console.log('input-required: all assertions passed');
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

@@ -234,13 +234,15 @@ checkpoint's lock before reading the quiet state.
 
 - Codex's old `$CODEX_HOME/sessions -> /data/state/codex/sessions` symlink is
   unlinked only at the known local path. Its durable target is never removed.
-- Existing Gemini state under `/data/home/.gemini` is copied into the new
-  durable checkpoint and retained as a rollback copy.
 - Existing real opencode/Hermes directories are copied to the durable store and
   renamed to `*.pre-agent-state`; if that rollback name already exists, a
   timestamped name is used. They are not deleted by this proposal.
 - Existing Codex SQLite remnants stay quarantined. They are caches; rollouts,
   history, auth, and config are the restored source of truth.
+- Historical Gemini CLI state under `/data/state/gemini` and any non-Antigravity
+  Gemini CLI files under `$AM_DURABLE_HOME/.gemini` are no longer restored or
+  checkpointed after Gemini CLI's removal; they remain untouched on disk as
+  orphaned files until deleted manually.
 
 Before the first production deployment, any currently open Codex rollout must
 be copied to a new closed migration object and verified through the bucket API.
@@ -255,12 +257,6 @@ This proposal bounds ungraceful loss to the checkpoint interval. It does not
 claim synchronous per-token durability. If that is required later, JSONL
 checkpoints can be replaced by immutable complete-line segments without
 changing the live layout or SQLite adapters.
-
-Gemini state becomes durable here, but Agent Manager still needs a separate
-conversation-identity change before it can safely resume an exact Gemini
-session in a folder shared by multiple Gemini panes. Using `--resume latest`
-without pinning would risk cross-session pickup, so this branch deliberately
-does not enable that shortcut.
 
 A future harness-independent input journal should write one immutable object
 per submitted prompt before delivery. That would preserve the operator's input

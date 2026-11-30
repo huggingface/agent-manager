@@ -182,7 +182,7 @@ sufficient to finish that same deletion after restart.
 The discovered suites are `server/test/skills.test.mjs`,
 `server/test/skills-api.test.mjs` and `web/test/skills.browser.test.mjs`.
 The API/browser fixture clears inherited credentials, Space settings and harness
-homes, injects five disposable destinations, verifies them before opting into
+homes, injects four disposable destinations, verifies them before opting into
 distribution, and starts no real harnesses. Its fault preload exists only in the
 test fixture and is not used by the application.
 

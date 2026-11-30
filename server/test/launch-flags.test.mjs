@@ -42,7 +42,7 @@ const stub = `#!/bin/sh
 for a in "$@"; do [ -n "$STUB_FAIL" ] && [ "$a" = "$STUB_FAIL" ] && exit 3; done
 exit 0
 `;
-for (const name of ['claude', 'codex', 'gemini', 'opencode', 'pi', 'hermes', 'openclaw', 'fx', 'agy']) {
+for (const name of ['claude', 'codex', 'opencode', 'pi', 'hermes', 'openclaw', 'fx', 'agy']) {
   fs.writeFileSync(path.join(BIN, name), stub, { mode: 0o755 });
 }
 

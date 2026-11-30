@@ -48,6 +48,17 @@ export function skillTargetDirs(env = process.env) {
   return dirs;
 }
 
+// Target roots retired when a CLI was removed, so manifests written on earlier
+// releases can drop those destinations instead of locking every skill in 409.
+export function retiredSkillTargetDirs(env = process.env) {
+  if (!env.SPACE_ID && env.AM_DISTRIBUTE_SKILLS !== '1') return [];
+  const dirs = [];
+  if (env.GEMINI_CLI_HOME) dirs.push(path.join(env.GEMINI_CLI_HOME, '.agents', 'skills'));
+  const local = env.AM_LOCAL || '/home/node/local';
+  if (local) dirs.push(path.join(local, 'agent-state', 'gemini-home', '.agents', 'skills'));
+  return [...new Set(dirs)];
+}
+
 // One instance per manager. Every caller (including reads and boot) goes through
 // its queue. Injectable sync IO keeps fault tests deterministic; no awaited gap
 // exists between preflight and publication within a process.
@@ -57,7 +68,7 @@ export function skillTargetDirs(env = process.env) {
 // read-only through create/update/remove, and the newest generated content is
 // always authoritative: an interrupted earlier generation can never hold the
 // next one hostage, because nobody can reproduce the old bytes on purpose.
-export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], generated = [], io = fs, nonce = randomUUID }) {
+export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], retiredRoots = [], generated = [], io = fs, nonce = randomUUID }) {
   let queue = Promise.resolve();
   const serial = (fn) => (...args) => {
     const result = queue.then(() => fn(...args));
@@ -84,7 +95,10 @@ export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], g
       if (all.some((a, i) => all.some((b, j) => i !== j && (a === b || below(a, b))))) {
         throw new SkillError(409, 'Skills source, state and destination roots must not overlap');
       }
-      roots = { source, state, targets };
+      const retired = new Set(retiredRoots.map((p) => {
+        try { return canonical(p); } catch { return path.resolve(p); }
+      }).filter((p) => !targets.includes(p)));
+      roots = { source, state, targets, retired };
     }
     return roots;
   }
@@ -145,7 +159,14 @@ export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], g
       if (s?.isFile() && !s.isSymbolicLink() && s.ino === inode) io.unlinkSync(temp);
     }
   }
+  const PRUNED = Symbol('pruned');
   const manifestPath = () => path.join(config().state, 'skills-v1.json');
+  function isRetiredRoot(root) {
+    const { retired } = config();
+    if (!retired.size) return false;
+    if (retired.has(root)) return true;
+    try { return retired.has(canonical(root)); } catch { return retired.has(path.resolve(root)); }
+  }
   function load() {
     const { state } = config();
     const bytes = read(state, manifestPath());
@@ -155,20 +176,26 @@ export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], g
       if (m.version !== 1 || m.sourceRoot !== config().source || !m.skills || Array.isArray(m.skills) || typeof m.skills !== 'object') throw new Error();
       if (!Array.isArray(m.disabledGenerated) || m.disabledGenerated.some((name) => { try { skillId(name); return false; } catch { return true; } })) throw new Error();
       const ids = new Set();
+      let pruned = false;
       for (const [name, r] of Object.entries(m.skills)) {
         if (typeof r.instance !== 'string' || !r.instance || r.id !== skillId(name) || ids.has(r.id) || !digest(r.sourceHash) || !Array.isArray(r.targets)) throw new Error();
         ids.add(r.id);
         const seen = new Set();
+        const kept = [];
         for (const t of r.targets) {
           if (typeof t.root !== 'string' || t.path !== path.join(t.root, r.id, 'SKILL.md')
               || !path.isAbsolute(t.root) || !digest(t.hash) || typeof t.dirOwned !== 'boolean' || seen.has(t.root)) throw new Error();
           seen.add(t.root);
+          if (isRetiredRoot(t.root)) pruned = true;
+          else kept.push(t);
         }
+        if (kept.length !== r.targets.length) r.targets = kept;
         if (r.pending && (!['write', 'delete'].includes(r.pending.kind) || typeof r.pending.id !== 'string'
             || (r.pending.kind === 'write' && (!r.pending.sourceHash || !digest(r.pending.sourceHash) || !r.pending.targetHash || !digest(r.pending.targetHash))))) throw new Error();
         if (r.legacyEdit !== undefined && !Object.hasOwn(LEGACY_NOTICE, r.legacyEdit)) throw new Error();
       }
       Object.setPrototypeOf(m.skills, null);
+      if (pruned) m[PRUNED] = true;
       return m;
     } catch { throw new SkillError(503, 'Invalid ownership manifest; skills mutations are disabled until it is repaired'); }
   }
@@ -378,6 +405,9 @@ export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], g
     const results = [];
     let m;
     try { m = load(); } catch (e) { return { ok: false, error: e.message, results }; }
+    if (m[PRUNED]) {
+      try { persist(m); } catch (e) { return { ok: false, error: e.message, results }; }
+    }
     let all;
     try { all = names(m); } catch (e) { return { ok: false, error: e.message, results }; }
     for (const name of all) {

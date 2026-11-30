@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createSkillsService, generatedSkill, skillTargetDirs } from '../src/skills.js';
+import { createSkillsService, generatedSkill, retiredSkillTargetDirs, skillTargetDirs } from '../src/skills.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
@@ -187,17 +187,10 @@ test('full entrypoint boot moves HOME to local disk, migrates legacy bucket dirs
   const sourceSkills = path.join(sb.data, 'workspaces/skills');
   const stateSkills = path.join(sb.data, 'state/skills');
   put(path.join(sourceSkills, 'shared-rule.md'), skillBody);
-  // Seed initial managed skill against legacy durableHome as HOME.
-  const legacyEnv = {
-    HOME: durableHome,
-    CLAUDE_CONFIG_DIR: path.join(sb.local, 'agent-state/claude'),
-    GEMINI_CLI_HOME: path.join(sb.local, 'agent-state/gemini-home'),
-    OPENCLAW_HOME: path.join(sb.local, 'oc-home'),
-    AM_DISTRIBUTE_SKILLS: '1',
-  };
+  // Seed initial managed skill against legacy durableHome as HOME and retired Gemini CLI target.
   fs.mkdirSync(path.join(sb.local, 'hermes'), { recursive: true });
   fs.symlinkSync(path.join(sb.local, 'hermes'), path.join(durableHome, '.hermes-tmp'));
-  // Use createSkillsService with legacy durableHome/.agents/skills target to write skills-v1.json.
+  // Use createSkillsService with legacy durableHome/.agents/skills + retired gemini-home target to write skills-v1.json.
   fs.rmSync(path.join(durableHome, '.hermes-tmp'));
   {
     const legacyTargets = [
@@ -223,8 +216,8 @@ test('full entrypoint boot moves HOME to local disk, migrates legacy bucket dirs
     put(path.join(sb.data, 'state/claude/skills/environment/SKILL.md'), generatedSkill('environment.md', '# Old Env\n'));
     put(path.join(sb.data, 'state/hermes/skills/shared-rule/SKILL.md'), renderedSkill);
     put(path.join(sb.data, 'state/hermes/skills/environment/SKILL.md'), generatedSkill('environment.md', '# Old Env\n'));
-    // Gemini CLI & OpenClaw skills sit above .gemini/.openclaw or get recreated if dir missing?
-    // Keep only durableHome/.agents/skills in manifest to specifically test HOME target migration.
+    // Keep the retired gemini-home target in the pre-upgrade manifest to verify
+    // entrypoint.sh prunes it cleanly (filter only oc-home, whose local tree was wiped).
     const mPath = path.join(stateSkills, 'skills-v1.json');
     const m = JSON.parse(fs.readFileSync(mPath, 'utf8'));
     for (const r of Object.values(m.skills)) {
@@ -232,6 +225,7 @@ test('full entrypoint boot moves HOME to local disk, migrates legacy bucket dirs
         fs.realpathSync(path.join(durableHome, '.agents/skills')),
         path.join(sb.local, 'agent-state/claude/skills'),
         path.join(sb.local, 'hermes/skills'),
+        path.join(sb.local, 'agent-state/gemini-home/.agents/skills'),
       ].includes(tgt.root));
     }
     fs.writeFileSync(mPath, JSON.stringify(m, null, 2) + '\n');
@@ -361,19 +355,25 @@ test('full entrypoint boot moves HOME to local disk, migrates legacy bucket dirs
     assert.ok(!fs.existsSync(path.join(durableHome, rel)), `${rel} not recreated on $DATA_DIR/home`);
   }
 
-  // Managed-skills ownership manifest was repointed to live $HOME/.agents/skills,
-  // so createSkillsService redistributes and regenerates environment.md cleanly!
-  const postUpgradeTargets = skillTargetDirs({
+  // Managed-skills ownership manifest was repointed to live $HOME/.agents/skills
+  // and pruned of the retired gemini-home target, so createSkillsService
+  // redistributes and regenerates environment.md cleanly!
+  const migratedManifest = JSON.parse(read(path.join(stateSkills, 'skills-v1.json')));
+  for (const r of Object.values(migratedManifest.skills)) {
+    assert.ok(!r.targets.some((tgt) => tgt.root.includes('gemini-home')), 'entrypoint pruned retired gemini-home target');
+  }
+  const postUpgradeEnv = {
     HOME: liveHome,
+    AM_LOCAL: sb.local,
     CLAUDE_CONFIG_DIR: path.join(sb.local, 'agent-state/claude'),
-    GEMINI_CLI_HOME: path.join(sb.local, 'agent-state/gemini-home'),
     OPENCLAW_HOME: path.join(sb.local, 'oc-home'),
     AM_DISTRIBUTE_SKILLS: '1',
-  });
+  };
   const postUpgradeSkills = createSkillsService({
     sourceRoot: sourceSkills,
     stateRoot: stateSkills,
-    targetRoots: postUpgradeTargets,
+    targetRoots: skillTargetDirs(postUpgradeEnv),
+    retiredRoots: retiredSkillTargetDirs(postUpgradeEnv),
     generated: ['environment.md'],
   });
   const redist = await postUpgradeSkills.redistribute();

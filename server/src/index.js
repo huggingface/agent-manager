@@ -23,7 +23,7 @@ import {
   ensureDirs, cliCatalog, cliById, slugify, workspacePath, cleanRelPath, refreshVersions, PASSIVE_CLIS, isRemote, launchChoice,
 } from './config.js';
 import { startModelCatalog, launchOptions, refreshModelLists, checkLaunchChoice } from './model-catalog.js';
-import { createSkillsService, skillTargetDirs } from './skills.js';
+import { createSkillsService, skillTargetDirs, retiredSkillTargetDirs } from './skills.js';
 import { deployUpstreamTree, deployedFrom, exclusively, isBehind, upstreamShaFromMessage } from './update-deploy.js';
 import { cliUpdateStatus, startCliUpdate, configureCliUpdate } from './cli-update.js';
 import * as remote from './remote.js';
@@ -145,7 +145,7 @@ function ensureWorkspaceFolders() {
 ensureWorkspaceFolders();
 // environment.md is derived from the Space configuration (generateEnvSkill), so it
 // is read-only in the editor and API and the newest generation always wins.
-const skills = createSkillsService({ sourceRoot: SKILLS_DIR, stateRoot: path.join(STATE_DIR, 'skills'), targetRoots: skillTargetDirs(), generated: ['environment.md'] });
+const skills = createSkillsService({ sourceRoot: SKILLS_DIR, stateRoot: path.join(STATE_DIR, 'skills'), targetRoots: skillTargetDirs(), retiredRoots: retiredSkillTargetDirs(), generated: ['environment.md'] });
 const reportSkills = (result) => {
   if (!result.ok) {
     const failures = (result.results || [result]).filter((r) => !r.ok)
@@ -1051,6 +1051,9 @@ api.post('/api/sessions/:id/input', async (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
   if (PASSIVE_CLIS.includes(s.cli)) return res.status(400).json({ error: `${s.cli} pane takes no input` });
+  if (!cliById(s.cli)) {
+    throw new ApiError(409, 'cli-unavailable', `CLI '${s.cli}' is no longer supported on this Space. Inspect its workspace files or archive/delete this session.`);
+  }
   const text = typeof (req.body || {}).text === 'string' ? req.body.text.trim() : '';
   const attachmentIds = (req.body || {}).attachmentIds ?? [];
   if (!text && (!Array.isArray(attachmentIds) || attachmentIds.length === 0)) return res.status(400).json({ error: 'empty' });
@@ -1194,7 +1197,7 @@ api.get('/api/sessions/:id/attachments/:attachmentId/raw', (req, res, next) => {
 // them: nobody may prompt or stop ITSELF (an instant self-loop), and shell and
 // the passive panes take no prompts.
 const isAgentCli = (cli) => cli !== 'shell' && !PASSIVE_CLIS.includes(cli);
-const promptable = (s) => isAgentCli(s.cli);
+const promptable = (s) => isAgentCli(s.cli) && !!cliById(s.cli);
 const clamp = (n, lo, hi, dflt) => (Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1279,7 +1282,9 @@ async function agentEvidence(session, bulk) {
 }
 
 api.get('/api/agents', async (req, res) => {
-  const options = agentListOptions(req.query, {cliExists:cliById});
+  const options = agentListOptions(req.query, {
+    cliExists: (cli) => !!cliById(cli) || store.list().some((s) => s.cli === cli),
+  });
   const info = agentInfo();
   const digests = await traceDigests({fresh:true});
   const selfId = String(req.query.from || req.query.self || '').trim() || null;
@@ -1477,6 +1482,9 @@ api.post('/api/agents/:id/prompt', promptBody, async (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
   if (s.id === from.session.id) return res.status(400).json({ error: 'cannot prompt yourself' });
+  if (!cliById(s.cli)) {
+    throw new ApiError(409, 'cli-unavailable', `CLI '${s.cli}' is no longer supported on this Space. Inspect its workspace files or archive/delete this session.`);
+  }
   if (!promptable(s)) return res.status(400).json({ error: `${s.cli} panes take no prompts` });
   const text = bodyText(req, 'text');
   if (!text) return res.status(400).json({ error: 'empty prompt — send it as the request body' });
@@ -4366,6 +4374,7 @@ server.on('error', (e) => {
 // clears); an older frontend that does is simply refused again, cheaply,
 // before any attach.
 const LOCKED_CLOSE_CODE = 4003;
+const REFUSED_CLOSE_CODE = 4004;
 
 wss.on('connection', (ws, req) => {
   ws.on('error', (e) => console.error('[ws error]', e && e.message)); // a client reset must not crash us
@@ -4409,7 +4418,13 @@ wss.on('connection', (ws, req) => {
   // rather than spawning tmux for a session that can never use it.
   if (isRemote(session.cli)) {
     ws.send('\r\n[this pane has no terminal — it talks to an agent elsewhere]\r\n');
-    ws.close();
+    ws.close(REFUSED_CLOSE_CODE, 'remote agent has no local terminal');
+    return;
+  }
+  if (!cliById(session.cli)) {
+    const msg = `CLI '${session.cli}' is no longer supported on this Space. Inspect its workspace files or archive/delete this session.`;
+    ws.send(`\r\n[${msg}]\r\n`);
+    ws.close(REFUSED_CLOSE_CODE, msg.slice(0, 120));
     return;
   }
 
@@ -4417,7 +4432,11 @@ wss.on('connection', (ws, req) => {
     handle = attach(session, cols, rows);
   } catch (e) {
     ws.send(`\r\n[failed to start: ${e.message}]\r\n`);
-    ws.close();
+    if (e instanceof ApiError && e.statusCode >= 400 && e.statusCode < 500) {
+      ws.close(REFUSED_CLOSE_CODE, String(e.message || 'refused').slice(0, 120));
+    } else {
+      ws.close();
+    }
     return;
   }
   if (revoked) { detach(); return; } // the lock landed while attach() ran

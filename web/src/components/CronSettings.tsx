@@ -107,8 +107,11 @@ export default function CronSettings({ clis }: { clis: Cli[] }) {
   const [runOnRestart, setRunOnRestart] = useState(true);
   // A deprecated CLI is not offered for new jobs, but a job that already names
   // one keeps it while edited instead of being switched to something else.
+  // A removed CLI (absent from the catalog altogether) is never auto-replaced:
+  // the operator must explicitly pick a supported replacement before saving.
   const editingCli = jobs.find((job) => job.id === editingId)?.agent.cli;
   const agents = useMemo(() => clis.filter((cli) => !EXCLUDED_CLIS.has(cli.id) && (!cli.deprecated || cli.id === editingCli)), [clis, editingCli]);
+  const removedEditingCli = Boolean(editingId && editingCli && clis.length > 0 && !agents.some((agent) => agent.id === editingCli));
 
   const load = async () => {
     try {
@@ -126,10 +129,11 @@ export default function CronSettings({ clis }: { clis: Cli[] }) {
     return () => { window.clearInterval(poll); window.clearInterval(clock); };
   }, []);
   useEffect(() => {
+    if (removedEditingCli) return;
     if (!cli || !agents.some((agent) => agent.id === cli)) {
       setCli(agents.find((agent) => agent.available)?.id || '');
     }
-  }, [agents, cli]);
+  }, [agents, cli, removedEditingCli]);
 
   const scheduleCron = cronFor(preset, time, weekday, custom);
   const existing = sessions.find((session) => session.name === agentName.trim());
@@ -220,9 +224,11 @@ export default function CronSettings({ clis }: { clis: Cli[] }) {
               </button>
             ))}
           </div>
-          <p>{selected?.available
-            ? 'Used only if the named agent must be created.'
-            : editingId && selected ? 'This saved type is unavailable here; updating preserves it.' : 'Unavailable agent types cannot be selected.'}</p>
+          <p>{removedEditingCli && !selected
+            ? `Saved agent type "${editingCli}" was removed from this Space. Choose a replacement agent type (for example Antigravity CLI) before saving.`
+            : selected?.available
+              ? 'Used only if the named agent must be created.'
+              : editingId && selected ? 'This saved type is unavailable here; updating preserves it.' : 'Unavailable agent types cannot be selected.'}</p>
         </div>
 
         <label htmlFor="cron-prompt">Prompt</label>

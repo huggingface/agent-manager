@@ -166,11 +166,11 @@ state: `input-required` → `blocked`, `stopped` → `failed`.
 ### 6. Input-required
 
 Per launch, advisory, no screen scraping. Covered by
-[tui-input-required.md](../tui-input-required.md). Sources: Claude, Gemini and
+[tui-input-required.md](../tui-input-required.md). Sources: Claude and
 OpenCode write marker files in `$AM_INPUT_REQUIRED_DIR` (default
 `/tmp/am-input-required`) through `scripts/am-input-required-hook.sh` or the
-OpenCode plugin; Codex and Gemini emit OSC 9, parsed in `observeOutput`
-(`input-required.js:100`). Markers expire after 30 minutes; operator input
+OpenCode plugin; Codex emits OSC 9, parsed in `observeOutput`
+(`input-required.js`). Markers expire after 30 minutes; operator input
 clears unpaired signals.
 
 ### Precedence when signals disagree
@@ -202,15 +202,14 @@ coordinating agent. CLI-specific gaps are on each page.
    Screen diff stays as the fallback, and the API says which source answered.
 2. **`working` is "the visible text changed within 4 s".** False `working`:
    ticking footers after a turn (Claude background sub-agents), status-line
-   counters, operator typing, resize repaints (Gemini shows ~4 s of
-   `working`). False `waiting`: a static screen during a long tool call, or an
+   counters, operator typing, resize repaints. False `waiting`: a static screen during a long tool call, or an
    overlay covering the busy row (Codex Ctrl+T). Suggestion: use the busy
    markers AM already has (`CLAUDE_CONFIRM.busy`, `CODEX_CONFIRM.busy`,
    `server/src/config.js:210-215`) as a positive signal instead of any change,
    and native turn-end events as the negative one.
 3. **Exact turn-end events are received and thrown away.** Claude's `Stop`
-   hook, Gemini's `AfterAgent` hook and its "session complete" OSC 9, and the
-   OpenCode plugin all reach AM, but are only used to clear input-required
+   hook and the
+   OpenCode plugin reach AM, but are only used to clear input-required
    (`server/src/runner.js:1383`, `scripts/am-input-required-hook.sh`,
    `server/src/input-required.js:123`). Claude also writes
    `system/turn_duration` once per finished turn, with
@@ -230,8 +229,7 @@ coordinating agent. CLI-specific gaps are on each page.
    `waiting`. Codex OSC 9 has no close event (30 min expiry). Hermes, OpenClaw,
    fx and agy have no signal. Suggestion: exclude focus and mouse reports from
    `observeInput`; add `input-required` as a `/wait` state.
-6. **Coverage holes.** Gemini has no parser, reader, digest or pin at all, and
-   every restart starts a new conversation (`gemini --session-id` exists).
+6. **Coverage holes.**
    agy has a reader only on the unmerged PR #227 branch, and no input-required signal. Hermes and OpenClaw have no pin: Hermes
    merges every conversation in a folder and `hermes -c` can resume another
    folder's conversation; a second OpenClaw pane anywhere blanks the first.
@@ -265,13 +263,12 @@ coordinating agent. CLI-specific gaps are on each page.
   every coordinating agent.
 - Is "turn done, background agents still running" (Claude) a state of its own,
   or `waiting`?
-- Pin Gemini (`--session-id`), Hermes (captured id + `--resume`) and OpenClaw
+- Pin Hermes (captured id + `--resume`) and OpenClaw
   (session key / new file after launch)?
 - Can the hot-database guards go now that the stores are on local disk?
 - For agy: read `brain/<uuid>/.system_generated/logs/transcript.jsonl` or
   decode the protobuf `steps`? Coordinate with the agy reader work.
 
-Not verified on this Space: fx (no session, needs a gateway key), Gemini
-(no chats on disk; schema from the 0.66.0 source), Claude API-error records
+Not verified on this Space: fx (no session, needs a gateway key), Claude API-error records
 (none on disk). `hermes --version` fails with a "run `hermes pm repair`"
 error, which may need a separate look.

@@ -40,9 +40,9 @@ function readMarker(id, runId, cli, now) {
   } catch { return null; }
 }
 
-function removeMatchingMarker(id, runId, cli, { oneShotOnly = false } = {}) {
+function removeMatchingMarker(id, runId, cli) {
   const marker = readMarker(id, runId, cli, Date.now());
-  if (!marker || (oneShotOnly && marker.source === 'opencode-event')) return;
+  if (!marker) return;
   removeMarker(marker);
 }
 
@@ -119,12 +119,12 @@ export function createInputRequiredTracker({ id, runId, cli, now = () => Date.no
     // Codex emits these OSC 9 messages only after its TUI has installed the
     // corresponding approval/question view. Invocation-local config forces
     // the exact backend and enables only these two notification classes.
-    const re = /\x1b\](9;|777;notify;)([^\x07\x1b]{1,2048})(?:\x07|\x1b\\)/g;
+    const re = /\x1b\]9;([^\x07\x1b]{1,2048})(?:\x07|\x1b\\)/g;
     let match;
     let consumed = 0;
     while ((match = re.exec(osc))) {
       consumed = re.lastIndex;
-      const message = match[2];
+      const message = match[1];
       if (message.startsWith('Plan mode prompt:')) {
         set('question', 'codex-notification', now(), 'terminal');
       } else if (message.startsWith('Approval requested:')
