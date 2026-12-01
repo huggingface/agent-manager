@@ -87,22 +87,6 @@ function hermesEnv() {
   } catch { return process.env; }
 }
 
-// Antigravity's live conversation DBs live on local POSIX storage at
-// $ANTIGRAVITY_LIVE/antigravity-cli (or $AM_LOCAL/antigravity-home/antigravity-cli),
-// and entrypoint.sh symlinks $HOME/.gemini/antigravity-cli there. When that
-// symlink already exists (or ANTIGRAVITY_DATA_DIR is set), let ccusage use its
-// normal discovery; otherwise pass ANTIGRAVITY_DATA_DIR directly.
-function antigravityEnv() {
-  if (process.env.ANTIGRAVITY_DATA_DIR) return process.env;
-  const home = process.env.HOME || '';
-  if (fs.existsSync(path.join(home, '.gemini', 'antigravity-cli'))) return process.env;
-  const liveRoot = process.env.ANTIGRAVITY_LIVE
-    || (process.env.AM_LOCAL ? path.join(process.env.AM_LOCAL, 'antigravity-home') : '');
-  const live = liveRoot ? path.join(liveRoot, 'antigravity-cli') : '';
-  if (!live || !fs.existsSync(live)) return process.env;
-  return { ...process.env, ANTIGRAVITY_DATA_DIR: live };
-}
-
 // YYYYMMDD a few days back — the widest window the card shows is "this week",
 // so ccusage never needs to aggregate the whole (possibly huge) history.
 function sinceArg(days = 9) {
@@ -116,10 +100,7 @@ function sinceArg(days = 9) {
 // the model-pricing network fetch (a real source of multi-second hangs).
 function providerUsage(prov) {
   return cached(`u:${prov}`, async () => {
-    const env = prov === 'claude' ? claudeEnv()
-      : prov === 'hermes' ? hermesEnv()
-        : prov === 'antigravity' ? antigravityEnv()
-          : process.env;
+    const env = prov === 'claude' ? claudeEnv() : prov === 'hermes' ? hermesEnv() : process.env;
     const args = [prov, 'daily', '--json', '--offline', '--single-thread', '--since', sinceArg()];
     // OpenClaw also lives on local disk, under an explicit state root rather
     // than ccusage's ~/.openclaw default. Unlike Hermes, ccusage has a path flag.
@@ -151,6 +132,7 @@ function providerUsage(prov) {
     return {
       tokensToday: tT, costToday: cT, tokensWeek: tW, costWeek: cW,
       totalCost: (data.totals && data.totals.totalCost) || 0,
+      unpricedModels: Array.isArray(data.totals?.unpricedModels) ? data.totals.unpricedModels : [],
     };
   });
 }

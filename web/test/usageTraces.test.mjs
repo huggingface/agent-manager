@@ -137,7 +137,17 @@ const totals = stat({ turns: 9_999, prompts: 8_888, toolCalls: 7_777, tools: { R
 window.__apiCalls = [];
 export const getUsage = (provider) => {
   window.__apiCalls.push(['usage', provider]);
-  return Promise.resolve({ providers: { [provider]: { tokensToday: 1_234, tokensWeek: 5_678 } } });
+  return Promise.resolve({
+    providers: {
+      [provider]: {
+        tokensToday: 1_234,
+        costToday: 1.25,
+        tokensWeek: 5_678,
+        costWeek: 9.5,
+        unpricedModels: provider === 'antigravity' ? ['model_placeholder_m427'] : [],
+      },
+    },
+  });
 };
 export const getTraces = () => {
   window.__apiCalls.push(['traces']);
@@ -200,10 +210,13 @@ try {
 
   const providerBefore = await page.locator('.usage-card').allTextContents();
   const antigravityCard = providerBefore.find((text) => text.includes('Antigravity CLI')) || '';
-  assert.match(antigravityCard, /1\.2K tok.*5\.7K tok.*No local quota/s,
-    'Antigravity CLI card renders today/week tokens and its local-quota note');
+  assert.match(antigravityCard, /1\.2K tok.*\$1\.25\+ est\..*5\.7K tok.*\$9\.50\+ est\..*No quota — Antigravity's per-model quota isn't recorded in its local logs\..*lower bound — missing pricing for model_placeholder_m427\./s,
+    'Antigravity CLI card renders today/week tokens, lower-bound cost cue, and quota note');
+  const piCard = providerBefore.find((text) => text.startsWith('piToday')) || '';
+  assert.match(piCard, /\$1\.25 est\..*\$9\.50 est\./s, 'priced provider cards render normal est. cost');
+  assert.doesNotMatch(piCard, /\+ est\.|lower bound/, 'priced provider cards do not show the unpriced lower-bound cue');
   const requestedProviders = await page.evaluate(() => window.__apiCalls.filter(([k]) => k === 'usage').map(([, p]) => p));
-  assert.ok(requestedProviders.includes('antigravity'), 'UsagePanel fetches antigravity usage in parallel');
+  assert.ok(requestedProviders.includes('antigravity'), 'UsagePanel fetches antigravity usage');
   const totalBefore = await page.locator('.tr-total').textContent();
   assert.match(totalBefore, /total \(42 files\).*9999.*8888.*7777.*6666.*4\.3K.*8\.8K/s,
     'the unchanged server total is formatted and remains last');
