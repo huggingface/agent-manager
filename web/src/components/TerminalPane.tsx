@@ -56,12 +56,14 @@ const THEMES: Record<'light' | 'dark', ITheme> = {
   },
 };
 
-type ConnState = 'connecting' | 'connected' | 'closed' | 'exited' | 'paused' | 'offline' | 'locked';
+type ConnState = 'connecting' | 'connected' | 'closed' | 'exited' | 'paused' | 'offline' | 'locked' | 'refused';
 
 // Close code the server uses when the session's process exited for real (vs a
 // transient drop). The client must NOT auto-reconnect on this, or it would
 // respawn the agent in a loop and trample an in-progress login flow.
 const EXIT_CODE = 4000;
+// Close code for a deliberate non-retriable refusal (e.g. a removed CLI).
+const REFUSED_CLOSE_CODE = 4004;
 // The privacy lock refused or revoked this socket. Do not reconnect: the app's
 // shared status poll shows the lock page and reopens the pane once it clears.
 
@@ -213,12 +215,13 @@ const HIDDEN_HOLD_BYTES = 64 * 1024;
 const INERT = { inert: '' } as unknown as Record<string, never>;
 
 export default function TerminalPane({
-  session, cli, theme, focused, visible, active, zoom = 100, mode = 'terminal',
+  session, cli, cliRemoved = false, theme, focused, visible, active, zoom = 100, mode = 'terminal',
   dragId, isMobile, groupName, onBack, onDragActive, onFocus, onRename, onClose,
   onShare, seen, warm = false,
 }: {
   session: Session;
   cli?: Cli;
+  cliRemoved?: boolean;
   // The unread cursor, passed straight to the reader. Only supplied while this
   // pane is the active one, so a pane sitting behind another in a deck cannot
   // acknowledge a reply nobody is looking at.
@@ -294,6 +297,7 @@ export default function TerminalPane({
   // Send a raw byte string to the PTY (for the mobile key-bar: arrows, Esc…).
   const sendKeyRef = useRef<(d: string) => void>(() => {});
   const [conn, setConn] = useState<ConnState>('connecting');
+  const [refusedReason, setRefusedReason] = useState<string | null>(null);
   // "starting…" cover while the CLI boots into an empty pane (starting on the
   // Space can take seconds). Hidden only when the screen actually SHOWS
   // something — byte counts lie because a blank-screen repaint can already be
@@ -932,6 +936,11 @@ export default function TerminalPane({
         // from a transient drop, so prolonged outages also need manual retry.
         endBoot();
         if (e.code === EXIT_CODE) { setConn('exited'); return; }
+        if (e.code === REFUSED_CLOSE_CODE) {
+          setRefusedReason(e.reason || `CLI '${session.cli}' is no longer supported on this Space.`);
+          setConn('refused');
+          return;
+        }
         if (e.code === LOCKED_CLOSE_CODE) {
           setConn('locked');
           const parsed = parseCloseReason(e.reason);
@@ -1664,7 +1673,10 @@ export default function TerminalPane({
           <button className="ph-btn ph-close" title={sharedTask ? "Close view — work continues" : "Close"} aria-label={sharedTask ? "Close view" : "Close"} onClick={(e) => { e.stopPropagation(); onClose(); }}><CloseGlyph /></button>
         </div>
       </div>
-      <DeprecatedNotice banner note={deprecationNote(cli)} />
+      <DeprecatedNotice
+        banner
+        note={deprecationNote(cli) || (cliRemoved ? `CLI '${session.cli}' is no longer supported on this Space. Inspect its workspace files or archive/delete this session.` : null)}
+      />
       {interruptError && <div className="cxv-note" role="alert">{interruptError}</div>}
       {interruptedTurn && interruptedTurn === session.interruptTurnId && <div className="cxv-note" role="status">Interruption requested…</div>}
       {/* `reading` releases the frame's touch-action: the phone rule pins it to
@@ -1817,9 +1829,16 @@ export default function TerminalPane({
           <span>restoring last view…</span>
         </div>
       )}
-      {!reading && booting && !preview && conn !== 'exited' && (
+      {!reading && booting && !preview && conn !== 'exited' && conn !== 'refused' && (
         <div className="term-boot mono">
           {conn === 'connecting' ? 'connecting' : `starting ${cli?.label || session.cli}`}<span className="et-cursor" />
+        </div>
+      )}
+      {!reading && conn === 'refused' && (
+        <div className="term-exit mono" role="status">
+          <div className="tx-row">
+            <span>{refusedReason || `CLI '${session.cli}' is no longer supported on this Space.`}</span>
+          </div>
         </div>
       )}
       {!reading && conn === 'paused' && (

@@ -42,7 +42,7 @@ const stub = `#!/bin/sh
 for a in "$@"; do [ -n "$STUB_FAIL" ] && [ "$a" = "$STUB_FAIL" ] && exit 3; done
 exit 0
 `;
-for (const name of ['claude', 'codex', 'gemini', 'opencode', 'pi', 'hermes', 'openclaw', 'fx', 'agy']) {
+for (const name of ['claude', 'codex', 'opencode', 'pi', 'hermes', 'openclaw', 'fx', 'agy']) {
   fs.writeFileSync(path.join(BIN, name), stub, { mode: 0o755 });
 }
 
@@ -89,7 +89,7 @@ test('a stored value with a bad shape never reaches the line', () => {
   }
   assert.equal(config.launchFlags({ cli: 'claude', model: 'opus', effort: 'high' }), "--model 'opus' --effort 'high'");
   assert.equal(config.launchFlags({ cli: 'fx', model: 'opus', effort: 'high' }), '', 'fx takes neither');
-  assert.equal(config.launchFlags({ cli: 'gemini', model: 'gemini-2.5-pro', effort: 'high' }), "-m 'gemini-2.5-pro'", 'gemini: model only');
+  assert.equal(config.launchFlags({ cli: 'opencode', model: 'anthropic/claude-fable-5', effort: 'high' }), "-m 'anthropic/claude-fable-5'", 'opencode: model only');
   assert.equal(config.launchFlags({ cli: 'openclaw', model: 'x', effort: 'high' }), "--thinking 'high'", 'openclaw: effort only');
   assert.equal(config.launchFlags({ cli: 'antigravity', model: 'gemini-4-argon-high', effort: 'max' }), "--model 'gemini-4-argon-high' --effort 'max'");
   assert.equal(config.launchFlags({ cli: 'shell', model: 'x' }), '');
@@ -167,13 +167,6 @@ test('shared Codex helper: the TUI argv carries the flags, and checks their shap
   assert.throws(() => tuiSpec({ ...target, model: NASTY }, {}), /Invalid shared client target/);
   assert.throws(() => tuiSpec({ ...target, effort: 'high"; x' }, {}), /Invalid shared client target/);
   assert.throws(() => tuiSpec({ ...target, model: 5 }, {}), /Invalid shared client target/);
-});
-
-test('gemini: fresh, seeded, restarted (no resume)', () => {
-  const choice = { model: 'gemini-2.5-pro' };
-  assert.deepEqual(launch(runner.commandFor(make('gemini', choice))).calls, [['gemini', '-m', 'gemini-2.5-pro']]);
-  assert.deepEqual(launch(runner.commandFor(make('gemini', { ...choice, pendingPrompt: 'hi' }))).calls, [['gemini', '-m', 'gemini-2.5-pro', '-i', 'hi']]);
-  assert.deepEqual(launch(runner.commandFor(make('gemini', { ...choice, everStarted: true }))).calls, [['gemini', '-m', 'gemini-2.5-pro']]);
 });
 
 test('opencode: fresh, seeded, pinned, continue, shared folder', () => {

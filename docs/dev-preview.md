@@ -77,7 +77,7 @@ Listing open PRs works either way.
    PR and files.
 3. Refuses if the result would need a **full rebuild**: it changes, or differs
    from the running image in, `Dockerfile`, `.dockerignore`, `entrypoint.sh`,
-   `codex-requirements.toml`, `gemini-system-defaults.json`,
+   `codex-requirements.toml`,
    `scripts/am-codex-repin-hook.sh` or the playwright pin in `web/package.json`.
    The image keeps its copies in `/app/.image-inputs/` for this comparison. A
    test fails if the Dockerfile gains a `COPY` this list does not cover.

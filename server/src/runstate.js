@@ -2,7 +2,7 @@ import { sharedCodexMode } from './codex-launch-policy.js';
 import { codexBindings } from './codex-context.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, PASSIVE_CLIS, isRemote } from './config.js';
+import { DATA_DIR, PASSIVE_CLIS, cliById, isRemote } from './config.js';
 import { createJsonStore } from './json-store.js';
 import { list as listSessions, get as getSession } from './sessions.js';
 import { isRunning, paneRootPid, ensureRunning, ghosttyReady, promptReady, hasPromptDetector, runIdOf, launchedThisBoot } from './runner.js';
@@ -191,7 +191,7 @@ export function selectRevivable({ snapshot: snap, sessions, digests, alive, days
     if (!rec || !rec.running) continue;
     const s = byId.get(id);
     if (!s) continue;                                        // deleted since
-    if (PASSIVE_CLIS.includes(s.cli) || isRemote(s.cli)) continue;
+    if (PASSIVE_CLIS.includes(s.cli) || isRemote(s.cli) || !cliById(s.cli)) continue;
     if (alive.has(id)) continue;                             // already up somehow
     // `lastInputAt` is what YOU typed (index.js records it); the digest covers
     // prompts that arrived before we tracked that, and prompts from peers.

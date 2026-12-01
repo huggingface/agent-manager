@@ -6,7 +6,7 @@ import * as api from '../api';
 import Logo from './Logo';
 import StateLogo from './StateLogo';
 import RowMarkLegend from './RowMarkLegend';
-import DeprecatedNotice, { deprecationNote } from './DeprecatedNotice';
+import DeprecatedNotice, { cliNotice } from './DeprecatedNotice';
 import NewSession from './NewSession';
 import FolderPicker from './FolderPicker';
 import LaunchField from './LaunchField';
@@ -159,7 +159,7 @@ export default function Sidebar({
     [tree.order, tree.sessions, tree.groups],
   );
   const colorOf = useMemo(() => Object.fromEntries(clis.map((c) => [c.id, c.color])), [clis]);
-  const deprecatedOf = (cli: string) => deprecationNote(clis.find((c) => c.id === cli));
+  const noticeOf = (cli: string) => cliNotice(cli, clis);
   const quickFilesBlocked = quickImages.some((image) => !image.attachment);
 
   useEffect(() => { quickImagesRef.current = quickImages; }, [quickImages]);
@@ -346,7 +346,7 @@ export default function Sidebar({
   const blurbs: Record<string, string> = {
     claude: "Anthropic's coding agent",
     codex: "OpenAI's coding agent",
-    antigravity: "Google's newer coding agent, for Gemini 4 Argon",
+    antigravity: "Google's coding agent, for Gemini 4 Argon",
     pi: 'minimal open-source agent with Hugging Face and other providers',
     opencode: 'open-source agent, your choice of model',
     hermes: "Nous Research's agent",
@@ -615,7 +615,7 @@ export default function Sidebar({
         ) : (
           <span className="name">{s.name}</span>
         )}
-        <DeprecatedNotice note={deprecatedOf(s.cli)} />
+        <DeprecatedNotice note={noticeOf(s.cli)?.note} label={noticeOf(s.cli)?.label} />
         <span className="age">{fmtAgo(ages?.[s.id])}</span>
         {/* One button on a live row, and it files the agent away. Start was the
             row's own onClick spelled twice; stop went because an idle CLI costs

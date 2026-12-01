@@ -1309,6 +1309,7 @@ export default function App() {
                 session={s}
                 onShare={isShareable(s.cli) ? () => setShareId(s.id) : undefined}
                 cli={cliMap[s.cli]}
+                cliRemoved={clis.length > 0 && !cliMap[s.cli]}
                 theme={theme}
                 zoom={zoom}
                 mode={paneMode}

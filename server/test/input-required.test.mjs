@@ -75,15 +75,6 @@ try {
   now += 30 * 60_000 + 1;
   assert.equal(codex.get(), null, 'an unpaired signal expires rather than sticking forever');
 
-  const geminiOsc = createInputRequiredTracker({ id: 'gemini-pane', runId: RUN, cli: 'gemini' });
-  geminiOsc.observeOutput('\x1b]9;Gemini CLI needs your attention | Answer requested by agent | choose one\x07');
-  assert.equal(geminiOsc.get()?.kind, 'question');
-  geminiOsc.observeInput();
-  geminiOsc.observeOutput('\x1b]777;notify;Gemini CLI needs your attention;Filesystem permission required\x07');
-  assert.equal(geminiOsc.get()?.kind, 'confirmation');
-  geminiOsc.observeOutput('\x1b]9;Gemini CLI session complete | Run finished\x07');
-  assert.equal(geminiOsc.get(), null);
-
   const scripts = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts');
   const hook = path.join(scripts, 'am-input-required-hook.sh');
   const baseEnv = {
@@ -105,33 +96,20 @@ try {
   assert.equal(child.status, 0, child.stderr?.toString());
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'hook-pane.json'))).kind, 'permission');
 
+  // Nested Claude process outside this pane's process tree is rejected.
   fs.unlinkSync(path.join(root, 'hook-pane.json'));
-  child = spawnSync('bash', ['-c', 'sh "$1"; :', 'am-gemini-hook-test', hook], {
-    input: JSON.stringify({ hook_event_name: 'Notification', notification_type: 'ToolPermission', details: { type: 'ask_user' } }),
-    env: { ...baseEnv, AM_CLI: 'gemini' },
-  });
-  assert.equal(child.status, 0, child.stderr?.toString());
-  const gemini = JSON.parse(fs.readFileSync(path.join(root, 'hook-pane.json')));
-  assert.equal(gemini.kind, 'question');
-  assert.equal(gemini.source, 'gemini-notification');
-
   child = spawnSync('sh', [hook], {
-    input: JSON.stringify({ hook_event_name: 'AfterAgent' }),
-    env: { ...baseEnv, AM_CLI: 'gemini' },
+    input: JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt' }),
+    env: {
+      ...baseEnv,
+      AM_CLI: 'claude',
+      CLAUDE_CODE_ENTRYPOINT: 'cli',
+      CLAUDE_PID: String(process.pid),
+      AM_PANE_PID: '1',
+    },
   });
   assert.equal(child.status, 0, child.stderr?.toString());
-  assert.equal(fs.existsSync(path.join(root, 'hook-pane.json')), false, 'native close event removes the marker');
-
-  child = spawnSync('bash', ['-c', 'sh "$1"; :', 'am-nested-gemini-hook-test', hook], {
-    input: JSON.stringify({ hook_event_name: 'Notification', notification_type: 'ToolPermission' }),
-    env: { ...baseEnv, AM_CLI: 'gemini', AM_PANE_PID: '1' },
-  });
-  assert.equal(child.status, 0, child.stderr?.toString());
-  assert.equal(fs.existsSync(path.join(root, 'hook-pane.json')), false, 'a Gemini hook outside the pane process tree is ignored');
-
-  const geminiDefaults = JSON.parse(fs.readFileSync(path.resolve(scripts, '..', 'gemini-system-defaults.json')));
-  assert.equal(geminiDefaults.hooks.Notification[0].matcher, 'ToolPermission');
-  assert.equal(geminiDefaults.general.notificationMethod, 'osc9');
+  assert.equal(fs.existsSync(path.join(root, 'hook-pane.json')), false, 'a nested Claude hook outside the pane process tree is ignored');
 
   console.log('input-required: all assertions passed');
 } finally {

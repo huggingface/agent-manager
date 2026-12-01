@@ -210,7 +210,7 @@ try {
   assert.match(formatted, /Compare this/);
   assert.match(formatted, /Attached files:/);
   assert.match(formatted, new RegExp(stored.id));
-  assert.match(formatAttachmentDelivery('gemini', '', [stored]), /Please inspect the attached screenshot\./);
+  assert.match(formatAttachmentDelivery('antigravity', '', [stored]), /Please inspect the attached screenshot\./);
   assert.match(formatAttachmentDelivery('codex', '', [docx]), /Please inspect the attached file\./);
   assert.deepEqual(formatAttachmentPrelude('hermes', [stored]), [`/image ${JSON.stringify(stored.path)}`]);
   assert.deepEqual(formatAttachmentPrelude('hermes', [docx, stored]), [`/image ${JSON.stringify(stored.path)}`]);

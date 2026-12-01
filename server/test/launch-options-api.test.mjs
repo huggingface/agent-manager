@@ -28,9 +28,6 @@ const write = (name, body) => fs.writeFileSync(path.join(BIN, name), `#!/bin/sh\
 write('codex', `[ "$1 $2" = "debug models" ] && { cat <<'EOF'\n${CODEX_MODELS}\nEOF\n exit 0; }; [ "$1" = --version ] && echo 'codex-cli 0.165.0'; exit 0`);
 write('claude', `[ "$1" = --version ] && echo '2.1.312 (Claude Code)'; exit 0`);
 write('opencode', `[ "$1" = models ] && { echo anthropic/claude-fable-5; echo openrouter/qwen/qwen3; exit 0; }; exit 0`);
-write('gemini', 'exit 0');
-// gemini-cli has no list command: its registry is read from the bundle next to it.
-fs.writeFileSync(path.join(BIN, 'chunk-test.js'), 'var DEFAULT_GEMINI_MODEL = "gemini-2.5-pro";\nvar VALID_GEMINI_MODELS = new Set([DEFAULT_GEMINI_MODEL, "gemma-4-31b-it"]);\n');
 write('fx', 'exit 0');
 
 const PORT = await freePort();
@@ -68,7 +65,7 @@ test('refresh builds the lists from the CLIs and saves them', async () => {
   assert.deepEqual(by.codex.models[0].efforts, ['low', 'medium', 'high', 'xhigh']);
   assert.deepEqual(by.opencode.models.map((m) => m.id), ['anthropic/claude-fable-5', 'openrouter/qwen/qwen3']);
   assert.deepEqual(by.claude.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku'], 'no credential: the aliases');
-  assert.deepEqual(by.gemini.models.map((m) => m.id), ['gemini-2.5-pro', 'gemma-4-31b-it']);
+  assert.equal(by.gemini, undefined, 'removed gemini CLI is absent from launch options');
   const saved = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'state', 'cli-models.json'), 'utf8'));
   assert.equal(saved.clis.codex.source, 'codex debug models');
 });
@@ -78,7 +75,7 @@ test('GET /api/clis says what each CLI takes', async () => {
   const launch = Object.fromEntries(body.map((c) => [c.id, c.launch]));
   assert.deepEqual(launch.claude, { model: true, effort: true });
   assert.deepEqual(launch.codex, { model: true, effort: true });
-  assert.deepEqual(launch.gemini, { model: true, effort: false });
+  assert.equal(launch.gemini, undefined);
   assert.deepEqual(launch.opencode, { model: true, effort: false });
   assert.deepEqual(launch.fx, { model: false, effort: false });
   assert.deepEqual(launch.shell, { model: false, effort: false });
@@ -106,7 +103,7 @@ test('POST /api/sessions refuses anything not on the list, and creates nothing',
     { cli: 'claude', model: 'claude-opus-99' },
     { cli: 'claude', effort: 'ultra' },
     { cli: 'codex', model: 'gpt-5.5', effort: 'ultra' },
-    { cli: 'opencode', effort: 'high' }, // model only, like gemini (which is deprecated: below)
+    { cli: 'opencode', effort: 'high' }, // model only
     { cli: 'fx', model: 'anything' },
     { cli: 'claude', model: { $ne: 1 } },
   ]) {
@@ -114,10 +111,9 @@ test('POST /api/sessions refuses anything not on the list, and creates nothing',
     assert.equal(r.status, 400, JSON.stringify(body));
     assert.equal(r.body.code, 'invalid-launch-option', JSON.stringify(r.body));
   }
-  // A deprecated CLI is refused for being deprecated, whatever it was asked to take.
+  // Removed Gemini CLI is refused as unknown.
   const gemini = await api('/api/sessions', { name: 'refused', path: 'w', cli: 'gemini', effort: 'high' });
   assert.equal(gemini.status, 400, JSON.stringify(gemini.body));
-  assert.equal(gemini.body.code, 'cli-deprecated', JSON.stringify(gemini.body));
   assert.equal((await api('/api/sessions')).body.length, before);
 });
 

@@ -36,7 +36,6 @@ which native states emit each signal.
 | OpenCode | The plugin tracks `permission.asked`/`permission.replied` and `question.asked`/`question.replied`/`question.rejected`. It keeps the full pending queue and mirrors OpenCode's recovery when a Question tool completes without `question.replied`. | High, with paired open/close events. | Dialogs outside those two event families; a request already open before the plugin observes its event. A missing close event expires after 30 minutes, which can hide a genuinely long-lived dialog. |
 | Claude Code | Observation-only `Notification` hooks for `permission_prompt`, MCP elicitation dialogs, and `agent_needs_input`. Unlike `PermissionRequest`, these fire after the actual UI has remained unanswered for about six seconds and cannot decide the permission. Native batch/stop/session/elicitation events and operator input clear the marker. | High once reported; intentionally delayed about six seconds. | The first six seconds; main-session choice UIs for which Claude exposes no matching notification (including versions where `AskUserQuestion` has no attention event); unlisted onboarding/configuration dialogs. |
 | Codex | Each managed invocation enables only the TUI's `approval-requested` and `plan-mode-prompt` OSC 9 notifications. Codex emits them from the TUI handlers that install exec/edit/MCP approval and request-user-input views. | High for the listed views. | `RequestPermissionsEvent` and generic queued approval paths that do not call Codex's notifier; onboarding/configuration dialogs. Codex exposes no paired close event, so input clears the signal and a 30-minute safety expiry prevents a stale badge. |
-| Gemini CLI | An observation-only `Notification` hook reports `ToolPermission`, including `ask_user`. Gemini's native attention notification additionally covers command, auth, filesystem, extension-update and loop-detection confirmations through OSC 9 when enabled. | High: both signals originate from Gemini's actual pending-confirmation state. | Non-tool attention notifications when a higher-precedence user/project setting disables notifications or Gemini suppresses them for terminal focus; other unlisted UI dialogs. Native completion/session events, input, and the safety expiry clear one-shot signals. |
 | Hermes | None shipped. Hermes has `_approval_state` and clarify/approval callbacks inside the Python TUI, but no supported external lifecycle hook for the `hermes` process Agent Manager launches. | No reliable external signal found. | All Hermes dialogs. Reading process memory, patching its installed Python package, or matching rendered text was rejected. |
 | OpenClaw | None shipped. OpenClaw's gateway has approval request/resolve events and can list open gateway approvals, but Agent Manager launches the local embedded TUI and has no stable, authenticated session-to-gateway approval stream to consume. | No reliable pane-scoped signal integrated. | All OpenClaw local-TUI dialogs. A future gateway adapter could support these without screen scraping. |
 
@@ -55,11 +54,6 @@ these adapters.
   views: [tool request handlers](https://github.com/openai/codex/blob/c4941302c73c6322b153bba13ac0a9f4396301d6/codex-rs/tui/src/chatwidget/tool_requests.rs).
   Its notification types distinguish `approval-requested` and
   `plan-mode-prompt`: [notification model](https://github.com/openai/codex/blob/c4941302c73c6322b153bba13ac0a9f4396301d6/codex-rs/tui/src/chatwidget/notifications.rs).
-- Gemini fires `ToolPermission` immediately before it places the call in
-  `AwaitingApproval`: [confirmation scheduler](https://github.com/google-gemini/gemini-cli/blob/2a87e7be103308b8734246097ba723cc7deb4122/packages/core/src/scheduler/confirmation.ts).
-  Its own attention selector enumerates tool/ask-user, command, authentication,
-  filesystem, extension and loop confirmations:
-  [pending attention state](https://github.com/google-gemini/gemini-cli/blob/2a87e7be103308b8734246097ba723cc7deb4122/packages/cli/src/ui/utils/pendingAttentionNotification.ts).
 - OpenCode's own TUI notification plugin tracks the same paired permission and
   question events used here: [OpenCode notifications](https://github.com/anomalyco/opencode/blob/4643e65ad6334de3e4e68dedc201d5fbb828c9fe/packages/tui/src/feature-plugins/system/notifications.ts).
   Its session reducer documents and handles the missing-question-reply edge:
@@ -73,8 +67,8 @@ these adapters.
 ## False-positive controls
 
 Every file signal carries the Agent Manager pane id, CLI id, and random launch
-id. The server accepts it only for the matching live PTY launch. Claude and
-Gemini hooks reject nested agent processes; OpenCode's plugin requires the pane
+id. The server accepts it only for the matching live PTY launch. Claude's
+hook rejects nested agent processes; OpenCode's plugin requires the pane
 root process. Marker files live on local `/tmp`, not the durable bucket, and are
 removed at process exit.
 
@@ -108,8 +102,7 @@ The installed Codex 0.147.0 TUI was driven to a real command approval with only
 `ESC ] 9 ; Approval requested: ... BEL` immediately before the menu. Repeating
 the approval with only `approval-request` reached the same menu without an OSC 9
 notification, confirming the configured spelling rather than merely confirming
-that Codex accepts arbitrary list values. The installed Gemini binary loaded the
-proposed system settings file.
+that Codex accepts arbitrary list values. (Gemini CLI support was later removed.)
 
 This branch was not deployed and did not drive authenticated live dialogs for
 the other adapters; their native event payloads and terminal sequences are

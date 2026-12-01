@@ -85,7 +85,7 @@ try {
   assert.equal(deletes, 0);
   assert.match(await dialog.innerText(), /Permanently delete demo.md/);
   assert.match(await dialog.innerText(), /cannot be undone/);
-  assert.equal(await dialog.locator('li').count(), 5);
+  assert.equal(await dialog.locator('li').count(), 4);
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancel');
   await screenshot(page, 'skills-delete-confirmation');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -127,7 +127,7 @@ try {
   releaseDelete();
   await dialog.getByRole('button', { name: 'Retry permanent deletion' }).waitFor();
   assert.match(await dialog.innerText(), /Deletion is incomplete/);
-  assert.equal((await dialog.locator('li').allTextContents()).filter((s) => s.includes('already absent')).length, 4);
+  assert.equal((await dialog.locator('li').allTextContents()).filter((s) => s.includes('already absent')).length, 3);
   assert.ok(fs.existsSync(f.source('demo.md')));
   assert.equal(fs.existsSync(f.target(0, 'demo')), false);
   await screenshot(page, 'skills-partial-deletion');
@@ -147,14 +147,14 @@ try {
   await page.getByRole('textbox', { name: 'Skill content' }).fill('# Reviewed external edit');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('heading', { name: 'Reviewed external edit' }).waitFor();
-  for (let i = 0; i < 5; i++) assert.equal(fs.readFileSync(f.target(i, 'other'), 'utf8'), generatedSkill('other.md', '# Reviewed external edit'));
+  for (let i = 0; i < 4; i++) assert.equal(fs.readFileSync(f.target(i, 'other'), 'utf8'), generatedSkill('other.md', '# Reviewed external edit'));
   fs.writeFileSync(f.source('other.md'), '# Changed before confirmation');
   await page.getByTitle('Delete skill', { exact: true }).click(); await dialog.waitFor();
   assert.equal(deletes, 3); assert.ok(fs.existsSync(f.source('other.md')));
   await dialog.getByRole('button', { name: 'Permanently delete', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(deletes, 4); assert.equal(fs.existsSync(f.source('other.md')), false);
-  for (let i = 0; i < 5; i++) assert.equal(fs.existsSync(f.target(i, 'other')), false);
+  for (let i = 0; i < 4; i++) assert.equal(fs.existsSync(f.target(i, 'other')), false);
   console.log('PASS reviewed external source edits can be saved and explicitly confirmed for deletion');
 
   // The generated environment skill is read-only: the editor says why, offers

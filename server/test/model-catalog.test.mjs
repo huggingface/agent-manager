@@ -181,26 +181,6 @@ test('a failed Claude probe is tried once per version; a refresh or a new versio
   assert.equal(scrapes, 3, 'probe off: never started');
 });
 
-test('gemini: the VALID_GEMINI_MODELS set of the installed bundle', () => {
-  const bundle = `var PREVIEW_GEMINI_MODEL = "gemini-3-pro-preview";
-var DEFAULT_GEMINI_MODEL = "gemini-2.5-pro";
-var BASE_GEMINI_FLASH_MODEL = "gemini-3.5-flash";
-var DEFAULT_GEMINI_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
-var PREVIEW_GEMINI_FLASH_LITE_MODEL = "none";
-var GEMMA_4_31B_IT_MODEL = "gemma-4-31b-it";
-var PREVIEW_GEMINI_MODEL_AUTO = "auto-gemini-3";
-var VALID_GEMINI_MODELS = /* @__PURE__ */ new Set([
-  PREVIEW_GEMINI_MODEL,
-  DEFAULT_GEMINI_MODEL,
-  DEFAULT_GEMINI_FLASH_MODEL,
-  PREVIEW_GEMINI_FLASH_LITE_MODEL,
-  GEMMA_4_31B_IT_MODEL,
-  UNDEFINED_NAME
-]);`;
-  assert.deepEqual(catalog.parseGeminiRegistry(bundle), ['gemini-3-pro-preview', 'gemini-2.5-pro', 'gemini-3.5-flash', 'gemma-4-31b-it', 'auto-gemini-3']);
-  assert.deepEqual(catalog.parseGeminiRegistry('no registry here'), []);
-});
-
 test('the probe is off unless the server was started with AM_CLAUDE_MODEL_PROBE=1', () => {
   assert.equal(catalog.claudeProbeEnabled({}), false);
   assert.equal(catalog.claudeProbeEnabled({ AM_CLAUDE_MODEL_PROBE: '0' }), false);
@@ -211,7 +191,6 @@ test('the probe is off unless the server was started with AM_CLAUDE_MODEL_PROBE=
 const LISTS = {
   claude: { models: [{ id: 'opus' }, { id: 'claude-opus-5-5' }] },
   codex: { models: [{ id: 'gpt-5.5', efforts: ['low', 'medium', 'high', 'xhigh'] }, { id: 'gpt-6-astra', efforts: ['low', 'ultra'] }] },
-  gemini: { models: [{ id: 'gemini-2.5-pro' }] },
   antigravity: { models: [{ id: 'gemini-4-argon-high', label: 'Gemini 4 Argon (High)' }] },
 };
 
@@ -231,7 +210,7 @@ test('a choice must come from the current list', () => {
   refused('claude', { model: ['opus'] }, /must be a string/);
   refused('claude', { effort: 'ultra' }, /not an effort/);
   refused('codex', { model: 'gpt-5.5', effort: 'ultra' }, /not an effort gpt-5.5 supports/);
-  refused('gemini', { effort: 'high' }, /no reasoning effort/);
+  refused('opencode', { effort: 'high' }, /no reasoning effort/);
   assert.deepEqual(ok('antigravity', { model: 'gemini-4-argon-high', effort: 'max' }), { model: 'gemini-4-argon-high', effort: 'max' });
   refused('antigravity', { model: 'gemini-4-argon' }, /not a model/);
   refused('antigravity', { effort: 'ultra' }, /not an effort/);
@@ -257,21 +236,21 @@ test('launch options: a CLI without a list offers no model', () => {
 });
 
 test('refresh: one CLI at a time, a failure keeps the last list, saved to disk', async () => {
-  catalog.setModelLists({ gemini: { models: [{ id: 'old' }], source: 's' } });
+  catalog.setModelLists({ opencode: { models: [{ id: 'old' }], source: 's' } });
   const order = [];
   await catalog.refreshModelLists({ sources: {
     claude: async () => { order.push('claude'); return { models: [{ id: 'opus' }, { id: "bad id'" }, { id: 'opus' }], source: 't' }; },
-    gemini: async () => { order.push('gemini'); throw new Error('boom'); },
+    opencode: async () => { order.push('opencode'); throw new Error('boom'); },
     codex: async () => { order.push('codex'); return { models: [], source: 't' }; },
   } });
   const saved = JSON.parse(fs.readFileSync(path.join(config.STATE_DIR, 'cli-models.json'), 'utf8')).clis;
   // Only installed CLIs are asked; on this box that may be any subset.
   const installed = new Set(config.cliCatalog().filter((c) => c.available).map((c) => c.id));
-  assert.deepEqual(order, ['claude', 'gemini', 'codex'].filter((id) => installed.has(id)));
+  assert.deepEqual(order, ['claude', 'opencode', 'codex'].filter((id) => installed.has(id)));
   if (installed.has('claude')) assert.deepEqual(saved.claude.models, [{ id: 'opus' }], 'bad shapes and repeats dropped');
-  if (installed.has('gemini')) {
-    assert.deepEqual(saved.gemini.models, [{ id: 'old' }]);
-    assert.equal(saved.gemini.error, 'boom');
+  if (installed.has('opencode')) {
+    assert.deepEqual(saved.opencode.models, [{ id: 'old' }]);
+    assert.equal(saved.opencode.error, 'boom');
   }
   if (installed.has('codex')) assert.match(saved.codex.error, /listed no models/);
 });

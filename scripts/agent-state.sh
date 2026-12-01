@@ -32,9 +32,6 @@ CODEX_HOME="${CODEX_HOME:-$AM_LOCAL/codex-home}"
 CODEX_DURABLE="${CODEX_DURABLE:-$DATA_DIR/state/codex}"
 CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$AM_LOCAL/agent-state/claude}"
 CLAUDE_DURABLE="${CLAUDE_DURABLE:-$DATA_DIR/state/claude}"
-GEMINI_CLI_HOME="${GEMINI_CLI_HOME:-$AM_LOCAL/agent-state/gemini-home}"
-GEMINI_LIVE="${GEMINI_LIVE:-$GEMINI_CLI_HOME/.gemini}"
-GEMINI_DURABLE="${GEMINI_DURABLE:-$DATA_DIR/state/gemini}"
 OPENCLAW_STATE_DIR="${OPENCLAW_STATE_DIR:-$AM_LOCAL/oc-home/.openclaw}"
 OPENCLAW_DURABLE="${OPENCLAW_DURABLE:-$DATA_DIR/state/openclaw-backup}"
 PI_CODING_AGENT_DIR="${PI_CODING_AGENT_DIR:-$AM_LOCAL/pi-agent}"
@@ -1271,7 +1268,6 @@ restore_codex() { restore_tree codex "$1" "$CODEX_HOME"; }
 restore_claude() {
   restore_tree claude "$1" "$CLAUDE_CONFIG_DIR" "projects file-history" && restore_claude_backups "$1"
 }
-restore_gemini() { restore_tree gemini "$1" "$GEMINI_LIVE"; }
 restore_openclaw() { restore_tree openclaw "$1" "$OPENCLAW_STATE_DIR"; }
 restore_pi() { restore_tree pi "$1" "$PI_CODING_AGENT_DIR"; }
 restore_opencode() { restore_sqlite_tree "$1" "$OPENCODE_LIVE" opencode.db opencode.db; }
@@ -1311,11 +1307,11 @@ checkpoint_home() {
   checkpoint_tree home "$1" "$2"
 }
 
-ADAPTERS="codex claude gemini openclaw pi opencode hermes fx antigravity"
+ADAPTERS="codex claude openclaw pi opencode hermes fx antigravity"
 [ "$HOME_ENABLED" = 1 ] && ADAPTERS="$ADAPTERS home"
 live_of() {
   case "$1" in
-    codex) echo "$CODEX_HOME" ;; claude) echo "$CLAUDE_CONFIG_DIR" ;; gemini) echo "$GEMINI_LIVE" ;;
+    codex) echo "$CODEX_HOME" ;; claude) echo "$CLAUDE_CONFIG_DIR" ;;
     pi) echo "$PI_CODING_AGENT_DIR" ;;
     openclaw) echo "$OPENCLAW_STATE_DIR" ;; opencode) echo "$OPENCODE_LIVE" ;; hermes) echo "$HERMES_LIVE" ;;
     fx) echo "$FX_LIVE" ;; antigravity) echo "$ANTIGRAVITY_LIVE" ;; home) echo "$HOME_LIVE" ;;
@@ -1323,7 +1319,7 @@ live_of() {
 }
 durable_of() {
   case "$1" in
-    codex) echo "$CODEX_DURABLE" ;; claude) echo "$CLAUDE_DURABLE" ;; gemini) echo "$GEMINI_DURABLE" ;;
+    codex) echo "$CODEX_DURABLE" ;; claude) echo "$CLAUDE_DURABLE" ;;
     pi) echo "$PI_DURABLE" ;;
     openclaw) echo "$OPENCLAW_DURABLE" ;; opencode) echo "$OPENCODE_DURABLE" ;; hermes) echo "$HERMES_DURABLE" ;;
     fx) echo "$FX_DURABLE" ;; antigravity) echo "$ANTIGRAVITY_DURABLE" ;; home) echo "$HOME_DURABLE" ;;
@@ -1609,7 +1605,7 @@ fi
 # (whose environment exports these very paths) orphaned six open Codex
 # rollouts. At boot no agent runs yet, so the check costs nothing there.
 open_in_live_roots() {
-  ls -l /proc/[0-9]*/fd 2>/dev/null | awk -v roots="$CODEX_HOME|$CLAUDE_CONFIG_DIR|$GEMINI_LIVE|$OPENCLAW_STATE_DIR|$PI_CODING_AGENT_DIR|$OPENCODE_LIVE|$HERMES_LIVE|$FX_LIVE|$ANTIGRAVITY_LIVE" '
+  ls -l /proc/[0-9]*/fd 2>/dev/null | awk -v roots="$CODEX_HOME|$CLAUDE_CONFIG_DIR|$OPENCLAW_STATE_DIR|$PI_CODING_AGENT_DIR|$OPENCODE_LIVE|$HERMES_LIVE|$FX_LIVE|$ANTIGRAVITY_LIVE" '
     BEGIN { n = split(roots, r, "|") }
     /^\/proc\/[0-9]+\/fd:$/ { pid = $0; sub(/^\/proc\//, "", pid); sub(/\/fd:$/, "", pid); next }
     / -> / { t = $0; sub(/^.* -> /, "", t)
@@ -1732,7 +1728,6 @@ if [ "$MODE" = restore ]; then
 else
   run_checkpoint codex checkpoint_tree codex "$CODEX_HOME" "$CODEX_DURABLE"
   run_checkpoint claude checkpoint_tree claude "$CLAUDE_CONFIG_DIR" "$CLAUDE_DURABLE"
-  run_checkpoint gemini checkpoint_tree gemini "$GEMINI_LIVE" "$GEMINI_DURABLE"
   run_checkpoint openclaw checkpoint_tree openclaw "$OPENCLAW_STATE_DIR" "$OPENCLAW_DURABLE"
   run_checkpoint pi checkpoint_tree pi "$PI_CODING_AGENT_DIR" "$PI_DURABLE"
   run_checkpoint opencode checkpoint_sqlite_tree "$OPENCODE_LIVE" "$OPENCODE_DURABLE" opencode.db opencode.db

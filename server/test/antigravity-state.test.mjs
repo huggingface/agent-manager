@@ -28,13 +28,12 @@ const local = path.join(root, 'local');
 const inherited = Object.fromEntries(['PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ']
   .filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
 const env = { ...inherited, HOME: path.join(root, 'home'), DATA_DIR: data, AM_LOCAL: local, AGENT_STATE_BUDGET: '120' };
-for (const [k, live, durable] of [['CODEX', 'codex', 'codex'], ['CLAUDE', 'claude', 'claude'], ['GEMINI', 'gemini-home/.gemini', 'gemini'],
+for (const [k, live, durable] of [['CODEX', 'codex', 'codex'], ['CLAUDE', 'claude', 'claude'],
   ['OPENCLAW', 'openclaw', 'openclaw'], ['OPENCODE', 'opencode', 'opencode'], ['HERMES', 'hermes', 'hermes'], ['FX', 'fx-home', 'fx'],
   ['ANTIGRAVITY', 'antigravity-home', 'antigravity']]) {
   env[{ CODEX: 'CODEX_HOME', CLAUDE: 'CLAUDE_CONFIG_DIR', OPENCLAW: 'OPENCLAW_STATE_DIR' }[k] || `${k}_LIVE`] = path.join(local, live);
   env[`${k}_DURABLE`] = path.join(data, 'state', durable);
 }
-env.GEMINI_CLI_HOME = path.join(local, 'gemini-home');
 const LIVE = path.join(env.ANTIGRAVITY_LIVE, 'antigravity-cli');
 const DUR = path.join(env.ANTIGRAVITY_DURABLE, 'antigravity-cli');
 const STAMPS = path.join(local, 'agent-state-stamps');
@@ -183,7 +182,7 @@ try {
   put(path.join(home, '.gemini/settings.json'), '{"gemini":true}');
   // The entrypoint's own migration block, run as it is, with the real script.
   const ep = fs.readFileSync(entrypoint, 'utf8');
-  const block = ep.slice(ep.indexOf('# Preserve existing Gemini state'), ep.indexOf('boot "migrations done'));
+  const block = ep.slice(ep.indexOf('LEGACY_HOME='), ep.indexOf('boot "migrations done'));
   check('fixture: the migration block was found', block.includes('migrate_tree'));
   const epRun = spawnSync('sh', ['-c', block], { env: { ...env, AGENT_STATE_SCRIPT: script }, encoding: 'utf8' });
   check('the migration passes', epRun.status === 0, epRun.stderr + epRun.stdout);
@@ -196,8 +195,8 @@ try {
     ['presence/ffffffff.lock', 'log/cli.log', 'crashes/c.log', 'updater/update.lock', 'bin/webm_encoder'].every((rel) => !exists(path.join(DUR, rel))));
   check('the old folder is kept as a rollback copy', exists(path.join(home, '.gemini/antigravity-cli.pre-agent-state/conversations/ffffffff-0000-4000-8000-000000000006.db-wal')));
   check('and replaced by the link to local disk', fs.lstatSync(legacy).isSymbolicLink() && fs.readlinkSync(legacy) === LIVE);
-  check('Gemini\'s migration takes its own files only',
-    exists(path.join(env.GEMINI_DURABLE, 'settings.json')) && !exists(path.join(env.GEMINI_DURABLE, 'antigravity-cli')) && !exists(path.join(env.GEMINI_DURABLE, 'config')));
+  check('unrelated ~/.gemini root files stay untouched and out of ANTIGRAVITY_DURABLE',
+    exists(path.join(home, '.gemini/settings.json')) && !exists(path.join(env.ANTIGRAVITY_DURABLE, 'settings.json')));
   fs.rmSync(env.ANTIGRAVITY_LIVE, { recursive: true, force: true });
   const r5 = run(['restore'], { AGENT_STATE_FROM_ENTRYPOINT: '1' });
   const back = path.join(LIVE, 'conversations/ffffffff-0000-4000-8000-000000000006.db');

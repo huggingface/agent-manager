@@ -28,7 +28,7 @@ const NOTE = 'Choose "Sign in with Device Code" — the ChatGPT option needs a b
 const CATALOG = (ready = []) => [
   cli('claude', 'Claude Code', '#d97757', ready.includes('claude'), ['ANTHROPIC_API_KEY'], { note: null }),
   cli('codex', 'Codex', '#5eb6a6', ready.includes('codex'), ['OPENAI_API_KEY'], { note: NOTE }),
-  cli('gemini', 'Gemini CLI', '#4796e3', ready.includes('gemini'), ['GEMINI_API_KEY'], null),
+  cli('antigravity', 'Antigravity CLI', '#3186ff', ready.includes('antigravity'), ['GEMINI_API_KEY'], null),
 ];
 
 await build({
@@ -104,7 +104,7 @@ try {
     assert.match(fresh, /restarts the Space/));
   await check('an agent with no confirmed sign-in is offered the key instead', () => {
     assert.match(fresh, /Needs a key: GEMINI_API_KEY/);
-    assert.ok(!/Open a Gemini CLI session/.test(fresh), 'offered a session it cannot sign in from');
+    assert.ok(!/Open an? Antigravity CLI session/.test(fresh), 'offered a session it cannot sign in from');
   });
   await check('the shared explanation is said once, not once per agent', () =>
     assert.equal((fresh.match(/has no browser of its own/g) || []).length, 1));
@@ -120,10 +120,10 @@ try {
   console.log('\na deprecated agent');
   // A deprecated CLI takes no new sessions (server/src/config.js), so setup
   // must not walk a new operator through connecting it.
-  await mount({ clis: CATALOG([]).map((c) => c.id === 'gemini' ? { ...c, deprecated: true, deprecationNote: 'gone' } : c) });
+  await mount({ clis: CATALOG([]).map((c) => c.id === 'antigravity' ? { ...c, deprecated: true, deprecationNote: 'gone' } : c) });
   const without = await text();
   await check('is not offered, and the count drops to the others', () => {
-    assert.ok(!/Gemini CLI/.test(without), 'offered a deprecated agent');
+    assert.ok(!/Antigravity CLI/.test(without), 'offered a deprecated agent');
     assert.ok(!/GEMINI_API_KEY/.test(without), 'asked for a deprecated agent\'s key');
     assert.equal((without.match(/needs setup/g) || []).length, 2);
   });

@@ -12,7 +12,7 @@ for (const d of [dataDir, localDir, homeDir]) fs.mkdirSync(d, { recursive: true 
 
 // Configure isolated paths before importing config-bound store singletons.
 for (const k of Object.keys(process.env)) {
-  if (/^(CLAUDE_CONFIG_DIR|CODEX_HOME|GEMINI_CLI_HOME|OPENCODE_\w+|HERMES_HOME|OPENCLAW_HOME|FX_HOME|XDG_\w+|AM_\w+)$/.test(k)) {
+  if (/^(CLAUDE_CONFIG_DIR|CODEX_HOME|OPENCODE_\w+|HERMES_HOME|OPENCLAW_HOME|FX_HOME|XDG_\w+|AM_\w+)$/.test(k)) {
     delete process.env[k];
   }
 }

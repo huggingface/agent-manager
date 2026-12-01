@@ -22,8 +22,8 @@ session/group `slugify` function is unchanged.
 
 Distribution is still enabled only by `SPACE_ID` or `AM_DISTRIBUTE_SKILLS=1`.
 The destinations remain ordinary `HOME/.agents/skills`, Claude's configured
-skills directory, `HOME/.hermes/skills`, and the `.agents/skills` directories
-under configured Gemini and OpenClaw homes. There are no new destinations.
+skills directory, `HOME/.hermes/skills`, and the `.agents/skills` directory
+under the configured OpenClaw home. There are no new destinations.
 The source, state and target roots are canonicalized; configured root aliases
 are supported and duplicate destinations are coalesced. Overlapping ownership
 roots are refused. Managed entries, including dangling symlinks and temporary
@@ -182,7 +182,7 @@ sufficient to finish that same deletion after restart.
 The discovered suites are `server/test/skills.test.mjs`,
 `server/test/skills-api.test.mjs` and `web/test/skills.browser.test.mjs`.
 The API/browser fixture clears inherited credentials, Space settings and harness
-homes, injects five disposable destinations, verifies them before opting into
+homes, injects four disposable destinations, verifies them before opting into
 distribution, and starts no real harnesses. Its fault preload exists only in the
 test fixture and is not used by the application.
 

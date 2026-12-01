@@ -50,7 +50,6 @@ sends it one message:
   | Codex | yes | bottom-most `›` composer, captured |
   | OpenCode | yes | its `┃ … ╹` box, captured (own rule) |
   | Hermes | yes | `>` composer, captured |
-  | Gemini CLI | no | the only capture is the OAuth code prompt; no empty composer captured |
   | OpenClaw | no | the only capture is a `[Y/n]` doctor dialog |
   | fx | no | the only capture is the sign-in menu |
   | Antigravity (`agy`, PR #227) | no | not merged; no captured screens |

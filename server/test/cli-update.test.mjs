@@ -57,7 +57,7 @@ assert.equal(
   plan.targets.length + plan.excluded.length, agents.length,
   'every agent CLI is either updatable or explicitly excluded — a new one cannot land in neither and be skipped in silence',
 );
-assert.deepEqual(plan.targets.map((t) => t.id), ['claude', 'codex', 'gemini', 'opencode', 'pi', 'openclaw']);
+assert.deepEqual(plan.targets.map((t) => t.id), ['claude', 'codex', 'opencode', 'pi', 'openclaw']);
 assert.deepEqual(plan.excluded.map((e) => e.id), ['antigravity', 'hermes', 'fx'], 'the three non-npm CLIs are named, not dropped');
 for (const e of plan.excluded) assert.ok(e.reason.length > 10, `${e.id} says why it cannot be updated here`);
 for (const t of plan.targets) assert.ok(persistSnippet().includes(`${t.npm}@latest`), `${t.id} is in the durable snippet`);
@@ -73,7 +73,7 @@ world({
 });
 assert.deepEqual(item('codex').willRestart.map((p) => [p.name, p.state]), [['build', 'working'], ['notes', 'waiting']]);
 assert.deepEqual(item('claude').willRestart.map((p) => p.name), ['docs'], 'updating codex is not a claude warning');
-assert.deepEqual(item('gemini').willRestart, []);
+assert.deepEqual(item('opencode').willRestart, []);
 
 // ---- only the CLI that was asked for is touched ----
 
@@ -119,12 +119,12 @@ assert.deepEqual(item('codex').restarted, [], 'and the report does not claim a r
 // ---- a CLI that was not installed at all reads as installed, not updated ----
 
 resetCliUpdate();
-world({ versions: {}, after: { gemini: '9.9.9' } });
-assert.equal(startCliUpdate('gemini'), null);
+world({ versions: {}, after: { opencode: '9.9.9' } });
+assert.equal(startCliUpdate('opencode'), null);
 await settle();
-assert.equal(item('gemini').state, 'installed');
-assert.equal(item('gemini').from, null);
-assert.equal(item('gemini').to, '9.9.9');
+assert.equal(item('opencode').state, 'installed');
+assert.equal(item('opencode').from, null);
+assert.equal(item('opencode').to, '9.9.9');
 
 // ---- npm failing is a failure, with npm's own words ----
 

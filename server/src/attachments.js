@@ -388,8 +388,5 @@ export function formatAttachmentDelivery(cli, text, attachments) {
     : `Please inspect the attached file${attachments.length === 1 ? '' : 's'}.`);
   if (!attachments.length) return prompt;
   const paths = attachments.map((attachment) => attachment.path);
-  if (cli === 'gemini') {
-    return `${prompt}\n\n${paths.map((filePath) => `@${quotePath(filePath)}`).join('\n')}`;
-  }
   return `${prompt}\n\nAttached files:\n${paths.map((filePath) => `- ${quotePath(filePath)}`).join('\n')}`;
 }

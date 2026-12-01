@@ -185,7 +185,12 @@ try {
     // note with its Dismiss, the dismiss call). It marks the sidebar row, the
     // Overview card and the pane header, all entry surfaces, so it cannot wait
     // on a lazy chunk. 444 over 802; raised to 803, 580 of headroom.
-    assert.ok(entry.length <= 803 * 1024, `entry chunk is ${(entry.length / 1024).toFixed(0)} kB, over the 803 kB budget`);
+    // Remove Gemini CLI (#269, 2026-11-30): main 821,692, this branch 823,174
+    // (+1,482: Logo's unavailable-CLI glyph and dark-theme fallback, cliNotice
+    // for removed CLIs on Sidebar/Overview/pane, and TerminalPane's non-retriable
+    // WS close code 4004 refusal state). All entry-surface code, none lazy-able.
+    // 902 over 803; raised to 805 (1,146 of headroom, above toolchain variance).
+    assert.ok(entry.length <= 805 * 1024, `entry chunk is ${(entry.length / 1024).toFixed(0)} kB, over the 805 kB budget`);
     // One literal only that panel's module contains — a dynamic import that
     // merely wraps an unchanged graph would leave these in the entry.
     for (const [panel, marker] of [

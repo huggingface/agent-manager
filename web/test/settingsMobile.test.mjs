@@ -82,7 +82,7 @@ await build({
 
       const clis = [
         { id: 'claude', label: 'Claude Code', color: '#d97757', available: true, ready: true, version: '2.1.232' },
-        { id: 'gemini', label: 'Gemini CLI', color: '#4796e3', available: true, ready: false, version: '0.55.1', setup: 'Sign in once.' },
+        { id: 'antigravity', label: 'Antigravity CLI', color: '#3186ff', available: true, ready: false, version: '1.5.2', setup: 'Set GEMINI_API_KEY.' },
       ];
       const info = { dataDir: '/data', home: '/data/home', spaceId: 'me/space', ghostty: true, canRelaunch: true };
       // The shell (Back, title, tabs) and the page are two components in the

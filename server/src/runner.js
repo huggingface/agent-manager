@@ -2020,7 +2020,7 @@ export function commandFor(session) {
     }
   }
   // Quickstart: a prompt queued at creation rides the FIRST launch command
-  // (claude 'p', codex 'p', gemini -i 'p', opencode --prompt 'p') — the CLI
+  // (claude 'p', codex 'p', agy -i 'p', opencode --prompt 'p') — the CLI
   // starts already working on it, no typing race against a booting TUI.
   const q0 = !session.everStarted && session.pendingPrompt ? shq(session.pendingPrompt) : '';
   const q0Images = !session.everStarted && Array.isArray(session.pendingImagePaths)
@@ -2184,6 +2184,9 @@ export function ensureRunning(session, cols = 120, rows = 34) {
   // callers guard this too; keep the refusal here so no future one can spawn
   // a PTY for a pane that can never use it.
   if (isRemote(session.cli)) throw new ApiError(409, 'remote-agent', 'a remote agent runs on its own machine — nothing to start here');
+  if (!cliById(session.cli)) {
+    throw new ApiError(409, 'cli-unavailable', `CLI '${session.cli}' is no longer supported on this Space. Inspect its workspace files or archive/delete this session.`);
+  }
   const existing = hosts.get(session.id);
   if (existing) return false;
   if (!ghostty) throw new Error(`libghostty-vt unavailable: ${ghosttyError}`);

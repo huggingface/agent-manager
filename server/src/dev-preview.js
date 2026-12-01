@@ -53,7 +53,7 @@ export const SWAPPED = ['server', 'scripts', 'public', 'session.bashrc'];
 // COPY in the Dockerfile is covered by SWAPPED or by this list.
 export const REBUILD_FILES = [
   'Dockerfile', '.dockerignore', 'entrypoint.sh', 'codex-requirements.toml',
-  'gemini-system-defaults.json', 'scripts/am-codex-repin-hook.sh',
+  'scripts/am-codex-repin-hook.sh',
 ];
 // web/package.json feeds the image only through its playwright pin (the baked
 // Chromium must match it); its other changes are handled by `npm ci`.

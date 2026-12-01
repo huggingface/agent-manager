@@ -166,9 +166,7 @@ export function buildPendingPrompt(
     : `Please inspect the attached file${attachments.length === 1 ? '' : 's'}.`);
   if (!attachments.length) return { text: prompt, displayText: prompt };
   const paths = attachments.map((attachment) => attachment.path);
-  const attachmentText = cli === 'gemini'
-    ? paths.map((filePath) => `@${JSON.stringify(filePath)}`).join('\n')
-    : `Attached files:\n${paths.map((filePath) => `- ${JSON.stringify(filePath)}`).join('\n')}`;
+  const attachmentText = `Attached files:\n${paths.map((filePath) => `- ${JSON.stringify(filePath)}`).join('\n')}`;
   return { text: prompt, displayText: `${prompt}\n\n${attachmentText}` };
 }
 

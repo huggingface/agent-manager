@@ -61,9 +61,6 @@ export CODEX_DURABLE="$DATA_DIR/state/codex"
 export CODEX_HOME="$AM_LOCAL/codex-home"
 export CLAUDE_DURABLE="$DATA_DIR/state/claude"
 export CLAUDE_CONFIG_DIR="$AM_LOCAL/agent-state/claude"
-export GEMINI_DURABLE="$DATA_DIR/state/gemini"
-export GEMINI_CLI_HOME="$AM_LOCAL/agent-state/gemini-home"
-export GEMINI_LIVE="$GEMINI_CLI_HOME/.gemini"
 export OPENCLAW_HOME="$AM_LOCAL/oc-home"
 export OPENCLAW_STATE_DIR="$OPENCLAW_HOME/.openclaw"
 export OPENCLAW_DURABLE="$DATA_DIR/state/openclaw-backup"
@@ -81,14 +78,14 @@ export HERMES_DURABLE="$DATA_DIR/state/hermes"
 # closed checkpoints carry their durable state to the bucket.
 export FX_LIVE="$AM_LOCAL/fx-home"
 export FX_DURABLE="$DATA_DIR/state/fx"
-# Antigravity CLI has no config-dir override either (it ignores GEMINI_CLI_HOME)
-# and writes ~/.gemini/antigravity-cli and ~/.gemini/config, SQLite included.
-# Both are linked into one local tree that agent-state.sh checkpoints.
+# Antigravity CLI has no config-dir override and writes ~/.gemini/antigravity-cli
+# and ~/.gemini/config, SQLite included. Both are linked into one local tree
+# that agent-state.sh checkpoints.
 export ANTIGRAVITY_LIVE="$AM_LOCAL/antigravity-home"
 export ANTIGRAVITY_DURABLE="$DATA_DIR/state/antigravity"
 
 mkdir -p "$CODEX_HOME" "$CODEX_DURABLE/sessions" "$CODEX_DURABLE/db-backups" \
-  "$CLAUDE_CONFIG_DIR" "$CLAUDE_DURABLE" "$GEMINI_LIVE" "$GEMINI_DURABLE" \
+  "$CLAUDE_CONFIG_DIR" "$CLAUDE_DURABLE" \
   "$PI_CODING_AGENT_DIR" "$PI_DURABLE" "$OPENCLAW_STATE_DIR" "$OPENCLAW_DURABLE" "$OPENCODE_LIVE" \
   "$OPENCODE_DURABLE" "$HERMES_LIVE" "$HERMES_DURABLE" "$FX_LIVE" "$FX_DURABLE" \
   "$ANTIGRAVITY_LIVE/antigravity-cli" "$ANTIGRAVITY_LIVE/config" "$ANTIGRAVITY_DURABLE"
@@ -105,9 +102,6 @@ for f in "$CODEX_DURABLE"/logs_2.sqlite* "$CODEX_DURABLE"/goals_1.sqlite* "$CODE
   [ -e "$f" ] || [ -L "$f" ] && mv "$f" "$CODEX_DURABLE/db-backups/am-quarantine/" 2>/dev/null || true
 done
 
-# Preserve existing Gemini state while moving it out of durable HOME. The
-# legacy directory remains in place as a rollback copy.
-# Antigravity's two folders inside it are its own (linked below), not Gemini's.
 LEGACY_HOME="${AM_DURABLE_HOME:-$HOME}"
 # Every rsync writing onto $DATA_DIR keeps its temporaries on local disk with
 # --delay-updates: the bucket mount refuses `._*` names (EACCES), which rsync's
@@ -126,13 +120,6 @@ migrate_rsync() {
   rm -rf "$_mtmp"
   return "$_mrc"
 }
-if [ -d "$LEGACY_HOME/.gemini" ] && [ ! -L "$LEGACY_HOME/.gemini" ]; then
-  if ! migrate_rsync --exclude '/antigravity-cli' --exclude '/config' \
-    "$LEGACY_HOME/.gemini/" "$GEMINI_DURABLE/"; then
-    echo "ERROR: could not migrate Gemini state; refusing to start with an empty live home" >&2
-    exit 1
-  fi
-fi
 
 # OpenClaw rejects a symlinked HOME/state path; migrate any state from the
 # earlier layouts into its durable checkpoint before restore.
@@ -232,6 +219,27 @@ if [ "$AM_DURABLE_HOME" != "$HOME" ] && [ -s "$SKILLS_MANIFEST" ] && command -v 
               | map(if .root == $old then .root = $new | .path = ($new + "/" + $r.id + "/SKILL.md") else . end)
               | unique_by(.root)
             )
+          else . end
+        )
+      else . end
+    ' "$SKILLS_MANIFEST" > "$SKILLS_MANIFEST.am-tmp.$$" 2>/dev/null && [ -s "$SKILLS_MANIFEST.am-tmp.$$" ]; then
+      mv -f "$SKILLS_MANIFEST.am-tmp.$$" "$SKILLS_MANIFEST"
+    else
+      rm -f "$SKILLS_MANIFEST.am-tmp.$$"
+    fi
+  fi
+fi
+# Prune retired Gemini CLI skill destination from pre-upgrade manifests so
+# existing skills stay editable and environment.md regenerates on boot.
+if [ -s "$SKILLS_MANIFEST" ] && command -v jq >/dev/null 2>&1; then
+  _retired_gemini_skills="$(realpath -m "$AM_LOCAL/agent-state/gemini-home/.agents/skills" 2>/dev/null || echo "$AM_LOCAL/agent-state/gemini-home/.agents/skills")"
+  if grep -Fq "$_retired_gemini_skills" "$SKILLS_MANIFEST" 2>/dev/null; then
+    if jq --arg retired "$_retired_gemini_skills" '
+      if (.skills | type) == "object" then
+        .skills |= with_entries(
+          .value as $r |
+          if ($r.targets | type) == "array" then
+            .value.targets = ($r.targets | map(select(.root != $retired)))
           else . end
         )
       else . end

@@ -18,7 +18,6 @@ const PROVS = [
   { id: 'opencode', label: 'OpenCode', color: '#8a93a0' },
   { id: 'hermes', label: 'Hermes', color: '#a78bfa' },
   { id: 'openclaw', label: 'OpenClaw', color: '#c83636' },
-  { id: 'gemini', label: 'Gemini CLI', color: '#4796e3' },
 ];
 
 const TRACE_COLUMNS: { key: TraceSortKey; label: string }[] = [
@@ -174,8 +173,6 @@ export default function UsagePanel() {
                   </div>
                 ) : p.id === 'antigravity' ? (
                   <div className="s-help">No quota — Antigravity's per-model quota isn't recorded in its local logs.</div>
-                ) : p.id === 'gemini' ? (
-                  <div className="s-help">No quota (consumer tier deprecated — uses an API key).</div>
                 ) : ['opencode', 'pi', 'hermes', 'openclaw'].includes(p.id) ? (
                   <div className="s-help">No single quota — cost depends on the model provider used by each session.</div>
                 ) : (

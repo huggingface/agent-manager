@@ -104,12 +104,12 @@ console.log('\nlaunching trusts the folder for agy, and only for agy');
 {
   const settings = path.join(process.env.HOME, '.gemini', 'antigravity-cli', 'settings.json');
   // Stubs that exit at once: what matters is what ran before the spawn.
-  for (const b of ['agy', 'gemini']) fs.writeFileSync(path.join(bin, b), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  for (const b of ['agy', 'opencode']) fs.writeFileSync(path.join(bin, b), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   const savedPath = process.env.PATH;
   process.env.PATH = `${bin}:${savedPath}`;
   try {
     const a = sessions.create({ name: 'agy-trust', cli: 'antigravity', path: 'trust-a' });
-    const g = sessions.create({ name: 'gem-trust', cli: 'gemini', path: 'trust-g' });
+    const g = sessions.create({ name: 'oc-trust', cli: 'opencode', path: 'trust-g' });
     runner.ensureRunning(sessions.get(a.id));
     runner.ensureRunning(sessions.get(g.id));
     const listed = JSON.parse(fs.readFileSync(settings, 'utf8')).trustedWorkspaces || [];
