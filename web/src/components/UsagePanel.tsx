@@ -132,6 +132,9 @@ export default function UsagePanel() {
       {PROVS.map((p) => {
         const d = prov[p.id];
         const q = d?.quota;
+        const unpriced = d?.unpricedModels?.length ? d.unpricedModels : null;
+        const costSuffix = unpriced ? '+ est.' : ' est.';
+        const unpricedTitle = unpriced ? `Lower bound — missing pricing for ${unpriced.join(', ')}` : undefined;
         return (
           <div key={p.id} className="usage-card">
             <div className="usage-head">
@@ -154,12 +157,12 @@ export default function UsagePanel() {
                   <div>
                     <span className="s-muted">Today</span>
                     <b>{d.tokensToday == null ? '—' : `${fmtTok(d.tokensToday)} tok`}</b>
-                    {d.costToday != null && <span className="s-muted">{fmtCost(d.costToday)} est.</span>}
+                    {d.costToday != null && <span className="s-muted" title={unpricedTitle}>{fmtCost(d.costToday)}{costSuffix}</span>}
                   </div>
                   <div>
                     <span className="s-muted">This week</span>
                     <b>{d.tokensWeek == null ? '—' : `${fmtTok(d.tokensWeek)} tok`}</b>
-                    {d.costWeek != null && <span className="s-muted">{fmtCost(d.costWeek)} est.</span>}
+                    {d.costWeek != null && <span className="s-muted" title={unpricedTitle}>{fmtCost(d.costWeek)}{costSuffix}</span>}
                   </div>
                 </div>
                 {q ? (
@@ -169,11 +172,16 @@ export default function UsagePanel() {
                     {!q.fiveHour && !q.weekly && <div className="s-help">No quota yet — run a session to populate.</div>}
                   </div>
                 ) : p.id === 'antigravity' ? (
-                  <div className="s-help">No local quota — Antigravity does not expose a plan quota locally.</div>
+                  <div className="s-help">No quota — Antigravity's per-model quota isn't recorded in its local logs.</div>
                 ) : ['opencode', 'pi', 'hermes', 'openclaw'].includes(p.id) ? (
                   <div className="s-help">No single quota — cost depends on the model provider used by each session.</div>
                 ) : (
                   <div className="s-help">No quota yet — run a session to populate.</div>
+                )}
+                {unpriced && (
+                  <div className="s-help">
+                    Estimated cost is a lower bound — missing pricing for {unpriced.join(', ')}.
+                  </div>
                 )}
               </>
             )}

@@ -385,11 +385,10 @@ rsync_adapter() {
         --exclude '**/cache/***' --exclude '**/.tmp/***' --exclude '**/mcp-oauth-locks/***' \
         --exclude '/tmp/***' --exclude '/plugins/.remote-plugin-install-staging/***' "$@" ;;
     claude)
-      # skills/synced/ is Claude Code's copy of the account's claude.ai skills,
-      # downloaded again on start, so it is never checkpointed. It also cannot
-      # be: the bucket mount refuses names starting with `._`, and rsync's temp
-      # file for any `_`-prefixed name (their `__init__.py` files) is exactly
-      # that, so every pass failed on them (exit 23, EACCES on mkstemp).
+      # skills/synced/ is Claude Code's cache of the account's claude.ai skills,
+      # downloaded again on start, so it is never checkpointed or restored.
+      # (Before #265 moved rsync temp files to local disk, their `__init__.py`
+      # files also triggered EACCES on the bucket's `._` temp-name restriction.)
       if [ "$_dir" = restore ]; then rsync_tree --exclude '/backups/***' --exclude '/skills/synced/***' "$@"
       else rsync_tree --exclude '/skills/synced/***' "$@"; fi ;;
     fx)
@@ -1514,9 +1513,20 @@ if [ "$MODE" = prune ]; then
     return "$_rm_rc"
   }
   prune_subtree() {
-    _root="$1"
+    _base="$1" _rel="$2" _root="$1/$2"
     [ -e "$_root" ] || [ -L "$_root" ] || return 0
-    if [ -L "$_root" ]; then log "prune: left ${_root#"$DATA_DIR"/} alone (a symlink)"; return 0; fi
+    _cur="$_base"
+    if [ -L "$_cur" ]; then log "prune: left ${_root#"$DATA_DIR"/} alone (a symlink)"; return 0; fi
+    _rest="$_rel"
+    while [ -n "$_rest" ]; do
+      _part="${_rest%%/*}"
+      _cur="$_cur/$_part"
+      if [ -L "$_cur" ]; then log "prune: left ${_root#"$DATA_DIR"/} alone (a symlink)"; return 0; fi
+      case "$_rest" in
+        */*) _rest="${_rest#*/}" ;;
+        *) _rest="" ;;
+      esac
+    done
     [ -d "$_root" ] && [ "$budget" -gt 0 ] || return 0
     find "$_root" \( -type f -o -type l \) -print0 | head -z -n "$budget" > "$WORK/list"
     _n=$(tr -cd '\0' < "$WORK/list" | wc -c | tr -d ' ')
@@ -1528,8 +1538,9 @@ if [ "$MODE" = prune ]; then
     [ "$_n" -gt 0 ] && log "prune: ${_root#"$DATA_DIR"/}: removed $_n files"
   }
   for rel in .tmp tmp cache mcp-oauth-locks plugins/cache plugins/.remote-plugin-install-staging; do
-    prune_subtree "$CODEX_DURABLE/$rel"
+    prune_subtree "$CODEX_DURABLE" "$rel"
   done
+  prune_subtree "$CLAUDE_DURABLE" "skills/synced"
   # Claude config backups beyond the newest few. What to keep and what to
   # delete come from ONE listing, read and acted on while holding the
   # checkpoint lock, so a backup a checkpoint publishes is either in that

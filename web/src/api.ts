@@ -417,6 +417,7 @@ export const saveSecrets = (notes: Record<string, string>, base: string | null):
 export interface QuotaWindow { usedPercent?: number; resetsAt?: number; windowMinutes?: number; }
 export interface ProviderUsage {
   tokensToday?: number; costToday?: number; tokensWeek?: number; costWeek?: number; totalCost?: number;
+  unpricedModels?: string[];
   quota?: { fiveHour?: QuotaWindow; weekly?: QuotaWindow; opus?: QuotaWindow; updatedAt?: number; source?: 'live' | 'snapshot' } | null;
 }
 export interface Usage { providers: Record<string, ProviderUsage>; generatedAt: string; }
