@@ -44,7 +44,7 @@ having all three files is not proof that the copy is a consistent database.
 | Harness | Live state | Durable checkpoint | Adapter |
 | --- | --- | --- | --- |
 | Codex | `$AM_LOCAL/codex-home` | `/data/state/codex` | file tree; local SQLite cache excluded |
-| Claude Code | `$AM_LOCAL/agent-state/claude` | `/data/state/claude` | file tree |
+| Claude Code | `$AM_LOCAL/agent-state/claude` | `/data/state/claude` | file tree; `skills/synced/` (re-downloaded claude.ai skills) excluded, and pruned from the bucket at boot |
 | Gemini CLI | `$AM_LOCAL/agent-state/gemini-home/.gemini` | `/data/state/gemini` | file tree |
 | OpenClaw | `$AM_LOCAL/oc-home/.openclaw` | `/data/state/openclaw-backup` | file tree |
 | opencode | `$AM_LOCAL/opencode-share` | `/data/state/opencode` | file tree plus online `opencode.db` backup |
@@ -80,8 +80,8 @@ under `$AM_LOCAL/agent-state-mirror/`, with the bucket's mtimes reapplied from
 the plan; the rsync restore described above then runs from that mirror instead
 of from `/data`, so its filters, newest-N Claude backups, SQLite validation and
 `--update` semantics are unchanged. Bulk junk (Codex `tmp/`, caches, `*.db`,
-`mcp-oauth-locks/`; fx locks and `index.pending`; all but the newest Claude
-backups) is filtered out of the download itself. The newest backups come from
+`mcp-oauth-locks/`; fx locks and `index.pending`; Claude's `skills/synced/`
+and all but the newest Claude backups) is filtered out of the download itself. The newest backups come from
 one API listing; a listing that fails, hangs or does not parse is never read as
 "no backups" — Claude then falls back to the mount. Every restore is a full
 one: it deletes any mirror an earlier, killed restore left, each attempt fills
