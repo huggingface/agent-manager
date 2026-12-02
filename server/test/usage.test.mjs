@@ -5,6 +5,8 @@ import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'am-usage-'));
 const CALLS = path.join(TMP, 'calls.txt');
 const BIN = path.join(TMP, 'ccusage');
+const AGY = path.join(TMP, 'agy');
+const AGY_CALLS = path.join(TMP, 'agy-calls.txt');
 const LOCAL = path.join(TMP, 'local');
 const HERMES = path.join(LOCAL, 'hermes');
 const OPENCLAW = path.join(LOCAL, 'openclaw');
@@ -61,6 +63,30 @@ fs.writeFileSync(
   `#!/bin/sh\nprintf '%s\\t' "$HOME" >> ${JSON.stringify(CALLS)}\nprintf '%s\\t' "$@" >> ${JSON.stringify(CALLS)}\nprintf '\\n' >> ${JSON.stringify(CALLS)}\nif [ "$1" = "antigravity" ]; then\n  printf '%s' '${agyPayload}'\nelif [ "$1" = "codex" ]; then\n  printf '%s' '${codexPayload}'\nelif [ "$AM_USAGE_TEST_TOTALS_ONLY" = "1" ]; then\n  printf '%s' '${payload}'\nelse\n  printf '%s' '${pricedPayload}'\nfi\n`,
 );
 fs.chmodSync(BIN, 0o755);
+const reset = '2026-12-03T00:00:00Z';
+const quotaPayload = JSON.stringify({
+  status: 'SUCCESS',
+  command: {
+    name: 'usage',
+    data: {
+      groups: [{
+        name: 'Model quota',
+        description: 'description from agy',
+        buckets: [
+          { id: 'gemini', name: 'Gemini', remaining_fraction: 0.75, reset_time: reset, ignored: 'unused' },
+          { id: 'claude', name: 'Claude', remaining_fraction: 0, reset_time: 'unavailable' },
+          { id: 'invalid', name: 'Invalid', remaining_fraction: 1.5 },
+        ],
+      }, { name: 'Empty', buckets: [] }],
+    },
+  },
+});
+fs.writeFileSync(
+  AGY,
+  `#!/bin/sh\nprintf '%s\n' "$*" >> ${JSON.stringify(AGY_CALLS)}\n[ "$AM_USAGE_TEST_AGY_FAIL" = 1 ] && exit 1\nprintf '%s' '${quotaPayload}'\n`,
+  { mode: 0o755 },
+);
+delete process.env.GEMINI_API_KEY;
 process.env.PATH = TMP;
 process.env.AM_LOCAL = LOCAL;
 process.env.OPENCLAW_STATE_DIR = OPENCLAW;
@@ -106,7 +132,7 @@ try {
   check('Antigravity single-provider query returns only antigravity',
     Object.keys(antigravityRes.providers).join(',') === 'antigravity');
   check('unfiltered buildUsage includes antigravity alongside other providers',
-    allRes.providers.antigravity?.tokensToday === 12345 && allRes.providers.antigravity?.quota === null);
+    allRes.providers.antigravity?.tokensToday === 12345 && allRes.providers.antigravity?.quota?.groups.length === 1);
   check('OpenCode uses its ccusage provider command', opencodeCall[2] === 'daily');
   check('Hermes uses its ccusage provider command', hermesCall[2] === 'daily');
   check('OpenClaw uses its ccusage provider command', openclawCall[2] === 'daily');
@@ -119,9 +145,31 @@ try {
   const clawPath = openclawCall.indexOf('--open-claw-path');
   check('OpenClaw receives its explicit local state path', clawPath >= 0 && openclawCall[clawPath + 1] === OPENCLAW);
 
-  check('Antigravity exposes today/week totals and an unavailable quota',
+  check('Antigravity exposes today/week totals alongside subscription quota',
     antigravity.tokensToday === 12345 && antigravity.tokensWeek === 12345 &&
-    antigravity.costToday === 0.4567 && antigravity.costWeek === 0.4567 && antigravity.quota === null);
+    antigravity.costToday === 0.4567 && antigravity.costWeek === 0.4567);
+  check('Antigravity reuses one quota query across usage reads',
+    fs.readFileSync(AGY_CALLS, 'utf8').trim() === 'usage --json');
+  check('Antigravity exposes safe quota fields, reset time, and exhausted buckets',
+    JSON.stringify(antigravity.quota.groups) === JSON.stringify([{
+      name: 'Model quota',
+      buckets: [
+        { id: 'gemini', name: 'Gemini', remainingFraction: 0.75, resetsAt: Date.parse(reset) / 1000 },
+        { id: 'claude', name: 'Claude', remainingFraction: 0 },
+      ],
+    }]));
+  process.env.GEMINI_API_KEY = 'test-key';
+  const keyed = (await buildUsage(false, 'antigravity')).providers.antigravity;
+  delete process.env.GEMINI_API_KEY;
+  check('Antigravity API-key mode omits subscription quota without querying agy',
+    keyed.quota === null && fs.readFileSync(AGY_CALLS, 'utf8').trim() === 'usage --json');
+  process.env.AM_USAGE_TEST_AGY_FAIL = '1';
+  const { buildUsage: buildWithFailingQuota } = await import('../src/usage.js?agy-fail');
+  const unavailable = (await buildWithFailingQuota(false, 'antigravity')).providers.antigravity;
+  delete process.env.AM_USAGE_TEST_AGY_FAIL;
+  check('Antigravity quota failures preserve log-based usage and cost',
+    unavailable.quota === null && unavailable.costWeek === 0.4567);
+
   for (const [name, got] of [
     ['Claude Code', allRes.providers.claude], ['OpenCode', opencode],
     ['Hermes', hermes], ['OpenClaw', openclaw], ['pi', pi],

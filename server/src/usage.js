@@ -300,6 +300,39 @@ async function claudeQuota() {
   } catch { return null; }
 }
 
+function antigravityQuota() {
+  // Managed sessions with an API key use Gemini API billing. Any saved OAuth
+  // account quota would describe a different backend in that configuration.
+  if (process.env.GEMINI_API_KEY) return null;
+  return cached('agyq', async () => {
+    // Antigravity CLI 1.5.22+ reports quota without opening a model turn.
+    const { stdout } = await execFile('agy', ['usage', '--json'], {
+      encoding: 'utf8', timeout: 8_000, maxBuffer: 256 * 1024,
+    });
+    const report = JSON.parse(stdout);
+    const groups = report.command?.data?.groups;
+    if (report.status !== 'SUCCESS' || report.command?.name !== 'usage' || !Array.isArray(groups)) return null;
+
+    const validGroups = [];
+    for (const group of groups) {
+      if (typeof group?.name !== 'string' || !Array.isArray(group.buckets)) continue;
+      const buckets = [];
+      for (const bucket of group.buckets) {
+        const fraction = bucket?.remaining_fraction;
+        if (typeof bucket?.id !== 'string' || typeof bucket?.name !== 'string' ||
+            !Number.isFinite(fraction) || fraction < 0 || fraction > 1) continue;
+        const reset = toEpochSec(bucket.reset_time);
+        buckets.push({
+          id: bucket.id, name: bucket.name, remainingFraction: fraction,
+          resetsAt: reset > 0 ? reset : undefined,
+        });
+      }
+      if (buckets.length) validGroups.push({ name: group.name, buckets });
+    }
+    return validGroups.length ? { groups: validGroups, updatedAt: Date.now() } : null;
+  });
+}
+
 // Diagnostics: where might Claude transcripts live, and does ccusage see them?
 function countJsonl(dir, depth = 0) {
   if (depth > 5) return 0;
@@ -351,7 +384,7 @@ async function buildUsageImpl(debug = false, only = null) {
   // parallel and render whichever answers first — one slow/hung provider
   // (ccusage has a 20s timeout) no longer blocks the rest.
   const wants = (p) => !only || only === p;
-  const [uClaude, uCodex, uAntigravity, uOpencode, uPi, uHermes, uOpenclaw, qClaude, qCodex] = await Promise.all([
+  const [uClaude, uCodex, uAntigravity, uOpencode, uPi, uHermes, uOpenclaw, qClaude, qCodex, qAntigravity] = await Promise.all([
     wants('claude') ? providerUsage('claude') : null,
     wants('codex') ? providerUsage('codex') : null,
     wants('antigravity') ? providerUsage('antigravity') : null,
@@ -361,11 +394,12 @@ async function buildUsageImpl(debug = false, only = null) {
     wants('openclaw') ? providerUsage('openclaw') : null,
     wants('claude') ? claudeQuota() : null,
     wants('codex') ? codexQuota() : null,
+    wants('antigravity') ? antigravityQuota() : null,
   ]);
   const providers = {};
   if (wants('claude')) providers.claude = { ...(uClaude || {}), quota: qClaude };
   if (wants('codex')) providers.codex = { ...(uCodex || {}), quota: qCodex };
-  if (wants('antigravity')) providers.antigravity = { ...(uAntigravity || {}), quota: null };
+  if (wants('antigravity')) providers.antigravity = { ...(uAntigravity || {}), quota: qAntigravity };
   // OpenCode records token and model-cost data that ccusage can aggregate, but
   // it has no single subscription quota: the underlying provider depends on
   // the model selected for each session.

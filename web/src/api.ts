@@ -431,11 +431,21 @@ export interface ModelUsageBreakdown extends UsageTokenBreakdown {
 export interface PeriodUsageBreakdown extends UsageTokenBreakdown {
   models: ModelUsageBreakdown[];
 }
+export interface AntigravityQuotaBucket {
+  id: string;
+  name: string;
+  remainingFraction: number;
+  resetsAt?: number;
+}
+export interface AntigravityQuotaGroup { name: string; buckets: AntigravityQuotaBucket[]; }
 export interface ProviderUsage {
   tokensToday?: number; costToday?: number; tokensWeek?: number; costWeek?: number; totalCost?: number;
   breakdownToday?: PeriodUsageBreakdown; breakdownWeek?: PeriodUsageBreakdown;
   unpricedModels?: string[];
-  quota?: { fiveHour?: QuotaWindow; weekly?: QuotaWindow; opus?: QuotaWindow; updatedAt?: number; source?: 'live' | 'snapshot' } | null;
+  quota?: {
+    fiveHour?: QuotaWindow; weekly?: QuotaWindow; opus?: QuotaWindow;
+    groups?: AntigravityQuotaGroup[]; updatedAt?: number; source?: 'live' | 'snapshot';
+  } | null;
 }
 export interface Usage { providers: Record<string, ProviderUsage>; generatedAt: string; }
 export const getUsage = (provider?: string): Promise<Usage> => fetch(provider ? `/api/usage?provider=${provider}` : '/api/usage').then(json);
