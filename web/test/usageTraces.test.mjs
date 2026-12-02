@@ -145,6 +145,16 @@ export const getUsage = (provider) => {
         tokensWeek: 5_678,
         costWeek: 9.5,
         unpricedModels: provider === 'antigravity' ? ['model_placeholder_m427'] : [],
+        quota: provider === 'antigravity' && window.__traceMode === 'quota' ? {
+          updatedAt: Date.now(),
+          groups: [{
+            name: 'Model quota',
+            buckets: [{
+              id: 'flash', name: 'Gemini 3.8 Flash', remainingFraction: 0.75,
+              resetsAt: Math.floor(Date.now() / 1000) + 7_200,
+            }],
+          }],
+        } : null,
       },
     },
   });
@@ -210,7 +220,7 @@ try {
 
   const providerBefore = await page.locator('.usage-card').allTextContents();
   const antigravityCard = providerBefore.find((text) => text.includes('Antigravity CLI')) || '';
-  assert.match(antigravityCard, /1\.2K tok.*\$1\.25\+ est\..*5\.7K tok.*\$9\.50\+ est\..*No quota — Antigravity's per-model quota isn't recorded in its local logs\..*lower bound — missing pricing for model_placeholder_m427\./s,
+  assert.match(antigravityCard, /1\.2K tok.*\$1\.25\+ est\..*5\.7K tok.*\$9\.50\+ est\..*Subscription quota is unavailable\..*lower bound — missing pricing for model_placeholder_m427\./s,
     'Antigravity CLI card renders today/week tokens, lower-bound cost cue, and quota note');
   const piCard = providerBefore.find((text) => text.startsWith('piToday')) || '';
   assert.match(piCard, /\$1\.25 est\..*\$9\.50 est\./s, 'priced provider cards render normal est. cost');
@@ -315,6 +325,13 @@ try {
     await empty.locator('.table-scroll').screenshot({ path: path.join(process.env.USAGE_TRACE_SHOTS, 'empty.png') });
   }
   await empty.close();
+
+  const quota = await openPanel('quota', 390);
+  await quota.getByText('Subscription quota', { exact: true }).click();
+  const quotaTable = quota.getByRole('table', { name: 'Model quota' });
+  await quotaTable.getByRole('cell', { name: '75%', exact: true }).waitFor();
+  assert.match(await quotaTable.getByRole('row', { name: /Gemini 3\.8 Flash/ }).textContent(), /75%.*resets in/);
+  await quota.close();
 
   const failed = await openPanel('failed');
   await failed.waitForSelector('.traces-table .skel');
