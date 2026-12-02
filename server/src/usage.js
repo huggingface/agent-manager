@@ -98,10 +98,13 @@ function sinceArg(days = 9) {
 // --single-thread caps peak memory (parallel loading of a multi-hundred-MB
 // transcript could make the whole container unresponsive), and --offline skips
 // the model-pricing network fetch (a real source of multi-second hangs).
-function providerUsage(prov) {
-  return cached(`u:${prov}`, async () => {
+function providerUsage(prov, days = 7) {
+  return cached(`u:${prov}:${days}`, async () => {
     const env = prov === 'claude' ? claudeEnv() : prov === 'hermes' ? hermesEnv() : process.env;
-    const args = [prov, 'daily', '--json', '--offline', '--single-thread', '--since', sinceArg()];
+    const args = [
+      prov, 'daily', '--json', '--offline', '--single-thread',
+      '--timezone', 'UTC', '--since', sinceArg(days === 30 ? 29 : 9),
+    ];
     // OpenClaw also lives on local disk, under an explicit state root rather
     // than ccusage's ~/.openclaw default. Unlike Hermes, ccusage has a path flag.
     if (prov === 'openclaw' && process.env.OPENCLAW_STATE_DIR) {
@@ -117,24 +120,97 @@ function providerUsage(prov) {
     } catch { return null; }
     let data;
     try { data = JSON.parse(out); } catch { return null; }
-    const arr = Array.isArray(data.daily) ? data.daily : [];
-    const today = new Date().toISOString().slice(0, 10);
-    const weekCut = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
-    let tT = 0, cT = 0, tW = 0, cW = 0;
-    for (const e of arr) {
-      const d = dateOf(e);
-      if (!d) continue;
-      const tok = e.totalTokens || 0;
-      const cost = e.totalCost || 0;
-      if (d === today) { tT += tok; cT += cost; }
-      if (d >= weekCut) { tW += tok; cW += cost; }
+    const rows = Array.isArray(data.daily) ? data.daily : [];
+    const now = Date.now();
+    const today = new Date(now).toISOString().slice(0, 10);
+    const weekCut = new Date(now - 6 * 864e5).toISOString().slice(0, 10);
+    const firstDay = new Date(now - (days - 1) * 864e5).toISOString().slice(0, 10);
+    const history = new Map();
+    const todayRows = [], weekRows = [];
+    let summedCost = 0;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const date = dateOf(row);
+      if (!date) continue;
+      summedCost += costOf(row) ?? 0;
+      if (date === today) todayRows.push(row);
+      if (date >= weekCut && date <= today) weekRows.push(row);
+      if (date >= firstDay && date <= today) {
+        const day = history.get(date) ?? { date, tokens: 0, costUSD: 0 };
+        addUsage(day, { tokens: row.totalTokens, costUSD: costOf(row) });
+        history.set(date, day);
+      }
     }
+    const todayUsage = summarizePeriod(todayRows);
+    const weekUsage = summarizePeriod(weekRows);
     return {
-      tokensToday: tT, costToday: cT, tokensWeek: tW, costWeek: cW,
-      totalCost: (data.totals && data.totals.totalCost) || 0,
+      tokensToday: todayUsage.totalTokens,
+      costToday: todayUsage.costUSD,
+      tokensWeek: weekUsage.totalTokens,
+      costWeek: weekUsage.costUSD,
+      totalCost: costOf(data.totals) ?? summedCost,
+      daily: [...history.values()].sort((a, b) => a.date.localeCompare(b.date)),
+      breakdownToday: todayUsage.breakdown,
+      breakdownWeek: weekUsage.breakdown,
       unpricedModels: Array.isArray(data.totals?.unpricedModels) ? data.totals.unpricedModels : [],
     };
   });
+}
+
+function costOf(value) {
+  return [value?.totalCost, value?.costUSD, value?.cost].find(Number.isFinite);
+}
+
+function usageTokens(row) {
+  // Older Codex reports include cache hits in inputTokens and call them
+  // cachedInputTokens. The current cacheReadTokens schema reports them separately.
+  const legacyCache = !Number.isFinite(row.cacheReadTokens) && Number.isFinite(row.cachedInputTokens);
+  const input = Number.isFinite(row.inputTokens) && legacyCache
+    ? Math.max(0, row.inputTokens - row.cachedInputTokens)
+    : row.inputTokens;
+  return {
+    inputTokens: input,
+    outputTokens: row.outputTokens,
+    cacheReadTokens: legacyCache ? row.cachedInputTokens : row.cacheReadTokens,
+    cacheCreationTokens: row.cacheCreationTokens,
+    cacheCreation1hTokens: row.cacheCreation1hTokens,
+    reasoningOutputTokens: row.reasoningOutputTokens,
+  };
+}
+
+function addUsage(totals, values) {
+  for (const [field, value] of Object.entries(values)) {
+    if (Number.isFinite(value)) totals[field] = (totals[field] ?? 0) + value;
+  }
+}
+
+function summarizePeriod(rows) {
+  const totals = { totalTokens: 0, costUSD: 0 };
+  const tokens = {};
+  const models = new Map();
+  for (const row of rows) {
+    addUsage(totals, { totalTokens: row.totalTokens, costUSD: costOf(row) });
+    addUsage(tokens, usageTokens(row));
+    // Focused Codex output uses a keyed map. Other providers return modelBreakdowns.
+    const breakdowns = Array.isArray(row.modelBreakdowns)
+      ? row.modelBreakdowns.map((model) => [model?.modelName, model])
+      : Object.entries(row.models ?? {});
+    for (const [name, model] of breakdowns) {
+      if (typeof name !== 'string' || !name || !model || typeof model !== 'object') continue;
+      const total = models.get(name) ?? { name };
+      addUsage(total, { ...usageTokens(model), costUSD: costOf(model) });
+      if (model.missingPricing) total.missingPricing = true;
+      models.set(name, total);
+    }
+  }
+  const modelRows = [...models.values()].sort((a, b) => tokenTotal(b) - tokenTotal(a) || a.name.localeCompare(b.name));
+  const breakdown = Object.keys(tokens).length || modelRows.length ? { ...tokens, models: modelRows } : undefined;
+  return { ...totals, breakdown };
+}
+
+function tokenTotal(usage) {
+  return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) +
+    (usage.cacheReadTokens ?? 0) + (usage.cacheCreationTokens ?? 0);
 }
 
 function findRateLimits(obj) {
@@ -235,6 +311,39 @@ async function claudeQuota() {
   } catch { return null; }
 }
 
+function antigravityQuota() {
+  // Managed sessions with an API key use Gemini API billing. Any saved OAuth
+  // account quota would describe a different backend in that configuration.
+  if (process.env.GEMINI_API_KEY) return null;
+  return cached('agyq', async () => {
+    // Antigravity CLI 1.5.22+ reports quota without opening a model turn.
+    const { stdout } = await execFile('agy', ['usage', '--json'], {
+      encoding: 'utf8', timeout: 8_000, maxBuffer: 256 * 1024,
+    });
+    const report = JSON.parse(stdout);
+    const groups = report.command?.data?.groups;
+    if (report.status !== 'SUCCESS' || report.command?.name !== 'usage' || !Array.isArray(groups)) return null;
+
+    const validGroups = [];
+    for (const group of groups) {
+      if (typeof group?.name !== 'string' || !Array.isArray(group.buckets)) continue;
+      const buckets = [];
+      for (const bucket of group.buckets) {
+        const fraction = bucket?.remaining_fraction;
+        if (typeof bucket?.id !== 'string' || typeof bucket?.name !== 'string' ||
+            !Number.isFinite(fraction) || fraction < 0 || fraction > 1) continue;
+        const reset = toEpochSec(bucket.reset_time);
+        buckets.push({
+          id: bucket.id, name: bucket.name, remainingFraction: fraction,
+          resetsAt: reset > 0 ? reset : undefined,
+        });
+      }
+      if (buckets.length) validGroups.push({ name: group.name, buckets });
+    }
+    return validGroups.length ? { groups: validGroups, updatedAt: Date.now() } : null;
+  });
+}
+
 // Diagnostics: where might Claude transcripts live, and does ccusage see them?
 function countJsonl(dir, depth = 0) {
   if (depth > 5) return 0;
@@ -249,7 +358,7 @@ function countJsonl(dir, depth = 0) {
   return n;
 }
 
-async function debugInfo() {
+async function debugInfo(days) {
   const home = process.env.HOME || '';
   let ccusage = null;
   try { ccusage = (await execFile('ccusage', ['--version'], { encoding: 'utf8', timeout: 10_000 })).stdout.trim(); } catch (e) { ccusage = `MISSING (${e.code || e.message})`; }
@@ -259,7 +368,7 @@ async function debugInfo() {
       const proj = path.join(d, 'projects');
       return { dir: d, projectsExists: fs.existsSync(proj), jsonl: fs.existsSync(proj) ? countJsonl(proj) : 0 };
     });
-  const raw = async (prov) => { const u = await providerUsage(prov); return u ? { tokensWeek: u.tokensWeek, costWeek: u.costWeek } : null; };
+  const raw = async (prov) => { const u = await providerUsage(prov, days); return u ? { tokensWeek: u.tokensWeek, costWeek: u.costWeek } : null; };
   return {
     env: { HOME: home, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR || null, CODEX_HOME: process.env.CODEX_HOME || null },
     ccusage,
@@ -277,30 +386,31 @@ async function debugInfo() {
   };
 }
 
-export function buildUsage(debug = false, only = null) {
-  return tracked(PHASE.buildUsage, () => buildUsageImpl(debug, only));
+export function buildUsage(debug = false, only = null, days = 7) {
+  return tracked(PHASE.buildUsage, () => buildUsageImpl(debug, only, days));
 }
 
-async function buildUsageImpl(debug = false, only = null) {
+async function buildUsageImpl(debug, only, days) {
   // `only` narrows to one provider so the Usage page can fetch each in
   // parallel and render whichever answers first — one slow/hung provider
   // (ccusage has a 20s timeout) no longer blocks the rest.
   const wants = (p) => !only || only === p;
-  const [uClaude, uCodex, uAntigravity, uOpencode, uPi, uHermes, uOpenclaw, qClaude, qCodex] = await Promise.all([
-    wants('claude') ? providerUsage('claude') : null,
-    wants('codex') ? providerUsage('codex') : null,
-    wants('antigravity') ? providerUsage('antigravity') : null,
-    wants('opencode') ? providerUsage('opencode') : null,
-    wants('pi') ? providerUsage('pi') : null,
-    wants('hermes') ? providerUsage('hermes') : null,
-    wants('openclaw') ? providerUsage('openclaw') : null,
+  const [uClaude, uCodex, uAntigravity, uOpencode, uPi, uHermes, uOpenclaw, qClaude, qCodex, qAntigravity] = await Promise.all([
+    wants('claude') ? providerUsage('claude', days) : null,
+    wants('codex') ? providerUsage('codex', days) : null,
+    wants('antigravity') ? providerUsage('antigravity', days) : null,
+    wants('opencode') ? providerUsage('opencode', days) : null,
+    wants('pi') ? providerUsage('pi', days) : null,
+    wants('hermes') ? providerUsage('hermes', days) : null,
+    wants('openclaw') ? providerUsage('openclaw', days) : null,
     wants('claude') ? claudeQuota() : null,
     wants('codex') ? codexQuota() : null,
+    wants('antigravity') ? antigravityQuota() : null,
   ]);
   const providers = {};
   if (wants('claude')) providers.claude = { ...(uClaude || {}), quota: qClaude };
   if (wants('codex')) providers.codex = { ...(uCodex || {}), quota: qCodex };
-  if (wants('antigravity')) providers.antigravity = { ...(uAntigravity || {}), quota: null };
+  if (wants('antigravity')) providers.antigravity = { ...(uAntigravity || {}), quota: qAntigravity };
   // OpenCode records token and model-cost data that ccusage can aggregate, but
   // it has no single subscription quota: the underlying provider depends on
   // the model selected for each session.
@@ -309,6 +419,6 @@ async function buildUsageImpl(debug = false, only = null) {
   if (wants('hermes')) providers.hermes = { ...(uHermes || {}), quota: null };
   if (wants('openclaw')) providers.openclaw = { ...(uOpenclaw || {}), quota: null };
   const out = { providers, generatedAt: new Date().toISOString() };
-  if (debug) out._debug = await debugInfo();
+  if (debug) out._debug = await debugInfo(days);
   return out;
 }

@@ -415,13 +415,49 @@ export const saveSecrets = (notes: Record<string, string>, base: string | null):
   settingsWrite('/api/secrets', { notes }, base);
 
 export interface QuotaWindow { usedPercent?: number; resetsAt?: number; windowMinutes?: number; }
+export interface UsageTokenBreakdown {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+  cacheCreation1hTokens?: number;
+  reasoningOutputTokens?: number;
+}
+export interface ModelUsageBreakdown extends UsageTokenBreakdown {
+  name: string;
+  costUSD?: number;
+  missingPricing?: boolean;
+}
+export interface PeriodUsageBreakdown extends UsageTokenBreakdown {
+  models: ModelUsageBreakdown[];
+}
+export interface AntigravityQuotaBucket {
+  id: string;
+  name: string;
+  remainingFraction: number;
+  resetsAt?: number;
+}
+export interface AntigravityQuotaGroup { name: string; buckets: AntigravityQuotaBucket[]; }
+export type UsageRange = 7 | 30;
+export interface DailyUsage { date: string; tokens: number; costUSD: number; }
 export interface ProviderUsage {
+  daily?: DailyUsage[];
   tokensToday?: number; costToday?: number; tokensWeek?: number; costWeek?: number; totalCost?: number;
+  breakdownToday?: PeriodUsageBreakdown; breakdownWeek?: PeriodUsageBreakdown;
   unpricedModels?: string[];
-  quota?: { fiveHour?: QuotaWindow; weekly?: QuotaWindow; opus?: QuotaWindow; updatedAt?: number; source?: 'live' | 'snapshot' } | null;
+  quota?: {
+    fiveHour?: QuotaWindow; weekly?: QuotaWindow; opus?: QuotaWindow;
+    groups?: AntigravityQuotaGroup[]; updatedAt?: number; source?: 'live' | 'snapshot';
+  } | null;
 }
 export interface Usage { providers: Record<string, ProviderUsage>; generatedAt: string; }
-export const getUsage = (provider?: string): Promise<Usage> => fetch(provider ? `/api/usage?provider=${provider}` : '/api/usage').then(json);
+export const getUsage = (provider?: string, days: UsageRange = 7): Promise<Usage> => {
+  const query = new URLSearchParams();
+  if (provider) query.set('provider', provider);
+  if (days === 30) query.set('days', String(days));
+  const suffix = query.toString();
+  return fetch(`/api/usage${suffix ? `?${suffix}` : ''}`).then(json);
+};
 
 // ---- overview (meta) ----
 export interface TurnEntry { answer: string; answerMd: string; ts: number; }

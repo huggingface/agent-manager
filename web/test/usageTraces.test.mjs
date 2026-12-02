@@ -135,8 +135,8 @@ const mixed = [
 const totals = stat({ turns: 9_999, prompts: 8_888, toolCalls: 7_777, tools: { Read: 7_777 },
   web: 6_666, tokensIn: 4_321, tokensOut: 8_765, cacheRead: 111, lastTs: now, files: 42 });
 window.__apiCalls = [];
-export const getUsage = (provider) => {
-  window.__apiCalls.push(['usage', provider]);
+export const getUsage = (provider, days = 7) => {
+  window.__apiCalls.push(['usage', provider, days]);
   return Promise.resolve({
     providers: {
       [provider]: {
@@ -145,6 +145,21 @@ export const getUsage = (provider) => {
         tokensWeek: 5_678,
         costWeek: 9.5,
         unpricedModels: provider === 'antigravity' ? ['model_placeholder_m427'] : [],
+        daily: window.__traceMode === 'timeline' ? [{
+          date: new Date().toISOString().slice(0, 10), tokens: 100, costUSD: 1.25,
+        }, ...(days === 30 ? [{
+          date: new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 10), tokens: 200, costUSD: 2.5,
+        }] : [])] : undefined,
+        quota: provider === 'antigravity' && window.__traceMode === 'quota' ? {
+          updatedAt: Date.now(),
+          groups: [{
+            name: 'Model quota',
+            buckets: [{
+              id: 'flash', name: 'Gemini 3.8 Flash', remainingFraction: 0.75,
+              resetsAt: Math.floor(Date.now() / 1000) + 7_200,
+            }],
+          }],
+        } : null,
       },
     },
   });
@@ -210,7 +225,7 @@ try {
 
   const providerBefore = await page.locator('.usage-card').allTextContents();
   const antigravityCard = providerBefore.find((text) => text.includes('Antigravity CLI')) || '';
-  assert.match(antigravityCard, /1\.2K tok.*\$1\.25\+ est\..*5\.7K tok.*\$9\.50\+ est\..*No quota — Antigravity's per-model quota isn't recorded in its local logs\..*lower bound — missing pricing for model_placeholder_m427\./s,
+  assert.match(antigravityCard, /1\.2K tok.*\$1\.25\+ est\..*5\.7K tok.*\$9\.50\+ est\..*Subscription quota is unavailable\..*lower bound — missing pricing for model_placeholder_m427\./s,
     'Antigravity CLI card renders today/week tokens, lower-bound cost cue, and quota note');
   const piCard = providerBefore.find((text) => text.startsWith('piToday')) || '';
   assert.match(piCard, /\$1\.25 est\..*\$9\.50 est\./s, 'priced provider cards render normal est. cost');
@@ -315,6 +330,35 @@ try {
     await empty.locator('.table-scroll').screenshot({ path: path.join(process.env.USAGE_TRACE_SHOTS, 'empty.png') });
   }
   await empty.close();
+
+  const timeline = await openPanel('timeline', 390);
+  const overview = timeline.getByRole('region', { name: 'Overview' });
+  const bars = overview.locator('.usage-chart-day');
+  await bars.last().waitFor();
+  await timeline.waitForFunction(() => document.querySelector('.usage-overview .usage-stats').textContent.includes('700'));
+  assert.equal(await bars.count(), 7);
+  const usageCalls = () => timeline.evaluate(() => window.__apiCalls.filter(([type]) => type === 'usage'));
+  assert.equal((await usageCalls()).filter((row) => row[2] === 30).length, 0);
+  await overview.getByRole('button', { name: '30 days' }).click();
+  await timeline.waitForFunction(() => document.querySelector('.usage-overview .usage-stats').textContent.includes('2.1K'));
+  assert.equal(await bars.count(), 30);
+  assert.equal(await timeline.evaluate(() => document.documentElement.scrollWidth), 390,
+    'the longer chart scrolls within its own container on narrow screens');
+  assert.equal((await usageCalls()).filter((row) => row[2] === 30).length, 7);
+  await overview.getByRole('button', { name: 'Estimated cost' }).click();
+  await overview.getByRole('button', { name: /17.*50 estimated/ }).click();
+  assert.match(await overview.locator('.usage-chart-detail').textContent(), /Claude Code.*\$2\.50/);
+  await overview.getByRole('button', { name: '7 days' }).click();
+  await overview.getByRole('button', { name: '30 days' }).click();
+  assert.equal((await usageCalls()).filter((row) => row[2] === 30).length, 7);
+  await timeline.close();
+
+  const quota = await openPanel('quota', 390);
+  await quota.getByText('Subscription quota', { exact: true }).click();
+  const quotaTable = quota.getByRole('table', { name: 'Model quota' });
+  await quotaTable.getByRole('cell', { name: '75%', exact: true }).waitFor();
+  assert.match(await quotaTable.getByRole('row', { name: /Gemini 3\.8 Flash/ }).textContent(), /75%.*resets in/);
+  await quota.close();
 
   const failed = await openPanel('failed');
   await failed.waitForSelector('.traces-table .skel');

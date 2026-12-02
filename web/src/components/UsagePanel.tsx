@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as api from '../api';
-import type { ProviderUsage, QuotaWindow, Traces, TraceStats } from '../api';
+import type { AntigravityQuotaGroup, PeriodUsageBreakdown, ProviderUsage, QuotaWindow, Traces, TraceStats, UsageTokenBreakdown } from '../api';
 import {
   DEFAULT_TRACE_SORT,
   firstTraceSortDirection,
@@ -9,6 +9,7 @@ import {
   type TraceSortKey,
 } from '../lib/usageTraces';
 import Logo from './Logo';
+import UsageOverview, { fmtCost, fmtTok } from './UsageOverview';
 
 const PROVS = [
   { id: 'claude', label: 'Claude Code', color: '#d97757' },
@@ -31,9 +32,6 @@ const TRACE_COLUMNS: { key: TraceSortKey; label: string }[] = [
   { key: 'lastTs', label: 'last active' },
 ];
 
-const fmtTok = (n = 0) =>
-  n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n);
-const fmtCost = (n: number) => `$${n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3)}`;
 const resetStr = (s?: number) => {
   if (!s) return '';
   const mins = Math.round((s * 1000 - Date.now()) / 60000);
@@ -61,6 +59,84 @@ function Bar({ label, q }: { label: string; q?: QuotaWindow }) {
       <div className="qbar"><div className="qfill" style={{ width: `${pct}%` }} /></div>
       <span className="qpct">{pct}%<span className="s-muted"> {resetStr(q.resetsAt)}</span></span>
     </div>
+  );
+}
+
+const TOKEN_COLUMNS: { key: keyof UsageTokenBreakdown; label: string; title?: string }[] = [
+  { key: 'inputTokens', label: 'Uncached input' },
+  { key: 'cacheReadTokens', label: 'Cache read' },
+  { key: 'cacheCreationTokens', label: 'Cache write' },
+  { key: 'cacheCreation1hTokens', label: '1h writes', title: 'Cache writes with a one-hour TTL' },
+  { key: 'outputTokens', label: 'Output' },
+  { key: 'reasoningOutputTokens', label: 'Reasoning', title: 'Reasoning tokens included in output' },
+];
+
+function PeriodBreakdown({ label, period, costUSD }: {
+  label: string; period: PeriodUsageBreakdown; costUSD?: number;
+}) {
+  const columns = TOKEN_COLUMNS.filter(({ key }) =>
+    period[key] != null || period.models.some((model) => model[key] != null));
+  const hasModelCosts = period.models.some((model) => model.costUSD != null);
+  const missingPricing = period.models.some((model) => model.missingPricing);
+  if (!columns.length && !hasModelCosts) return null;
+
+  return (
+    <div className="table-scroll">
+      <table className="usage-models">
+        <caption>{label}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Model</th>
+            {columns.map(({ key, label, title }) => <th key={key} scope="col" title={title}>{label}</th>)}
+            {hasModelCosts && <th scope="col">Est. cost</th>}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Total</th>
+            {columns.map(({ key }) => <td key={key}>{period[key] == null ? '—' : fmtTok(period[key])}</td>)}
+            {hasModelCosts && <td>{costUSD == null ? '—' : fmtCost(costUSD) + (missingPricing ? '+' : '')}</td>}
+          </tr>
+          {period.models.map((model) => (
+            <tr key={model.name}>
+              <th scope="row">{model.name}</th>
+              {columns.map(({ key }) => <td key={key}>{model[key] == null ? '—' : fmtTok(model[key])}</td>)}
+              {hasModelCosts && <td title={model.missingPricing ? 'Some pricing is missing' : undefined}>
+                {model.costUSD == null ? '—' : fmtCost(model.costUSD) + (model.missingPricing ? '+' : '')}
+              </td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SubscriptionQuota({ groups, updatedAt }: { groups: AntigravityQuotaGroup[]; updatedAt?: number }) {
+  return (
+    <details className="usage-breakdown">
+      <summary>Subscription quota</summary>
+      {updatedAt != null && <div className="s-help">Checked {fmtAgo(updatedAt)}</div>}
+      {groups.map((group, index) => (
+        <div key={index} className="table-scroll">
+          <table className="usage-models">
+            <caption>{group.name}</caption>
+            <thead>
+              <tr><th scope="col">Quota bucket</th><th scope="col">Remaining</th><th scope="col">Reset</th></tr>
+            </thead>
+            <tbody>
+              {group.buckets.map((bucket) => (
+                <tr key={bucket.id}>
+                  <th scope="row">{bucket.name}</th>
+                  <td>{Math.round(bucket.remainingFraction * 100)}%</td>
+                  <td>{resetStr(bucket.resetsAt) || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </details>
   );
 }
 
@@ -129,6 +205,7 @@ export default function UsagePanel() {
 
   return (
     <div className="usage">
+      <UsageOverview providers={PROVS} current={prov} />
       {PROVS.map((p) => {
         const d = prov[p.id];
         const q = d?.quota;
@@ -165,14 +242,16 @@ export default function UsagePanel() {
                     {d.costWeek != null && <span className="s-muted" title={unpricedTitle}>{fmtCost(d.costWeek)}{costSuffix}</span>}
                   </div>
                 </div>
-                {q ? (
+                {q?.groups?.length ? (
+                  <SubscriptionQuota groups={q.groups} updatedAt={q.updatedAt} />
+                ) : q ? (
                   <div className="usage-quota">
                     <Bar label="5-hour" q={q.fiveHour} />
                     <Bar label="Weekly" q={q.weekly} />
                     {!q.fiveHour && !q.weekly && <div className="s-help">No quota yet — run a session to populate.</div>}
                   </div>
                 ) : p.id === 'antigravity' ? (
-                  <div className="s-help">No quota — Antigravity's per-model quota isn't recorded in its local logs.</div>
+                  <div className="s-help">Subscription quota is unavailable. Check Google OAuth sign-in in Antigravity CLI 1.5.22 or later.</div>
                 ) : ['opencode', 'pi', 'hermes', 'openclaw'].includes(p.id) ? (
                   <div className="s-help">No single quota — cost depends on the model provider used by each session.</div>
                 ) : (
@@ -182,6 +261,13 @@ export default function UsagePanel() {
                   <div className="s-help">
                     Estimated cost is a lower bound — missing pricing for {unpriced.join(', ')}.
                   </div>
+                )}
+                {(d.breakdownToday || d.breakdownWeek) && (
+                  <details className="usage-breakdown">
+                    <summary>Token and model breakdown</summary>
+                    {d.breakdownToday && <PeriodBreakdown label="Today" period={d.breakdownToday} costUSD={d.costToday} />}
+                    {d.breakdownWeek && <PeriodBreakdown label="This week" period={d.breakdownWeek} costUSD={d.costWeek} />}
+                  </details>
                 )}
               </>
             )}
@@ -223,7 +309,7 @@ export default function UsagePanel() {
       </div>
 
       <div className="s-help">
-        Token counts and quota are read from each agent's local logs on the Space. They reflect the state as of that agent's <em>last model call here</em> — running a session updates them; activity outside the Space won't.
+        Token counts reflect local logs on this Space. Claude and Codex quota reflect the latest local snapshots. Antigravity quota comes from the signed-in account.
       </div>
     </div>
   );

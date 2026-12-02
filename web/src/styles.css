@@ -2010,7 +2010,7 @@ a.btn-ghost { text-decoration: none; }
 .usage-top .spacer { flex: 1; }
 .usage-top .s-muted { font-size: 12px; }
 .usage-top .btn-ghost { padding: 5px 10px; font-size: 12px; }
-.usage-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-xl); padding: 14px 16px; }
+.usage-card, .usage-overview { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-xl); padding: 14px 16px; }
 .usage-head { display: flex; align-items: center; gap: 9px; font-size: 14px; }
 .usage-head .spacer { flex: 1; }
 .usage-head .s-muted { font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -2018,6 +2018,32 @@ a.btn-ghost { text-decoration: none; }
 .usage-stats > div { display: flex; flex-direction: column; gap: 2px; }
 .usage-stats .s-muted { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 .usage-stats b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.usage-breakdown { margin-top: 10px; font-size: 12px; }
+.usage-breakdown summary { cursor: pointer; width: fit-content; }
+.usage-breakdown .table-scroll { margin-top: 10px; }
+.usage-overview-header { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.usage .usage-overview-header h3 { margin: 0; font-size: 15px; }
+.usage-overview-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.usage-overview .s-help { margin: 6px 0; }
+.usage-overview-legend, .usage-chart-detail { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.usage-overview-legend { list-style: none; margin: 14px 0 8px; padding: 0; color: var(--muted); }
+.usage-overview-legend li, .usage-chart-detail > span { display: inline-flex; align-items: center; gap: 5px; }
+.usage-chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px; }
+.usage-chart-month { min-width: 540px; }
+.usage-chart-scale { height: 144px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: 11px; color: var(--muted); }
+.usage-chart-bars { display: grid; height: 144px; border-block: 1px solid var(--border); background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat; }
+.usage-chart-day { display: flex; align-items: flex-end; padding: 0 16%; border: 0; min-width: 0; background: transparent; cursor: pointer; }
+.usage-chart-day[aria-pressed="true"] { background: var(--panel-2); }
+.usage-chart-day:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.usage-chart-stack { display: flex; flex-direction: column-reverse; width: 100%; }
+.usage-chart-dates { display: grid; padding-top: 3px; color: var(--muted); font-size: 11px; text-align: center; }
+.usage-chart-detail { margin-top: 8px; }
+.usage-models { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.usage-models caption { text-align: left; font-weight: 600; padding-bottom: 5px; }
+.usage-models th, .usage-models td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.usage-models thead th { color: var(--muted); font-weight: 500; }
+.usage-models th:first-child { text-align: left; padding-left: 0; }
+.usage-models tbody th { font-weight: 500; }
 .usage-quota { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
 .qrow { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .qlabel { width: 56px; color: var(--muted); flex: none; }

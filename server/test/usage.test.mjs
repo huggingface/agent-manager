@@ -5,6 +5,8 @@ import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'am-usage-'));
 const CALLS = path.join(TMP, 'calls.txt');
 const BIN = path.join(TMP, 'ccusage');
+const AGY = path.join(TMP, 'agy');
+const AGY_CALLS = path.join(TMP, 'agy-calls.txt');
 const LOCAL = path.join(TMP, 'local');
 const HERMES = path.join(LOCAL, 'hermes');
 const OPENCLAW = path.join(LOCAL, 'openclaw');
@@ -17,15 +19,74 @@ const payload = JSON.stringify({
   daily: [{ date: today, totalTokens: 12345, totalCost: 0.4567 }],
   totals: { totalTokens: 12345, totalCost: 0.4567 },
 });
+const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+const pricedModel = 'fixture-model';
+const pricedToday = { inputTokens: 1000, cacheReadTokens: 11000, cacheCreationTokens: 45, outputTokens: 300 };
+const pricedYesterday = { inputTokens: 200, cacheReadTokens: 1700, outputTokens: 100 };
+const pricedPayload = JSON.stringify({
+  daily: [
+    {
+      date: today, ...pricedToday, totalTokens: 12345, totalCost: 0.375,
+      modelBreakdowns: [{ modelName: pricedModel, ...pricedToday, cost: 0.375 }],
+    },
+    {
+      date: yesterday, ...pricedYesterday, totalTokens: 2000, totalCost: 0.125,
+      modelBreakdowns: [{ modelName: pricedModel, ...pricedYesterday, cost: 0.125 }],
+    },
+  ],
+  totals: { totalTokens: 14345, totalCost: 0.5 },
+});
+const lastWeek = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+const codexToday = { inputTokens: 100, cacheReadTokens: 900, outputTokens: 50, reasoningOutputTokens: 10, totalTokens: 1050 };
+const codexYesterday = { inputTokens: 300, cachedInputTokens: 240, outputTokens: 20, totalTokens: 320 };
+const codexPayload = JSON.stringify({
+  daily: [
+    { date: today, costUSD: 0.25, ...codexToday, models: { 'gpt-6.1-sol': codexToday } },
+    { date: yesterday, costUSD: 0.125, ...codexYesterday, models: { 'gpt-6.1-sol': codexYesterday } },
+    { date: lastWeek, costUSD: 0.5, inputTokens: 8, totalTokens: 8, models: { 'gpt-5': { inputTokens: 8 } } },
+  ],
+  totals: { totalTokens: 1378, costUSD: 0.875 },
+});
 const agyPayload = JSON.stringify({
-  daily: [{ date: today, totalTokens: 12345, totalCost: 0.4567 }],
+  daily: [{
+    date: today, totalTokens: 12345, totalCost: 0.4567,
+    inputTokens: 870, outputTokens: 2375, cacheReadTokens: 9000, cacheCreationTokens: 100, cacheCreation1hTokens: 40,
+    modelBreakdowns: [
+      { modelName: 'claude-sonnet-4-6', inputTokens: 700, outputTokens: 2000, cacheReadTokens: 9000, cacheCreationTokens: 100, cacheCreation1hTokens: 40, cost: 0.4567 },
+      { modelName: 'model_placeholder_m427', inputTokens: 170, outputTokens: 375, cost: 0, missingPricing: true },
+    ],
+  }],
   totals: { totalTokens: 12345, totalCost: 0.4567, unpricedModels: ['model_placeholder_m427', 'model_placeholder_m467'] },
 });
 fs.writeFileSync(
   BIN,
-  `#!/bin/sh\nprintf '%s\\t' "$HOME" >> ${JSON.stringify(CALLS)}\nprintf '%s\\t' "$@" >> ${JSON.stringify(CALLS)}\nprintf '\\n' >> ${JSON.stringify(CALLS)}\nif [ "$1" = "antigravity" ]; then\n  printf '%s' '${agyPayload}'\nelse\n  printf '%s' '${payload}'\nfi\n`,
+  `#!/bin/sh\nprintf '%s\\t' "$HOME" >> ${JSON.stringify(CALLS)}\nprintf '%s\\t' "$@" >> ${JSON.stringify(CALLS)}\nprintf '\\n' >> ${JSON.stringify(CALLS)}\nif [ "$1" = "antigravity" ]; then\n  printf '%s' '${agyPayload}'\nelif [ "$1" = "codex" ]; then\n  printf '%s' '${codexPayload}'\nelif [ "$AM_USAGE_TEST_TOTALS_ONLY" = "1" ]; then\n  printf '%s' '${payload}'\nelse\n  printf '%s' '${pricedPayload}'\nfi\n`,
 );
 fs.chmodSync(BIN, 0o755);
+const reset = '2026-12-03T00:00:00Z';
+const quotaPayload = JSON.stringify({
+  status: 'SUCCESS',
+  command: {
+    name: 'usage',
+    data: {
+      groups: [{
+        name: 'Model quota',
+        description: 'description from agy',
+        buckets: [
+          { id: 'gemini', name: 'Gemini', remaining_fraction: 0.75, reset_time: reset, ignored: 'unused' },
+          { id: 'claude', name: 'Claude', remaining_fraction: 0, reset_time: 'unavailable' },
+          { id: 'invalid', name: 'Invalid', remaining_fraction: 1.5 },
+        ],
+      }, { name: 'Empty', buckets: [] }],
+    },
+  },
+});
+fs.writeFileSync(
+  AGY,
+  `#!/bin/sh\nprintf '%s\n' "$*" >> ${JSON.stringify(AGY_CALLS)}\n[ "$AM_USAGE_TEST_AGY_FAIL" = 1 ] && exit 1\nprintf '%s' '${quotaPayload}'\n`,
+  { mode: 0o755 },
+);
+delete process.env.GEMINI_API_KEY;
 process.env.PATH = TMP;
 process.env.AM_LOCAL = LOCAL;
 process.env.OPENCLAW_STATE_DIR = OPENCLAW;
@@ -71,7 +132,7 @@ try {
   check('Antigravity single-provider query returns only antigravity',
     Object.keys(antigravityRes.providers).join(',') === 'antigravity');
   check('unfiltered buildUsage includes antigravity alongside other providers',
-    allRes.providers.antigravity?.tokensToday === 12345 && allRes.providers.antigravity?.quota === null);
+    allRes.providers.antigravity?.tokensToday === 12345 && allRes.providers.antigravity?.quota?.groups.length === 1);
   check('OpenCode uses its ccusage provider command', opencodeCall[2] === 'daily');
   check('Hermes uses its ccusage provider command', hermesCall[2] === 'daily');
   check('OpenClaw uses its ccusage provider command', openclawCall[2] === 'daily');
@@ -84,11 +145,79 @@ try {
   const clawPath = openclawCall.indexOf('--open-claw-path');
   check('OpenClaw receives its explicit local state path', clawPath >= 0 && openclawCall[clawPath + 1] === OPENCLAW);
 
-  for (const [name, got] of [['Antigravity', antigravity], ['OpenCode', opencode], ['Hermes', hermes], ['OpenClaw', openclaw], ['pi', pi]]) {
-    check(`${name} exposes today/week tokens`, got.tokensToday === 12345 && got.tokensWeek === 12345);
-    check(`${name} exposes today/week estimated cost`, got.costToday === 0.4567 && got.costWeek === 0.4567);
-    check(`${name} does not invent a subscription quota`, got.quota === null);
+  check('Antigravity exposes today/week totals alongside subscription quota',
+    antigravity.tokensToday === 12345 && antigravity.tokensWeek === 12345 &&
+    antigravity.costToday === 0.4567 && antigravity.costWeek === 0.4567);
+  check('Antigravity reuses one quota query across usage reads',
+    fs.readFileSync(AGY_CALLS, 'utf8').trim() === 'usage --json');
+  check('Antigravity exposes safe quota fields, reset time, and exhausted buckets',
+    JSON.stringify(antigravity.quota.groups) === JSON.stringify([{
+      name: 'Model quota',
+      buckets: [
+        { id: 'gemini', name: 'Gemini', remainingFraction: 0.75, resetsAt: Date.parse(reset) / 1000 },
+        { id: 'claude', name: 'Claude', remainingFraction: 0 },
+      ],
+    }]));
+  process.env.GEMINI_API_KEY = 'test-key';
+  const keyed = (await buildUsage(false, 'antigravity')).providers.antigravity;
+  delete process.env.GEMINI_API_KEY;
+  check('Antigravity API-key mode omits subscription quota without querying agy',
+    keyed.quota === null && fs.readFileSync(AGY_CALLS, 'utf8').trim() === 'usage --json');
+  process.env.AM_USAGE_TEST_AGY_FAIL = '1';
+  const { buildUsage: buildWithFailingQuota } = await import('../src/usage.js?agy-fail');
+  const unavailable = (await buildWithFailingQuota(false, 'antigravity')).providers.antigravity;
+  delete process.env.AM_USAGE_TEST_AGY_FAIL;
+  check('Antigravity quota failures preserve log-based usage and cost',
+    unavailable.quota === null && unavailable.costWeek === 0.4567);
+
+  for (const [name, got] of [
+    ['Claude Code', allRes.providers.claude], ['OpenCode', opencode],
+    ['Hermes', hermes], ['OpenClaw', openclaw], ['pi', pi],
+  ]) {
+    check(`${name} exposes today/week tokens and costs`,
+      got.tokensToday === 12345 && got.tokensWeek === 14345 && got.costToday === 0.375 && got.costWeek === 0.5);
+    check(`${name} sums model costs and cache reads for the selected period`,
+      got.breakdownToday.models[0].costUSD === 0.375 &&
+      got.breakdownWeek.models.length === 1 && got.breakdownWeek.models[0].name === pricedModel &&
+      got.breakdownWeek.models[0].costUSD === 0.5 && got.breakdownWeek.models[0].cacheReadTokens === 12700);
   }
+  check('providers without subscription quota report it as unavailable',
+    [opencode, hermes, openclaw, pi].every((provider) => provider.quota === null));
+  const codex = allRes.providers.codex;
+  const month = (await buildUsage(false, 'codex', 30)).providers.codex;
+  const monthArgs = fs.readFileSync(CALLS, 'utf8').trim().split('\n').at(-1).split('\t');
+  const monthStart = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10).replace(/-/g, '');
+  check('30-day history uses a separate scan and the 30-day cutoff',
+    monthArgs[1] === 'codex' && monthArgs[monthArgs.indexOf('--since') + 1] === monthStart);
+  check('Daily history normalizes dated cost and keeps weekly cards independent of range',
+    JSON.stringify(codex.daily) === JSON.stringify([
+      { date: yesterday, tokens: 320, costUSD: 0.125 },
+      { date: today, tokens: 1050, costUSD: 0.25 },
+    ]) && month.daily[0].date === lastWeek && month.daily[0].costUSD === 0.5 &&
+    month.costWeek === codex.costWeek && month.tokensWeek === codex.tokensWeek);
+  check('Codex uses costUSD for today, week and report total',
+    codex.costToday === 0.25 && codex.costWeek === 0.375 && codex.totalCost === 0.875);
+  check('Codex limits the token breakdown to the shown period',
+    codex.tokensToday === 1050 && codex.tokensWeek === 1370 && codex.breakdownToday.cacheReadTokens === 900 &&
+    codex.breakdownWeek.inputTokens === 160 && codex.breakdownWeek.cacheReadTokens === 1140 &&
+    codex.breakdownWeek.outputTokens === 70 && codex.breakdownWeek.reasoningOutputTokens === 10);
+  check('Codex aggregates the legacy and current model maps without inventing per-model prices',
+    codex.breakdownWeek.models.length === 1 &&
+    codex.breakdownWeek.models[0].name === 'gpt-6.1-sol' &&
+    codex.breakdownWeek.models[0].cacheReadTokens === 1140 &&
+    codex.breakdownWeek.models[0].costUSD === undefined);
+  check('Antigravity reports model costs, cache writes, and missing pricing',
+    antigravity.breakdownWeek.cacheCreation1hTokens === 40 &&
+    antigravity.breakdownWeek.models[0].costUSD === 0.4567 &&
+    antigravity.breakdownWeek.models[0].cacheCreationTokens === 100 &&
+    antigravity.breakdownWeek.models[1].costUSD === 0 &&
+    antigravity.breakdownWeek.models[1].missingPricing === true);
+  process.env.AM_USAGE_TEST_TOTALS_ONLY = '1';
+  const { buildUsage: buildTotalsOnly } = await import('../src/usage.js?totals-only');
+  const totalsOnly = (await buildTotalsOnly(false, 'opencode')).providers.opencode;
+  delete process.env.AM_USAGE_TEST_TOTALS_ONLY;
+  check('a provider with only totals omits detailed breakdowns',
+    totalsOnly.breakdownToday === undefined && totalsOnly.breakdownWeek === undefined);
   check('Antigravity preserves unpricedModels from ccusage totals',
     JSON.stringify(antigravity.unpricedModels) === JSON.stringify(['model_placeholder_m427', 'model_placeholder_m467']));
   check('providers without unpricedModels default to an empty array',
@@ -109,6 +238,9 @@ try {
   };
   check('/api/usage validator accepts provider=antigravity', runValidate({ provider: 'antigravity' }) === null);
   check('/api/usage validator rejects unknown provider', runValidate({ provider: 'unknown' })?.statusCode === 400);
+  check('/api/usage validator accepts only the chart ranges',
+    runValidate({ days: '7' }) === null && runValidate({ days: '30' }) === null &&
+    runValidate({ days: '365' })?.statusCode === 400);
 
   // The deployment's actual layout: entrypoint.sh points $HOME/.hermes at the
   // live local directory, so ccusage's own discovery already works and the shim
