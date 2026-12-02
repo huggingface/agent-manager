@@ -673,7 +673,9 @@ api.post('/api/clis/update', (req, res) => {
   res.json(cliUpdateView());
 });
 
-api.get('/api/usage', async (req, res) => res.json(await buildUsage(req.query.debug === '1', req.query.provider || null)));
+api.get('/api/usage', async (req, res) => res.json(await buildUsage(
+  req.query.debug === '1', req.query.provider || null, req.query.days === '30' ? 30 : 7,
+)));
 
 // Newest first. The JSONL source lives under DATA_DIR; this bounded API is the
 // stable way for the operator or an agent to reconstruct manager operations.

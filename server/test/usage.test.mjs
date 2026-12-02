@@ -184,6 +184,17 @@ try {
   check('providers without subscription quota report it as unavailable',
     [opencode, hermes, openclaw, pi].every((provider) => provider.quota === null));
   const codex = allRes.providers.codex;
+  const month = (await buildUsage(false, 'codex', 30)).providers.codex;
+  const monthArgs = fs.readFileSync(CALLS, 'utf8').trim().split('\n').at(-1).split('\t');
+  const monthStart = new Date(Date.now() - 29 * 864e5).toISOString().slice(0, 10).replace(/-/g, '');
+  check('30-day history uses a separate scan and the 30-day cutoff',
+    monthArgs[1] === 'codex' && monthArgs[monthArgs.indexOf('--since') + 1] === monthStart);
+  check('Daily history normalizes dated cost and keeps weekly cards independent of range',
+    JSON.stringify(codex.daily) === JSON.stringify([
+      { date: yesterday, tokens: 320, costUSD: 0.125 },
+      { date: today, tokens: 1050, costUSD: 0.25 },
+    ]) && month.daily[0].date === lastWeek && month.daily[0].costUSD === 0.5 &&
+    month.costWeek === codex.costWeek && month.tokensWeek === codex.tokensWeek);
   check('Codex uses costUSD for today, week and report total',
     codex.costToday === 0.25 && codex.costWeek === 0.375 && codex.totalCost === 0.875);
   check('Codex limits the token breakdown to the shown period',
@@ -227,6 +238,9 @@ try {
   };
   check('/api/usage validator accepts provider=antigravity', runValidate({ provider: 'antigravity' }) === null);
   check('/api/usage validator rejects unknown provider', runValidate({ provider: 'unknown' })?.statusCode === 400);
+  check('/api/usage validator accepts only the chart ranges',
+    runValidate({ days: '7' }) === null && runValidate({ days: '30' }) === null &&
+    runValidate({ days: '365' })?.statusCode === 400);
 
   // The deployment's actual layout: entrypoint.sh points $HOME/.hermes at the
   // live local directory, so ccusage's own discovery already works and the shim

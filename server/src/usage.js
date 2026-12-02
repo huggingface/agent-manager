@@ -98,10 +98,13 @@ function sinceArg(days = 9) {
 // --single-thread caps peak memory (parallel loading of a multi-hundred-MB
 // transcript could make the whole container unresponsive), and --offline skips
 // the model-pricing network fetch (a real source of multi-second hangs).
-function providerUsage(prov) {
-  return cached(`u:${prov}`, async () => {
+function providerUsage(prov, days = 7) {
+  return cached(`u:${prov}:${days}`, async () => {
     const env = prov === 'claude' ? claudeEnv() : prov === 'hermes' ? hermesEnv() : process.env;
-    const args = [prov, 'daily', '--json', '--offline', '--single-thread', '--since', sinceArg()];
+    const args = [
+      prov, 'daily', '--json', '--offline', '--single-thread',
+      '--timezone', 'UTC', '--since', sinceArg(days === 30 ? 29 : 9),
+    ];
     // OpenClaw also lives on local disk, under an explicit state root rather
     // than ccusage's ~/.openclaw default. Unlike Hermes, ccusage has a path flag.
     if (prov === 'openclaw' && process.env.OPENCLAW_STATE_DIR) {
@@ -121,6 +124,8 @@ function providerUsage(prov) {
     const now = Date.now();
     const today = new Date(now).toISOString().slice(0, 10);
     const weekCut = new Date(now - 6 * 864e5).toISOString().slice(0, 10);
+    const firstDay = new Date(now - (days - 1) * 864e5).toISOString().slice(0, 10);
+    const history = new Map();
     const todayRows = [], weekRows = [];
     let summedCost = 0;
     for (const row of rows) {
@@ -130,6 +135,11 @@ function providerUsage(prov) {
       summedCost += costOf(row) ?? 0;
       if (date === today) todayRows.push(row);
       if (date >= weekCut && date <= today) weekRows.push(row);
+      if (date >= firstDay && date <= today) {
+        const day = history.get(date) ?? { date, tokens: 0, costUSD: 0 };
+        addUsage(day, { tokens: row.totalTokens, costUSD: costOf(row) });
+        history.set(date, day);
+      }
     }
     const todayUsage = summarizePeriod(todayRows);
     const weekUsage = summarizePeriod(weekRows);
@@ -139,6 +149,7 @@ function providerUsage(prov) {
       tokensWeek: weekUsage.totalTokens,
       costWeek: weekUsage.costUSD,
       totalCost: costOf(data.totals) ?? summedCost,
+      daily: [...history.values()].sort((a, b) => a.date.localeCompare(b.date)),
       breakdownToday: todayUsage.breakdown,
       breakdownWeek: weekUsage.breakdown,
       unpricedModels: Array.isArray(data.totals?.unpricedModels) ? data.totals.unpricedModels : [],
@@ -347,7 +358,7 @@ function countJsonl(dir, depth = 0) {
   return n;
 }
 
-async function debugInfo() {
+async function debugInfo(days) {
   const home = process.env.HOME || '';
   let ccusage = null;
   try { ccusage = (await execFile('ccusage', ['--version'], { encoding: 'utf8', timeout: 10_000 })).stdout.trim(); } catch (e) { ccusage = `MISSING (${e.code || e.message})`; }
@@ -357,7 +368,7 @@ async function debugInfo() {
       const proj = path.join(d, 'projects');
       return { dir: d, projectsExists: fs.existsSync(proj), jsonl: fs.existsSync(proj) ? countJsonl(proj) : 0 };
     });
-  const raw = async (prov) => { const u = await providerUsage(prov); return u ? { tokensWeek: u.tokensWeek, costWeek: u.costWeek } : null; };
+  const raw = async (prov) => { const u = await providerUsage(prov, days); return u ? { tokensWeek: u.tokensWeek, costWeek: u.costWeek } : null; };
   return {
     env: { HOME: home, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR || null, CODEX_HOME: process.env.CODEX_HOME || null },
     ccusage,
@@ -375,23 +386,23 @@ async function debugInfo() {
   };
 }
 
-export function buildUsage(debug = false, only = null) {
-  return tracked(PHASE.buildUsage, () => buildUsageImpl(debug, only));
+export function buildUsage(debug = false, only = null, days = 7) {
+  return tracked(PHASE.buildUsage, () => buildUsageImpl(debug, only, days));
 }
 
-async function buildUsageImpl(debug = false, only = null) {
+async function buildUsageImpl(debug, only, days) {
   // `only` narrows to one provider so the Usage page can fetch each in
   // parallel and render whichever answers first — one slow/hung provider
   // (ccusage has a 20s timeout) no longer blocks the rest.
   const wants = (p) => !only || only === p;
   const [uClaude, uCodex, uAntigravity, uOpencode, uPi, uHermes, uOpenclaw, qClaude, qCodex, qAntigravity] = await Promise.all([
-    wants('claude') ? providerUsage('claude') : null,
-    wants('codex') ? providerUsage('codex') : null,
-    wants('antigravity') ? providerUsage('antigravity') : null,
-    wants('opencode') ? providerUsage('opencode') : null,
-    wants('pi') ? providerUsage('pi') : null,
-    wants('hermes') ? providerUsage('hermes') : null,
-    wants('openclaw') ? providerUsage('openclaw') : null,
+    wants('claude') ? providerUsage('claude', days) : null,
+    wants('codex') ? providerUsage('codex', days) : null,
+    wants('antigravity') ? providerUsage('antigravity', days) : null,
+    wants('opencode') ? providerUsage('opencode', days) : null,
+    wants('pi') ? providerUsage('pi', days) : null,
+    wants('hermes') ? providerUsage('hermes', days) : null,
+    wants('openclaw') ? providerUsage('openclaw', days) : null,
     wants('claude') ? claudeQuota() : null,
     wants('codex') ? codexQuota() : null,
     wants('antigravity') ? antigravityQuota() : null,
@@ -408,6 +419,6 @@ async function buildUsageImpl(debug = false, only = null) {
   if (wants('hermes')) providers.hermes = { ...(uHermes || {}), quota: null };
   if (wants('openclaw')) providers.openclaw = { ...(uOpenclaw || {}), quota: null };
   const out = { providers, generatedAt: new Date().toISOString() };
-  if (debug) out._debug = await debugInfo();
+  if (debug) out._debug = await debugInfo(days);
   return out;
 }

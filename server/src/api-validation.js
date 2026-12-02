@@ -67,6 +67,7 @@ export function createValidator({ cliExists, sessionExists, groupExists }) {
     if (route === '/api/usage') {
       optional(q, 'provider', oneOf, ['', 'claude', 'codex', 'antigravity', 'opencode', 'pi', 'hermes', 'openclaw']);
       optional(q, 'debug', oneOf, ['0', '1']);
+      optional(q, 'days', oneOf, ['7', '30']);
     }
     if (route.endsWith('/tail')) queryNumber('lines', 1); // existing clients request >2000; capture still clamps
     if (route.endsWith('/wait')) {

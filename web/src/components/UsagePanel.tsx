@@ -9,6 +9,7 @@ import {
   type TraceSortKey,
 } from '../lib/usageTraces';
 import Logo from './Logo';
+import UsageOverview, { fmtCost, fmtTok } from './UsageOverview';
 
 const PROVS = [
   { id: 'claude', label: 'Claude Code', color: '#d97757' },
@@ -31,9 +32,6 @@ const TRACE_COLUMNS: { key: TraceSortKey; label: string }[] = [
   { key: 'lastTs', label: 'last active' },
 ];
 
-const fmtTok = (n = 0) =>
-  n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n);
-const fmtCost = (n: number) => `$${n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3)}`;
 const resetStr = (s?: number) => {
   if (!s) return '';
   const mins = Math.round((s * 1000 - Date.now()) / 60000);
@@ -207,6 +205,7 @@ export default function UsagePanel() {
 
   return (
     <div className="usage">
+      <UsageOverview providers={PROVS} current={prov} />
       {PROVS.map((p) => {
         const d = prov[p.id];
         const q = d?.quota;
