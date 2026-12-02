@@ -18,6 +18,22 @@ const payload = JSON.stringify({
   totals: { totalTokens: 12345, totalCost: 0.4567 },
 });
 const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+const pricedModel = 'fixture-model';
+const pricedToday = { inputTokens: 1000, cacheReadTokens: 11000, cacheCreationTokens: 45, outputTokens: 300 };
+const pricedYesterday = { inputTokens: 200, cacheReadTokens: 1700, outputTokens: 100 };
+const pricedPayload = JSON.stringify({
+  daily: [
+    {
+      date: today, ...pricedToday, totalTokens: 12345, totalCost: 0.375,
+      modelBreakdowns: [{ modelName: pricedModel, ...pricedToday, cost: 0.375 }],
+    },
+    {
+      date: yesterday, ...pricedYesterday, totalTokens: 2000, totalCost: 0.125,
+      modelBreakdowns: [{ modelName: pricedModel, ...pricedYesterday, cost: 0.125 }],
+    },
+  ],
+  totals: { totalTokens: 14345, totalCost: 0.5 },
+});
 const lastWeek = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
 const codexToday = { inputTokens: 100, cacheReadTokens: 900, outputTokens: 50, reasoningOutputTokens: 10, totalTokens: 1050 };
 const codexYesterday = { inputTokens: 300, cachedInputTokens: 240, outputTokens: 20, totalTokens: 320 };
@@ -42,7 +58,7 @@ const agyPayload = JSON.stringify({
 });
 fs.writeFileSync(
   BIN,
-  `#!/bin/sh\nprintf '%s\\t' "$HOME" >> ${JSON.stringify(CALLS)}\nprintf '%s\\t' "$@" >> ${JSON.stringify(CALLS)}\nprintf '\\n' >> ${JSON.stringify(CALLS)}\nif [ "$1" = "antigravity" ]; then\n  printf '%s' '${agyPayload}'\nelif [ "$1" = "codex" ]; then\n  printf '%s' '${codexPayload}'\nelse\n  printf '%s' '${payload}'\nfi\n`,
+  `#!/bin/sh\nprintf '%s\\t' "$HOME" >> ${JSON.stringify(CALLS)}\nprintf '%s\\t' "$@" >> ${JSON.stringify(CALLS)}\nprintf '\\n' >> ${JSON.stringify(CALLS)}\nif [ "$1" = "antigravity" ]; then\n  printf '%s' '${agyPayload}'\nelif [ "$1" = "codex" ]; then\n  printf '%s' '${codexPayload}'\nelif [ "$AM_USAGE_TEST_TOTALS_ONLY" = "1" ]; then\n  printf '%s' '${payload}'\nelse\n  printf '%s' '${pricedPayload}'\nfi\n`,
 );
 fs.chmodSync(BIN, 0o755);
 process.env.PATH = TMP;
@@ -103,11 +119,22 @@ try {
   const clawPath = openclawCall.indexOf('--open-claw-path');
   check('OpenClaw receives its explicit local state path', clawPath >= 0 && openclawCall[clawPath + 1] === OPENCLAW);
 
-  for (const [name, got] of [['Antigravity', antigravity], ['OpenCode', opencode], ['Hermes', hermes], ['OpenClaw', openclaw], ['pi', pi]]) {
-    check(`${name} exposes today/week tokens`, got.tokensToday === 12345 && got.tokensWeek === 12345);
-    check(`${name} exposes today/week estimated cost`, got.costToday === 0.4567 && got.costWeek === 0.4567);
-    check(`${name} does not invent a subscription quota`, got.quota === null);
+  check('Antigravity exposes today/week totals and an unavailable quota',
+    antigravity.tokensToday === 12345 && antigravity.tokensWeek === 12345 &&
+    antigravity.costToday === 0.4567 && antigravity.costWeek === 0.4567 && antigravity.quota === null);
+  for (const [name, got] of [
+    ['Claude Code', allRes.providers.claude], ['OpenCode', opencode],
+    ['Hermes', hermes], ['OpenClaw', openclaw], ['pi', pi],
+  ]) {
+    check(`${name} exposes today/week tokens and costs`,
+      got.tokensToday === 12345 && got.tokensWeek === 14345 && got.costToday === 0.375 && got.costWeek === 0.5);
+    check(`${name} sums model costs and cache reads for the selected period`,
+      got.breakdownToday.models[0].costUSD === 0.375 &&
+      got.breakdownWeek.models.length === 1 && got.breakdownWeek.models[0].name === pricedModel &&
+      got.breakdownWeek.models[0].costUSD === 0.5 && got.breakdownWeek.models[0].cacheReadTokens === 12700);
   }
+  check('providers without subscription quota report it as unavailable',
+    [opencode, hermes, openclaw, pi].every((provider) => provider.quota === null));
   const codex = allRes.providers.codex;
   check('Codex uses costUSD for today, week and report total',
     codex.costToday === 0.25 && codex.costWeek === 0.375 && codex.totalCost === 0.875);
@@ -126,8 +153,12 @@ try {
     antigravity.breakdownWeek.models[0].cacheCreationTokens === 100 &&
     antigravity.breakdownWeek.models[1].costUSD === 0 &&
     antigravity.breakdownWeek.models[1].missingPricing === true);
+  process.env.AM_USAGE_TEST_TOTALS_ONLY = '1';
+  const { buildUsage: buildTotalsOnly } = await import('../src/usage.js?totals-only');
+  const totalsOnly = (await buildTotalsOnly(false, 'opencode')).providers.opencode;
+  delete process.env.AM_USAGE_TEST_TOTALS_ONLY;
   check('a provider with only totals omits detailed breakdowns',
-    opencode.breakdownToday === undefined && opencode.breakdownWeek === undefined);
+    totalsOnly.breakdownToday === undefined && totalsOnly.breakdownWeek === undefined);
   check('Antigravity preserves unpricedModels from ccusage totals',
     JSON.stringify(antigravity.unpricedModels) === JSON.stringify(['model_placeholder_m427', 'model_placeholder_m467']));
   check('providers without unpricedModels default to an empty array',
