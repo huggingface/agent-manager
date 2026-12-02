@@ -415,8 +415,25 @@ export const saveSecrets = (notes: Record<string, string>, base: string | null):
   settingsWrite('/api/secrets', { notes }, base);
 
 export interface QuotaWindow { usedPercent?: number; resetsAt?: number; windowMinutes?: number; }
+export interface UsageTokenBreakdown {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+  cacheCreation1hTokens?: number;
+  reasoningOutputTokens?: number;
+}
+export interface ModelUsageBreakdown extends UsageTokenBreakdown {
+  name: string;
+  costUSD?: number;
+  missingPricing?: boolean;
+}
+export interface PeriodUsageBreakdown extends UsageTokenBreakdown {
+  models: ModelUsageBreakdown[];
+}
 export interface ProviderUsage {
   tokensToday?: number; costToday?: number; tokensWeek?: number; costWeek?: number; totalCost?: number;
+  breakdownToday?: PeriodUsageBreakdown; breakdownWeek?: PeriodUsageBreakdown;
   unpricedModels?: string[];
   quota?: { fiveHour?: QuotaWindow; weekly?: QuotaWindow; opus?: QuotaWindow; updatedAt?: number; source?: 'live' | 'snapshot' } | null;
 }

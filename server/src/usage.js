@@ -117,24 +117,89 @@ function providerUsage(prov) {
     } catch { return null; }
     let data;
     try { data = JSON.parse(out); } catch { return null; }
-    const arr = Array.isArray(data.daily) ? data.daily : [];
-    const today = new Date().toISOString().slice(0, 10);
-    const weekCut = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
-    let tT = 0, cT = 0, tW = 0, cW = 0;
-    for (const e of arr) {
-      const d = dateOf(e);
-      if (!d) continue;
-      const tok = e.totalTokens || 0;
-      const cost = e.totalCost || 0;
-      if (d === today) { tT += tok; cT += cost; }
-      if (d >= weekCut) { tW += tok; cW += cost; }
+    const rows = Array.isArray(data.daily) ? data.daily : [];
+    const now = Date.now();
+    const today = new Date(now).toISOString().slice(0, 10);
+    const weekCut = new Date(now - 6 * 864e5).toISOString().slice(0, 10);
+    const todayRows = [], weekRows = [];
+    let summedCost = 0;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
+      const date = dateOf(row);
+      if (!date) continue;
+      summedCost += costOf(row) ?? 0;
+      if (date === today) todayRows.push(row);
+      if (date >= weekCut && date <= today) weekRows.push(row);
     }
+    const todayUsage = summarizePeriod(todayRows);
+    const weekUsage = summarizePeriod(weekRows);
     return {
-      tokensToday: tT, costToday: cT, tokensWeek: tW, costWeek: cW,
-      totalCost: (data.totals && data.totals.totalCost) || 0,
+      tokensToday: todayUsage.totalTokens,
+      costToday: todayUsage.costUSD,
+      tokensWeek: weekUsage.totalTokens,
+      costWeek: weekUsage.costUSD,
+      totalCost: costOf(data.totals) ?? summedCost,
+      breakdownToday: todayUsage.breakdown,
+      breakdownWeek: weekUsage.breakdown,
       unpricedModels: Array.isArray(data.totals?.unpricedModels) ? data.totals.unpricedModels : [],
     };
   });
+}
+
+function costOf(value) {
+  return [value?.totalCost, value?.costUSD, value?.cost].find(Number.isFinite);
+}
+
+function usageTokens(row) {
+  // Older Codex reports include cache hits in inputTokens and call them
+  // cachedInputTokens. The current cacheReadTokens schema reports them separately.
+  const legacyCache = !Number.isFinite(row.cacheReadTokens) && Number.isFinite(row.cachedInputTokens);
+  const input = Number.isFinite(row.inputTokens) && legacyCache
+    ? Math.max(0, row.inputTokens - row.cachedInputTokens)
+    : row.inputTokens;
+  return {
+    inputTokens: input,
+    outputTokens: row.outputTokens,
+    cacheReadTokens: legacyCache ? row.cachedInputTokens : row.cacheReadTokens,
+    cacheCreationTokens: row.cacheCreationTokens,
+    cacheCreation1hTokens: row.cacheCreation1hTokens,
+    reasoningOutputTokens: row.reasoningOutputTokens,
+  };
+}
+
+function addUsage(totals, values) {
+  for (const [field, value] of Object.entries(values)) {
+    if (Number.isFinite(value)) totals[field] = (totals[field] ?? 0) + value;
+  }
+}
+
+function summarizePeriod(rows) {
+  const totals = { totalTokens: 0, costUSD: 0 };
+  const tokens = {};
+  const models = new Map();
+  for (const row of rows) {
+    addUsage(totals, { totalTokens: row.totalTokens, costUSD: costOf(row) });
+    addUsage(tokens, usageTokens(row));
+    // Focused Codex output uses a keyed map. Other providers return modelBreakdowns.
+    const breakdowns = Array.isArray(row.modelBreakdowns)
+      ? row.modelBreakdowns.map((model) => [model?.modelName, model])
+      : Object.entries(row.models ?? {});
+    for (const [name, model] of breakdowns) {
+      if (typeof name !== 'string' || !name || !model || typeof model !== 'object') continue;
+      const total = models.get(name) ?? { name };
+      addUsage(total, { ...usageTokens(model), costUSD: costOf(model) });
+      if (model.missingPricing) total.missingPricing = true;
+      models.set(name, total);
+    }
+  }
+  const modelRows = [...models.values()].sort((a, b) => tokenTotal(b) - tokenTotal(a) || a.name.localeCompare(b.name));
+  const breakdown = Object.keys(tokens).length || modelRows.length ? { ...tokens, models: modelRows } : undefined;
+  return { ...totals, breakdown };
+}
+
+function tokenTotal(usage) {
+  return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) +
+    (usage.cacheReadTokens ?? 0) + (usage.cacheCreationTokens ?? 0);
 }
 
 function findRateLimits(obj) {

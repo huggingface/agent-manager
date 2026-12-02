@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as api from '../api';
-import type { ProviderUsage, QuotaWindow, Traces, TraceStats } from '../api';
+import type { PeriodUsageBreakdown, ProviderUsage, QuotaWindow, Traces, TraceStats, UsageTokenBreakdown } from '../api';
 import {
   DEFAULT_TRACE_SORT,
   firstTraceSortDirection,
@@ -60,6 +60,56 @@ function Bar({ label, q }: { label: string; q?: QuotaWindow }) {
       <span className="qlabel">{label}</span>
       <div className="qbar"><div className="qfill" style={{ width: `${pct}%` }} /></div>
       <span className="qpct">{pct}%<span className="s-muted"> {resetStr(q.resetsAt)}</span></span>
+    </div>
+  );
+}
+
+const TOKEN_COLUMNS: { key: keyof UsageTokenBreakdown; label: string; title?: string }[] = [
+  { key: 'inputTokens', label: 'Uncached input' },
+  { key: 'cacheReadTokens', label: 'Cache read' },
+  { key: 'cacheCreationTokens', label: 'Cache write' },
+  { key: 'cacheCreation1hTokens', label: '1h writes', title: 'Cache writes with a one-hour TTL' },
+  { key: 'outputTokens', label: 'Output' },
+  { key: 'reasoningOutputTokens', label: 'Reasoning', title: 'Reasoning tokens included in output' },
+];
+
+function PeriodBreakdown({ label, period, costUSD }: {
+  label: string; period: PeriodUsageBreakdown; costUSD?: number;
+}) {
+  const columns = TOKEN_COLUMNS.filter(({ key }) =>
+    period[key] != null || period.models.some((model) => model[key] != null));
+  const hasModelCosts = period.models.some((model) => model.costUSD != null);
+  const missingPricing = period.models.some((model) => model.missingPricing);
+  if (!columns.length && !hasModelCosts) return null;
+
+  return (
+    <div className="table-scroll">
+      <table className="usage-models">
+        <caption>{label}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Model</th>
+            {columns.map(({ key, label, title }) => <th key={key} scope="col" title={title}>{label}</th>)}
+            {hasModelCosts && <th scope="col">Est. cost</th>}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Total</th>
+            {columns.map(({ key }) => <td key={key}>{period[key] == null ? '—' : fmtTok(period[key])}</td>)}
+            {hasModelCosts && <td>{costUSD == null ? '—' : fmtCost(costUSD) + (missingPricing ? '+' : '')}</td>}
+          </tr>
+          {period.models.map((model) => (
+            <tr key={model.name}>
+              <th scope="row">{model.name}</th>
+              {columns.map(({ key }) => <td key={key}>{model[key] == null ? '—' : fmtTok(model[key])}</td>)}
+              {hasModelCosts && <td title={model.missingPricing ? 'Some pricing is missing' : undefined}>
+                {model.costUSD == null ? '—' : fmtCost(model.costUSD) + (model.missingPricing ? '+' : '')}
+              </td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -182,6 +232,13 @@ export default function UsagePanel() {
                   <div className="s-help">
                     Estimated cost is a lower bound — missing pricing for {unpriced.join(', ')}.
                   </div>
+                )}
+                {(d.breakdownToday || d.breakdownWeek) && (
+                  <details className="usage-breakdown">
+                    <summary>Token and model breakdown</summary>
+                    {d.breakdownToday && <PeriodBreakdown label="Today" period={d.breakdownToday} costUSD={d.costToday} />}
+                    {d.breakdownWeek && <PeriodBreakdown label="This week" period={d.breakdownWeek} costUSD={d.costWeek} />}
+                  </details>
                 )}
               </>
             )}

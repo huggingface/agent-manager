@@ -17,13 +17,32 @@ const payload = JSON.stringify({
   daily: [{ date: today, totalTokens: 12345, totalCost: 0.4567 }],
   totals: { totalTokens: 12345, totalCost: 0.4567 },
 });
+const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+const lastWeek = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
+const codexToday = { inputTokens: 100, cacheReadTokens: 900, outputTokens: 50, reasoningOutputTokens: 10, totalTokens: 1050 };
+const codexYesterday = { inputTokens: 300, cachedInputTokens: 240, outputTokens: 20, totalTokens: 320 };
+const codexPayload = JSON.stringify({
+  daily: [
+    { date: today, costUSD: 0.25, ...codexToday, models: { 'gpt-6.1-sol': codexToday } },
+    { date: yesterday, costUSD: 0.125, ...codexYesterday, models: { 'gpt-6.1-sol': codexYesterday } },
+    { date: lastWeek, costUSD: 0.5, inputTokens: 8, totalTokens: 8, models: { 'gpt-5': { inputTokens: 8 } } },
+  ],
+  totals: { totalTokens: 1378, costUSD: 0.875 },
+});
 const agyPayload = JSON.stringify({
-  daily: [{ date: today, totalTokens: 12345, totalCost: 0.4567 }],
+  daily: [{
+    date: today, totalTokens: 12345, totalCost: 0.4567,
+    inputTokens: 870, outputTokens: 2375, cacheReadTokens: 9000, cacheCreationTokens: 100, cacheCreation1hTokens: 40,
+    modelBreakdowns: [
+      { modelName: 'claude-sonnet-4-6', inputTokens: 700, outputTokens: 2000, cacheReadTokens: 9000, cacheCreationTokens: 100, cacheCreation1hTokens: 40, cost: 0.4567 },
+      { modelName: 'model_placeholder_m427', inputTokens: 170, outputTokens: 375, cost: 0, missingPricing: true },
+    ],
+  }],
   totals: { totalTokens: 12345, totalCost: 0.4567, unpricedModels: ['model_placeholder_m427', 'model_placeholder_m467'] },
 });
 fs.writeFileSync(
   BIN,
-  `#!/bin/sh\nprintf '%s\\t' "$HOME" >> ${JSON.stringify(CALLS)}\nprintf '%s\\t' "$@" >> ${JSON.stringify(CALLS)}\nprintf '\\n' >> ${JSON.stringify(CALLS)}\nif [ "$1" = "antigravity" ]; then\n  printf '%s' '${agyPayload}'\nelse\n  printf '%s' '${payload}'\nfi\n`,
+  `#!/bin/sh\nprintf '%s\\t' "$HOME" >> ${JSON.stringify(CALLS)}\nprintf '%s\\t' "$@" >> ${JSON.stringify(CALLS)}\nprintf '\\n' >> ${JSON.stringify(CALLS)}\nif [ "$1" = "antigravity" ]; then\n  printf '%s' '${agyPayload}'\nelif [ "$1" = "codex" ]; then\n  printf '%s' '${codexPayload}'\nelse\n  printf '%s' '${payload}'\nfi\n`,
 );
 fs.chmodSync(BIN, 0o755);
 process.env.PATH = TMP;
@@ -89,6 +108,26 @@ try {
     check(`${name} exposes today/week estimated cost`, got.costToday === 0.4567 && got.costWeek === 0.4567);
     check(`${name} does not invent a subscription quota`, got.quota === null);
   }
+  const codex = allRes.providers.codex;
+  check('Codex uses costUSD for today, week and report total',
+    codex.costToday === 0.25 && codex.costWeek === 0.375 && codex.totalCost === 0.875);
+  check('Codex limits the token breakdown to the shown period',
+    codex.tokensToday === 1050 && codex.tokensWeek === 1370 && codex.breakdownToday.cacheReadTokens === 900 &&
+    codex.breakdownWeek.inputTokens === 160 && codex.breakdownWeek.cacheReadTokens === 1140 &&
+    codex.breakdownWeek.outputTokens === 70 && codex.breakdownWeek.reasoningOutputTokens === 10);
+  check('Codex aggregates the legacy and current model maps without inventing per-model prices',
+    codex.breakdownWeek.models.length === 1 &&
+    codex.breakdownWeek.models[0].name === 'gpt-6.1-sol' &&
+    codex.breakdownWeek.models[0].cacheReadTokens === 1140 &&
+    codex.breakdownWeek.models[0].costUSD === undefined);
+  check('Antigravity reports model costs, cache writes, and missing pricing',
+    antigravity.breakdownWeek.cacheCreation1hTokens === 40 &&
+    antigravity.breakdownWeek.models[0].costUSD === 0.4567 &&
+    antigravity.breakdownWeek.models[0].cacheCreationTokens === 100 &&
+    antigravity.breakdownWeek.models[1].costUSD === 0 &&
+    antigravity.breakdownWeek.models[1].missingPricing === true);
+  check('a provider with only totals omits detailed breakdowns',
+    opencode.breakdownToday === undefined && opencode.breakdownWeek === undefined);
   check('Antigravity preserves unpricedModels from ccusage totals',
     JSON.stringify(antigravity.unpricedModels) === JSON.stringify(['model_placeholder_m427', 'model_placeholder_m467']));
   check('providers without unpricedModels default to an empty array',

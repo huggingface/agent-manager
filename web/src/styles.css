@@ -2018,6 +2018,15 @@ a.btn-ghost { text-decoration: none; }
 .usage-stats > div { display: flex; flex-direction: column; gap: 2px; }
 .usage-stats .s-muted { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 .usage-stats b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.usage-breakdown { margin-top: 10px; font-size: 12px; }
+.usage-breakdown summary { cursor: pointer; width: fit-content; }
+.usage-breakdown .table-scroll { margin-top: 10px; }
+.usage-models { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.usage-models caption { text-align: left; font-weight: 600; padding-bottom: 5px; }
+.usage-models th, .usage-models td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.usage-models thead th { color: var(--muted); font-weight: 500; }
+.usage-models th:first-child { text-align: left; padding-left: 0; }
+.usage-models tbody th { font-weight: 500; }
 .usage-quota { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
 .qrow { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .qlabel { width: 56px; color: var(--muted); flex: none; }
