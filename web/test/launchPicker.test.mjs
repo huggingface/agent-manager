@@ -193,6 +193,12 @@ try {
 
     await panel(page);
     await pi(page);
+    await model(page).selectOption('huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017');
+    assert.equal(await effort(page).locator('option').first().textContent(), 'Effort: default (high)', 'explicit default model keeps default (high) label');
+    await model(page).selectOption('huggingface/moonshotai/Kimi-K3.1-Pro');
+    assert.equal(await effort(page).locator('option').first().textContent(), 'Effort: default', 'other pi model hides default (high) label');
+    await model(page).selectOption('');
+    assert.equal(await effort(page).locator('option').first().textContent(), 'Effort: default (high)', 'returning to default model restores default (high) label');
     await model(page).selectOption('huggingface/moonshotai/Kimi-K3.1-Pro');
     await effort(page).selectOption('low');
     await page.getByRole('button', { name: 'Create', exact: true }).click();

@@ -267,6 +267,14 @@ test('HF defaults apply to pi (DeepSeek V4.1 Flash + high) and opencode (Kimi), 
     ]);
 
     // Explicit overrides of the new Pi default (model only, effort only, both)
+    const explicitDeepSeek = make('pi', { model: PI_DEFAULT });
+    assert.deepEqual(launch(runner.commandFor(explicitDeepSeek)).calls, [
+      ['pi', '--tui-mode', 'regular', '--approve', '--session-id', explicitDeepSeek.sessionUuid, '--model', PI_DEFAULT, '--thinking', 'high'],
+    ]);
+    const explicitDeepSeekLow = make('pi', { model: PI_DEFAULT, effort: 'low' });
+    assert.deepEqual(launch(runner.commandFor(explicitDeepSeekLow)).calls, [
+      ['pi', '--tui-mode', 'regular', '--approve', '--session-id', explicitDeepSeekLow.sessionUuid, '--model', PI_DEFAULT, '--thinking', 'low'],
+    ]);
     const overrideEffort = make('pi', { effort: 'low' });
     assert.deepEqual(launch(runner.commandFor(overrideEffort)).calls, [
       ['pi', '--tui-mode', 'regular', '--approve', '--session-id', overrideEffort.sessionUuid, '--model', PI_DEFAULT, '--thinking', 'low'],
@@ -275,9 +283,14 @@ test('HF defaults apply to pi (DeepSeek V4.1 Flash + high) and opencode (Kimi), 
     assert.deepEqual(launch(runner.commandFor(overrideOff)).calls, [
       ['pi', '--tui-mode', 'regular', '--approve', '--session-id', overrideOff.sessionUuid, '--model', PI_DEFAULT, '--thinking', 'off'],
     ]);
-    const overrideModel = make('pi', { model: OC_DEFAULT });
-    assert.deepEqual(launch(runner.commandFor(overrideModel)).calls, [
-      ['pi', '--tui-mode', 'regular', '--approve', '--session-id', overrideModel.sessionUuid, '--model', OC_DEFAULT, '--thinking', 'high'],
+    // Other explicitly selected Pi models (e.g. existing saved Kimi without effort) keep implicit CLI effort (no --thinking)
+    const savedKimiNoEffort = make('pi', { model: OC_DEFAULT, everStarted: true });
+    assert.deepEqual(launch(runner.commandFor(savedKimiNoEffort)).calls, [
+      ['pi', '--tui-mode', 'regular', '--approve', '--session-id', savedKimiNoEffort.sessionUuid, '--model', OC_DEFAULT],
+    ]);
+    const otherModelNoEffort = make('pi', { model: 'openai/example' });
+    assert.deepEqual(launch(runner.commandFor(otherModelNoEffort)).calls, [
+      ['pi', '--tui-mode', 'regular', '--approve', '--session-id', otherModelNoEffort.sessionUuid, '--model', 'openai/example'],
     ]);
     const savedBoth = make('pi', { model: OC_DEFAULT, effort: 'medium', everStarted: true });
     assert.deepEqual(launch(runner.commandFor(savedBoth)).calls, [
@@ -286,6 +299,7 @@ test('HF defaults apply to pi (DeepSeek V4.1 Flash + high) and opencode (Kimi), 
 
     // Bad stored shapes fall back cleanly to the safe defaults and never reach the shell
     assert.deepEqual(config.launchChoice({ cli: 'pi', model: NASTY, effort: 'high; rm -rf /' }), { model: PI_DEFAULT, effort: 'high' });
+    assert.deepEqual(config.launchChoice({ cli: 'pi', model: OC_DEFAULT, effort: 'high; rm -rf /' }), { model: OC_DEFAULT, effort: '' });
 
     // OpenCode default is unchanged (Kimi, no effort); other CLIs get no HF default
     assert.deepEqual(config.launchChoice({ cli: 'opencode' }), { model: OC_DEFAULT, effort: '' });
@@ -298,6 +312,7 @@ test('HF defaults apply to pi (DeepSeek V4.1 Flash + high) and opencode (Kimi), 
     for (const token of [undefined, '   ']) {
       if (token === undefined) delete process.env.HF_TOKEN; else process.env.HF_TOKEN = token;
       assert.deepEqual(config.launchChoice({ cli: 'pi' }), { model: '', effort: '' });
+      assert.deepEqual(config.launchChoice({ cli: 'pi', model: PI_DEFAULT }), { model: PI_DEFAULT, effort: '' });
       assert.deepEqual(config.launchChoice({ cli: 'opencode' }), { model: '', effort: '' });
       const plainPi = make('pi');
       assert.deepEqual(launch(runner.commandFor(plainPi)).calls, [

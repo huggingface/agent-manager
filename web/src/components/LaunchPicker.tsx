@@ -99,7 +99,7 @@ export default function LaunchPicker({ cli, canModel, value, onChange, disabled 
   const models = entry?.models || [];
   const efforts = effortsFor(value.model);
   const chosen = models.find((m) => m.id === value.model);
-  const defaultEffort = chosen?.defaultEffort || entry?.defaultEffort || null;
+  const defaultEffort = chosen?.defaultEffort || ((!value.model || value.model === entry?.defaultModel) ? entry?.defaultEffort : null) || null;
   const title = entry?.source ? `Models from ${entry.source}${entry.at ? `, ${new Date(entry.at).toLocaleString()}` : ''}` : undefined;
   const setModel = (model: string) => {
     const next: LaunchChoice = { ...value, model: model || undefined };
