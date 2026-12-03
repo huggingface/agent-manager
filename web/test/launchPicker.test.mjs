@@ -34,6 +34,14 @@ const FULL = { refreshing: false, clis: [
   { id: 'claude', model: true, models: [{ id: 'opus' }, { id: 'sonnet' }], efforts: ['low', 'high'], perModelEfforts: false },
   { id: 'codex', model: true, perModelEfforts: true, efforts: null, models: [
     { id: 'gpt-5.5', efforts: ['low', 'high', 'xhigh'] }, { id: 'gpt-6-astra', efforts: ['ultra'] }] },
+  { id: 'pi', model: true, perModelEfforts: false,
+    defaultModel: 'huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017',
+    defaultEffort: 'high',
+    efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    models: [
+      { id: 'huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017' },
+      { id: 'huggingface/moonshotai/Kimi-K3.1-Pro' },
+    ] },
 ] };
 const COLD = { refreshing: true, clis: FULL.clis.map((c) => ({ ...c, model: false, models: [] })) };
 const withCodex = (models) => ({ ...FULL, clis: FULL.clis.map((c) => (c.id === 'codex' ? { ...c, models } : c)) });
@@ -42,7 +50,7 @@ const dist = buildWeb(spawnSync, 'am-launch-picker-dist-');
 const server = await startFixtureServer({ publicDir: dist, tag: 'am-launch-picker-' });
 const browser = await chromium.launch(chromiumLaunchOptions());
 const CLIS = (await (await fetch(`${server.origin}/api/clis`)).json()).map((c) => ({ ...c, available: true, ready: true,
-  launch: c.id === 'claude' || c.id === 'codex' ? { model: true, effort: true } : { model: false, effort: false } }));
+  launch: ['claude', 'codex', 'pi'].includes(c.id) ? { model: true, effort: true } : { model: false, effort: false } }));
 
 async function open(initial) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
@@ -78,6 +86,7 @@ const model = (page) => page.getByLabel('Model', { exact: true });
 const effort = (page) => page.getByLabel('Reasoning effort', { exact: true });
 const refresh = (page) => page.getByLabel('Refresh model lists', { exact: true });
 const codex = (page) => page.locator('.quick-cli[title^="Codex"]').click();
+const pi = (page) => page.locator('.quick-cli[title^="pi"]').click();
 
 try {
   await check('a cold catalog fills in by itself; refresh stays reachable; reopening asks again', async () => {
@@ -164,6 +173,39 @@ try {
     const last = s.creates.at(-1);
     assert.equal(last.model, 'gpt-5.5');
     assert.equal(last.effort, undefined);
+    await ctx.close();
+  });
+
+  await check('pi advertises defaultModel and defaultEffort while submitting empty for implicit defaults and explicit overrides when changed', async () => {
+    const { ctx, page, s } = await open(FULL);
+    await panel(page);
+    await pi(page);
+    await model(page).waitFor();
+    assert.equal(await model(page).locator('option').first().textContent(), 'Model: huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017');
+    assert.equal(await effort(page).locator('option').first().textContent(), 'Effort: default (high)');
+    assert.equal(await model(page).inputValue(), '');
+    assert.equal(await effort(page).inputValue(), '');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('textarea.quick-prompt'));
+    assert.equal(s.creates.at(-1).cli, 'pi');
+    assert.equal(s.creates.at(-1).model, undefined);
+    assert.equal(s.creates.at(-1).effort, undefined);
+
+    await panel(page);
+    await pi(page);
+    await model(page).selectOption('huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017');
+    assert.equal(await effort(page).locator('option').first().textContent(), 'Effort: default (high)', 'explicit default model keeps default (high) label');
+    await model(page).selectOption('huggingface/moonshotai/Kimi-K3.1-Pro');
+    assert.equal(await effort(page).locator('option').first().textContent(), 'Effort: default', 'other pi model hides default (high) label');
+    await model(page).selectOption('');
+    assert.equal(await effort(page).locator('option').first().textContent(), 'Effort: default (high)', 'returning to default model restores default (high) label');
+    await model(page).selectOption('huggingface/moonshotai/Kimi-K3.1-Pro');
+    await effort(page).selectOption('low');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('textarea.quick-prompt'));
+    assert.equal(s.creates.at(-1).cli, 'pi');
+    assert.equal(s.creates.at(-1).model, 'huggingface/moonshotai/Kimi-K3.1-Pro');
+    assert.equal(s.creates.at(-1).effort, 'low');
     await ctx.close();
   });
 } finally {

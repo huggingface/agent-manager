@@ -99,6 +99,7 @@ export default function LaunchPicker({ cli, canModel, value, onChange, disabled 
   const models = entry?.models || [];
   const efforts = effortsFor(value.model);
   const chosen = models.find((m) => m.id === value.model);
+  const defaultEffort = chosen?.defaultEffort || ((!value.model || value.model === entry?.defaultModel) ? entry?.defaultEffort : null) || null;
   const title = entry?.source ? `Models from ${entry.source}${entry.at ? `, ${new Date(entry.at).toLocaleString()}` : ''}` : undefined;
   const setModel = (model: string) => {
     const next: LaunchChoice = { ...value, model: model || undefined };
@@ -123,7 +124,7 @@ export default function LaunchPicker({ cli, canModel, value, onChange, disabled 
       {efforts.length > 0 && (
         <select aria-label="Reasoning effort" value={value.effort || ''} disabled={disabled}
           onChange={(e) => onChange({ ...value, effort: e.target.value || undefined })}>
-          <option value="">Effort: default{chosen?.defaultEffort ? ` (${chosen.defaultEffort})` : ''}</option>
+          <option value="">Effort: default{defaultEffort ? ` (${defaultEffort})` : ''}</option>
           {efforts.map((e) => <option key={e} value={e}>{e}</option>)}
         </select>
       )}

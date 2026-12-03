@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { CLIS, cliById, STATE_DIR, WORKSPACES_DIR, LAUNCH_MODEL, LAUNCH_EFFORT, cliCatalog, agyCommand, defaultLaunchModel } from './config.js';
+import { CLIS, cliById, STATE_DIR, WORKSPACES_DIR, LAUNCH_MODEL, LAUNCH_EFFORT, cliCatalog, agyCommand, defaultLaunchModel, defaultLaunchEffort } from './config.js';
 import { ApiError } from './api-errors.js';
 import { scrapeClaudePicker, killGroup, CLAUDE_FAMILIES } from './claude-models.js';
 
@@ -249,6 +249,7 @@ export function launchOptions() {
         // Per-model CLIs (codex) carry their levels on each model; the select
         // follows the chosen one. Otherwise one list for the whole CLI.
         efforts: perModel ? null : (c.launch.efforts || null),
+        defaultEffort: defaultLaunchEffort(c.id) || null,
         perModelEfforts: perModel,
         source: entry.source || null,
         at: entry.at || null,

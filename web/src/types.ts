@@ -104,6 +104,7 @@ export interface LaunchOptions {
     defaultModel?: string | null;
     /** CLI-wide effort values; null when they follow the model (perModelEfforts). */
     efforts: string[] | null;
+    defaultEffort?: string | null;
     perModelEfforts: boolean;
     source: string | null;
     at: string | null;
