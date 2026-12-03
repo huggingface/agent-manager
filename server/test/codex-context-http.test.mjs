@@ -36,12 +36,12 @@ cp.execFile = (...args) => { if (args[1]?.includes('--version')) { queueMicrotas
 syncBuiltinESMExports();
 globalThis.fetch = async () => new Response(JSON.stringify({id:'fixture/test',private:process.env.FIXTURE_PUBLIC !== '1'}), {status:200});`);
 let child;
-async function start({ enabled = false, locked = false } = {}) {
+async function start({ enabled = false, locked = false, shared = true } = {}) {
   child = spawn(process.execPath, ['--import', preload, 'src/index.js'], { env: {
     PATH: process.env.PATH, HOME: home, DATA_DIR: data, PORT: String(port), PUBLIC_DIR: path.join(root, 'public'),
     CODEX_HOME: home, CLAUDE_CONFIG_DIR: path.join(home, 'claude'), XDG_CONFIG_HOME: path.join(home, 'config'), XDG_DATA_HOME: path.join(home, 'share'),
     AM_REPIN_DIR: path.join(root, 'repin'), AM_INPUT_REQUIRED_DIR: path.join(root, 'input'), AM_BASHRC: '/nonexistent',
-    AM_CODEX_SHARED_SOCKET: socket, AM_CODEX_SHARED_HOME: home, AM_CODEX_BINDINGS_PILOT: enabled ? '1' : '0',
+    ...(shared ? { AM_CODEX_SHARED_SOCKET: socket, AM_CODEX_SHARED_HOME: home, AM_CODEX_BINDINGS_PILOT: enabled ? '1' : '0' } : {}),
     ...(locked ? { SPACE_ID: 'fixture/test', SPACE_HOST: 'fixture-test.hf.space', FIXTURE_PUBLIC: '1' } : {}),
   }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.resume(); child.stderr.resume();
@@ -104,7 +104,15 @@ try {
   assert.equal((await call('/api/codex/client-target?session=Microduck')).status, 403);
   assert.equal((await call(route, request)).status, 403);
   assert.equal((await call('/api/codex/import', { threadId: importedThread })).status, 403);
-  console.log('Codex context HTTP: pilot gate, lookup, mapping, restart, client target, legacy guards, audit and privacy passed.');
+  await stop(); await start({ shared: false });
+  const standalone = await call('/api/codex/context?threadId=' + threadId);
+  assert.equal(standalone.status, 200);
+  assert.equal(standalone.body.amSessionId, session.id);
+  assert.equal(standalone.body.endpointId, null);
+  assert.equal(standalone.body.revision, null);
+  assert.equal(standalone.body.messaging.allowed, true);
+  assert.equal((await call('/api/codex/context?threadId=99999999-9999-4999-8999-999999999999')).status, 404);
+  console.log('Codex context HTTP: pilot gate, lookup, mapping, restart, client target, standalone resolution, legacy guards, audit and privacy passed.');
 } finally {
   await stop(); for (const ws of wss.clients) ws.terminate();
   await new Promise((r) => wss.close(r)); await new Promise((r) => server.close(r));

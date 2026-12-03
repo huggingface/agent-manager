@@ -161,3 +161,48 @@ test('contextForThread refuses a workspace that no longer resolves to the bound 
   assert.equal(contextForThread(threadId, { sessions: f.facts.sessions, bindings: f.bindings.snapshot(), endpoint, display: true }).workdir, work,
     'display: the workspace as it was recorded when the thread was bound');
 });
+
+test('standalone Codex attribution resolves exact native AM session pins when shared server is unconfigured', () => {
+  const session = { id: 'standalone-codex', name: 'Standalone Agent', cli: 'codex', sessionUuid, codexSessionId: threadId, path: 'a' };
+  const sessions = [session];
+
+  // Standalone resolution with config: null
+  const res = contextForThread(threadId, { sessions, config: null });
+  assert.equal(res.amSessionId, 'standalone-codex');
+  assert.equal(res.name, 'Standalone Agent');
+  assert.equal(res.threadId, threadId);
+  assert.equal(res.endpointId, null);
+  assert.equal(res.revision, null);
+  assert.equal(res.workdir, work);
+  assert.equal(res.archivedAt, null);
+  assert.deepEqual(res.messaging, { allowed: true });
+
+  // Archived standalone session returns messaging.allowed = false
+  session.archivedAt = '2026-12-03T12:00:00.000Z';
+  const archived = contextForThread(threadId, { sessions, config: null });
+  assert.equal(archived.amSessionId, 'standalone-codex');
+  assert.equal(archived.messaging.allowed, false);
+  assert.equal(archived.messaging.code, 'codex-sender-archived');
+  assert.match(archived.messaging.action, /Restore/);
+  session.archivedAt = null;
+
+  // Unknown thread throws codex-unmapped
+  assert.throws(() => contextForThread('99999999-9999-4999-8999-999999999999', { sessions, config: null }), { code: 'codex-unmapped' });
+
+  // Ambiguous pins (multiple sessions claiming same thread) throws codex-pin-ambiguous
+  const duplicate = { id: 'other', name: 'Duplicate', cli: 'codex', sessionUuid: '33333333-3333-4333-8333-333333333333', codexSessionId: threadId, path: 'a' };
+  assert.throws(() => contextForThread(threadId, { sessions: [session, duplicate], config: null }), { code: 'codex-pin-ambiguous' });
+
+  // Shared-only session on unconfigured host throws codex-not-configured
+  const sharedOnly = { id: 'shared-ref', name: 'Shared Ref', cli: 'codex', sessionUuid: '44444444-4444-4444-8444-444444444444', codexSessionId: threadId, path: 'a', codexSharedOnly: true };
+  assert.throws(() => contextForThread(threadId, { sessions: [sharedOnly], config: null }), { code: 'codex-not-configured' });
+
+  // Missing or escaping workspace throws codex-workspace-changed
+  const missingWork = { id: 'missing', name: 'Missing', cli: 'codex', sessionUuid: '55555555-5555-4555-8555-555555555555', codexSessionId: threadId, path: 'nonexistent-dir' };
+  assert.throws(() => contextForThread(threadId, { sessions: [missingWork], config: null }), { code: 'codex-workspace-changed' });
+
+  // Display mode accepts workspace without requiring disk verification
+  const displayRes = contextForThread(threadId, { sessions: [missingWork], config: null, display: true });
+  assert.equal(displayRes.amSessionId, 'missing');
+  assert.equal(displayRes.workdir, path.resolve(root, 'workspaces', 'nonexistent-dir'));
+});
