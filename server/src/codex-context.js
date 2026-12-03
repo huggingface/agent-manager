@@ -48,6 +48,14 @@ export function contextForThread(threadId, { sessions, bindings = codexBindings,
   const session = matches[0];
   if (session.codexSharedOnly) throw new ApiError(409, 'codex-not-configured', 'Configure the shared Codex endpoint first.');
 
+  // Check durable binding evidence before allowing standalone resolution:
+  // legacy sessions associated through bindExistingThread do not have codexSharedOnly,
+  // but must never resolve as standalone without their shared endpoint. If binding
+  // records cannot be read, fail closed.
+  const records = bindings.read();
+  const bound = records.find((r) => r.amSessionId === session.id || r.threadId === threadId);
+  if (bound) throw new ApiError(409, 'codex-not-configured', 'Configure the shared Codex endpoint first.');
+
   const root = fs.realpathSync(WORKSPACES_DIR);
   let cwd;
   try {
