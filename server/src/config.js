@@ -406,14 +406,22 @@ export const CLIS = [
  * are re-checked against the safe shapes (a hand-edited sessions.json must not
  * reach a shell), and a value the CLI cannot take is dropped.
  */
+const HF_DEFAULT_MODELS = {
+  pi: 'huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017',
+  opencode: 'huggingface/moonshotai/Kimi-K3.1-Pro',
+};
+
 export const defaultLaunchModel = (cli, env = process.env) =>
-  ['pi', 'opencode'].includes(cli) && env.HF_TOKEN?.trim() ? 'huggingface/moonshotai/Kimi-K3.1-Pro' : '';
+  env.HF_TOKEN?.trim() ? (HF_DEFAULT_MODELS[cli] || '') : '';
+
+export const defaultLaunchEffort = (cli, env = process.env) =>
+  cli === 'pi' && env.HF_TOKEN?.trim() ? 'high' : '';
 
 export function launchChoice(session) {
   const spec = cliById(session?.cli)?.launch;
   if (!spec) return { model: '', effort: '' };
   const model = spec.model && typeof session.model === 'string' && LAUNCH_MODEL.test(session.model) ? session.model : defaultLaunchModel(session.cli);
-  const effort = spec.efforts && typeof session.effort === 'string' && LAUNCH_EFFORT.test(session.effort) ? session.effort : '';
+  const effort = spec.efforts && typeof session.effort === 'string' && LAUNCH_EFFORT.test(session.effort) ? session.effort : defaultLaunchEffort(session.cli);
   return { model, effort };
 }
 export function launchFlags(session) {

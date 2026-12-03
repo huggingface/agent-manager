@@ -58,4 +58,4 @@ sent.
   install or a test server does not probe, and offers the aliases. Sessions
   never inherit the variable, and the test runner forces it to `0`.
 
-With `HF_TOKEN`, pi and opencode default to `huggingface/moonshotai/Kimi-K3.1-Pro` unless a model is selected. Without it, each CLI chooses its own default.
+With `HF_TOKEN`, pi defaults to `huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017` with `high` effort (`--thinking high`) and opencode defaults to `huggingface/moonshotai/Kimi-K3.1-Pro`, unless a model or effort is explicitly selected. Without `HF_TOKEN`, each CLI chooses its own default.

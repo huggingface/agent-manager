@@ -28,6 +28,7 @@ const write = (name, body) => fs.writeFileSync(path.join(BIN, name), `#!/bin/sh\
 write('codex', `[ "$1 $2" = "debug models" ] && { cat <<'EOF'\n${CODEX_MODELS}\nEOF\n exit 0; }; [ "$1" = --version ] && echo 'codex-cli 0.165.0'; exit 0`);
 write('claude', `[ "$1" = --version ] && echo '2.1.312 (Claude Code)'; exit 0`);
 write('opencode', `[ "$1" = models ] && { echo anthropic/claude-fable-5; echo openrouter/qwen/qwen3; exit 0; }; exit 0`);
+write('pi', `[ "$1" = --list-models ] && { printf 'provider  model  context  max-out  thinking  images\\nhuggingface  deepseek-ai/DeepSeek-V4.1-Flash-1017  1.0M  384K  yes  yes\\nhuggingface  moonshotai/Kimi-K3.1-Pro  1.0M  1.0M  yes  yes\\n'; exit 0; }; exit 0`);
 write('fx', 'exit 0');
 
 const PORT = await freePort();
@@ -64,6 +65,7 @@ test('refresh builds the lists from the CLIs and saves them', async () => {
   assert.deepEqual(by.codex.models.map((m) => m.id), ['gpt-5.5', 'gpt-6-astra']);
   assert.deepEqual(by.codex.models[0].efforts, ['low', 'medium', 'high', 'xhigh']);
   assert.deepEqual(by.opencode.models.map((m) => m.id), ['anthropic/claude-fable-5', 'openrouter/qwen/qwen3']);
+  assert.deepEqual(by.pi.models.map((m) => m.id), ['huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017', 'huggingface/moonshotai/Kimi-K3.1-Pro']);
   assert.deepEqual(by.claude.models.map((m) => m.id), ['fable', 'opus', 'sonnet', 'haiku'], 'no credential: the aliases');
   assert.equal(by.gemini, undefined, 'removed gemini CLI is absent from launch options');
   const saved = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'state', 'cli-models.json'), 'utf8'));
@@ -77,6 +79,7 @@ test('GET /api/clis says what each CLI takes', async () => {
   assert.deepEqual(launch.codex, { model: true, effort: true });
   assert.equal(launch.gemini, undefined);
   assert.deepEqual(launch.opencode, { model: true, effort: false });
+  assert.deepEqual(launch.pi, { model: true, effort: true });
   assert.deepEqual(launch.fx, { model: false, effort: false });
   assert.deepEqual(launch.shell, { model: false, effort: false });
 });
@@ -94,6 +97,14 @@ test('POST /api/sessions stores an allowed choice; the session row shows it', as
   assert.equal(plain.body.model, undefined, 'nothing chosen = nothing stored');
   const codex = await api('/api/sessions', { cli: 'codex', name: 'c', path: 'w', model: 'gpt-6-astra', effort: 'ultra' });
   assert.equal(codex.status, 201, JSON.stringify(codex.body));
+  const piDefault = await api('/api/sessions', { cli: 'pi', name: 'pi-default', path: 'w' });
+  assert.equal(piDefault.status, 201, JSON.stringify(piDefault.body));
+  assert.equal(piDefault.body.model, undefined, 'implicit pi default is resolved at launch');
+  assert.equal(piDefault.body.effort, undefined, 'implicit pi effort is resolved at launch');
+  const piExplicit = await api('/api/sessions', { cli: 'pi', name: 'pi-picked', path: 'w', model: 'huggingface/moonshotai/Kimi-K3.1-Pro', effort: 'low' });
+  assert.equal(piExplicit.status, 201, JSON.stringify(piExplicit.body));
+  assert.equal(piExplicit.body.model, 'huggingface/moonshotai/Kimi-K3.1-Pro');
+  assert.equal(piExplicit.body.effort, 'low');
 });
 
 test('POST /api/sessions refuses anything not on the list, and creates nothing', async () => {
@@ -104,6 +115,7 @@ test('POST /api/sessions refuses anything not on the list, and creates nothing',
     { cli: 'claude', effort: 'ultra' },
     { cli: 'codex', model: 'gpt-5.5', effort: 'ultra' },
     { cli: 'opencode', effort: 'high' }, // model only
+    { cli: 'pi', effort: 'ultra' }, // unsupported pi effort
     { cli: 'fx', model: 'anything' },
     { cli: 'claude', model: { $ne: 1 } },
   ]) {

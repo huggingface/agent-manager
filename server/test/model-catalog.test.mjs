@@ -263,12 +263,31 @@ test('pi model table and empty output', () => {
 
 test('launch options expose the same HF default used at launch', () => {
   const old = process.env.HF_TOKEN;
-  process.env.HF_TOKEN = 'test';
-  for (const id of ['pi', 'opencode']) {
-    const entry = catalog.launchOptions().clis.find((c) => c.id === id);
-    assert.equal(entry.defaultModel, config.launchChoice({ cli: id }).model);
+  try {
+    process.env.HF_TOKEN = 'test';
+    const pi = catalog.launchOptions().clis.find((c) => c.id === 'pi');
+    assert.equal(pi.defaultModel, 'huggingface/deepseek-ai/DeepSeek-V4.1-Flash-1017');
+    assert.equal(pi.defaultEffort, 'high');
+    assert.equal(pi.defaultModel, config.launchChoice({ cli: 'pi' }).model);
+    assert.equal(pi.defaultEffort, config.launchChoice({ cli: 'pi' }).effort);
+
+    const oc = catalog.launchOptions().clis.find((c) => c.id === 'opencode');
+    assert.equal(oc.defaultModel, 'huggingface/moonshotai/Kimi-K3.1-Pro');
+    assert.equal(oc.defaultEffort, null);
+    assert.equal(oc.defaultModel, config.launchChoice({ cli: 'opencode' }).model);
+
+    const claude = catalog.launchOptions().clis.find((c) => c.id === 'claude');
+    assert.equal(claude.defaultModel, null);
+    assert.equal(claude.defaultEffort, null);
+
+    delete process.env.HF_TOKEN;
+    const piNoHf = catalog.launchOptions().clis.find((c) => c.id === 'pi');
+    assert.equal(piNoHf.defaultModel, null);
+    assert.equal(piNoHf.defaultEffort, null);
+    const ocNoHf = catalog.launchOptions().clis.find((c) => c.id === 'opencode');
+    assert.equal(ocNoHf.defaultModel, null);
+    assert.equal(ocNoHf.defaultEffort, null);
+  } finally {
+    if (old !== undefined) process.env.HF_TOKEN = old; else delete process.env.HF_TOKEN;
   }
-  delete process.env.HF_TOKEN;
-  assert.equal(catalog.launchOptions().clis.find((c) => c.id === 'pi').defaultModel, null);
-  if (old !== undefined) process.env.HF_TOKEN = old;
 });
