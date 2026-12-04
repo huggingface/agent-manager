@@ -161,3 +161,79 @@ test('contextForThread refuses a workspace that no longer resolves to the bound 
   assert.equal(contextForThread(threadId, { sessions: f.facts.sessions, bindings: f.bindings.snapshot(), endpoint, display: true }).workdir, work,
     'display: the workspace as it was recorded when the thread was bound');
 });
+
+test('standalone Codex attribution resolves exact native AM session pins when shared server is unconfigured', () => {
+  const standaloneThread = '77777777-7777-4777-8777-777777777777';
+  const session = { id: 'standalone-codex', name: 'Standalone Agent', cli: 'codex', sessionUuid, codexSessionId: standaloneThread, path: 'a' };
+  const sessions = [session];
+
+  // Standalone resolution with config: null
+  const res = contextForThread(standaloneThread, { sessions, config: null });
+  assert.equal(res.amSessionId, 'standalone-codex');
+  assert.equal(res.name, 'Standalone Agent');
+  assert.equal(res.threadId, standaloneThread);
+  assert.equal(res.endpointId, null);
+  assert.equal(res.revision, null);
+  assert.equal(res.workdir, work);
+  assert.equal(res.archivedAt, null);
+  assert.deepEqual(res.messaging, { allowed: true });
+
+  // Archived standalone session returns messaging.allowed = false
+  session.archivedAt = '2026-12-03T12:00:00.000Z';
+  const archived = contextForThread(standaloneThread, { sessions, config: null });
+  assert.equal(archived.amSessionId, 'standalone-codex');
+  assert.equal(archived.messaging.allowed, false);
+  assert.equal(archived.messaging.code, 'codex-sender-archived');
+  assert.match(archived.messaging.action, /Restore/);
+  session.archivedAt = null;
+
+  // Unknown thread throws codex-unmapped
+  assert.throws(() => contextForThread('99999999-9999-4999-8999-999999999999', { sessions, config: null }), { code: 'codex-unmapped' });
+
+  // Ambiguous pins (multiple sessions claiming same thread) throws codex-pin-ambiguous
+  const duplicate = { id: 'other', name: 'Duplicate', cli: 'codex', sessionUuid: '33333333-3333-4333-8333-333333333333', codexSessionId: standaloneThread, path: 'a' };
+  assert.throws(() => contextForThread(standaloneThread, { sessions: [session, duplicate], config: null }), { code: 'codex-pin-ambiguous' });
+
+  // Shared-only session on unconfigured host throws codex-not-configured
+  const sharedOnly = { id: 'shared-ref', name: 'Shared Ref', cli: 'codex', sessionUuid: '44444444-4444-4444-8444-444444444444', codexSessionId: standaloneThread, path: 'a', codexSharedOnly: true };
+  assert.throws(() => contextForThread(standaloneThread, { sessions: [sharedOnly], config: null }), { code: 'codex-not-configured' });
+
+  // Missing or escaping workspace throws codex-workspace-changed
+  const missingWork = { id: 'missing', name: 'Missing', cli: 'codex', sessionUuid: '55555555-5555-4555-8555-555555555555', codexSessionId: standaloneThread, path: 'nonexistent-dir' };
+  assert.throws(() => contextForThread(standaloneThread, { sessions: [missingWork], config: null }), { code: 'codex-workspace-changed' });
+
+  // Display mode accepts workspace without requiring disk verification
+  const displayRes = contextForThread(standaloneThread, { sessions: [missingWork], config: null, display: true });
+  assert.equal(displayRes.amSessionId, 'missing');
+  assert.equal(displayRes.workdir, path.resolve(root, 'workspaces', 'nonexistent-dir'));
+
+  // Durably bound thread/session from earlier test (threadId bound to 'protected') throws codex-not-configured without shared endpoint
+  const legacyBoundSession = [{ id: 'protected', name: 'Protected', cli: 'codex', sessionUuid, codexSessionId: threadId, path: 'a' }];
+  assert.throws(() => contextForThread(threadId, { sessions: legacyBoundSession, config: null }), { code: 'codex-not-configured' });
+  // Changing sessionUuid or workspace still refuses without shared endpoint rather than resolving as standalone
+  const altered = [{ id: 'protected', name: 'Protected', cli: 'codex', sessionUuid: '99999999-9999-4999-8999-999999999999', codexSessionId: threadId, path: 'b' }];
+  assert.throws(() => contextForThread(threadId, { sessions: altered, config: null }), { code: 'codex-not-configured' });
+
+  // Custom durably bound session throws codex-not-configured
+  const boundFile = path.join(root, 'bound-test.json');
+  const boundBindings = new CodexBindings(boundFile);
+  fs.writeFileSync(boundFile, JSON.stringify({
+    version: 1,
+    bindings: [{
+      amSessionId: session.id,
+      amSessionUuid: session.sessionUuid,
+      threadId: standaloneThread,
+      endpointId: endpoint.id,
+      cwd: work,
+      revision: 1,
+      boundAt: new Date().toISOString()
+    }]
+  }));
+  assert.throws(() => contextForThread(standaloneThread, { sessions, bindings: boundBindings, config: null }), { code: 'codex-not-configured' });
+
+  // Unreadable / corrupted bindings file fails closed
+  const corruptFile = path.join(root, 'corrupt-test.json');
+  const corruptBindings = new CodexBindings(corruptFile);
+  fs.writeFileSync(corruptFile, 'not valid json');
+  assert.throws(() => contextForThread(standaloneThread, { sessions, bindings: corruptBindings, config: null }), (err) => err.code === 'bindings-unavailable');
+});

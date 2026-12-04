@@ -2521,7 +2521,7 @@ To reconstruct recent manager operations (newest first):
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/operations?limit=100" | jq .operations
 \`\`\`
 
-### Resolve the identity of a shared Codex thread
+### Resolve the identity of a Codex thread
 When \`CODEX_THREAD_ID\` is present, resolve the mapping at call time with
 \`am-context resolve\` (or \`node /path/to/agent-manager/scripts/am-codex-context.mjs resolve\`
 with the administrator-configured local AM origin). Use the returned

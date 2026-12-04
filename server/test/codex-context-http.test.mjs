@@ -11,11 +11,15 @@ import { WebSocketServer } from 'ws';
 import { nativeFetch as fetch } from './native-client.mjs';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'am-context-http-'));
 const data = path.join(root, 'data'), home = path.join(root, 'home'), work = path.join(data, 'workspaces', 'a');
-for (const dir of [home, work]) fs.mkdirSync(dir, { recursive: true });
+const standaloneWork = path.join(data, 'workspaces', 'standalone');
+for (const dir of [home, work, standaloneWork]) fs.mkdirSync(dir, { recursive: true });
 const threadId = '11111111-1111-4111-8111-111111111111';
 const session = { id: 'fixture', name: 'Microduck', cli: 'codex', path: 'a', everStarted: true,
   sessionUuid: '22222222-2222-4222-8222-222222222222', codexSessionId: threadId, createdAt: new Date().toISOString() };
-fs.writeFileSync(path.join(data, 'sessions.json'), JSON.stringify([session]));
+const standaloneThread = '44444444-4444-4444-8444-444444444444';
+const standaloneSession = { id: 'fixture-standalone', name: 'Standalone Microduck', cli: 'codex', path: 'standalone', everStarted: true,
+  sessionUuid: '55555555-5555-4555-8555-555555555555', codexSessionId: standaloneThread, createdAt: new Date().toISOString() };
+fs.writeFileSync(path.join(data, 'sessions.json'), JSON.stringify([session, standaloneSession]));
 const socket = path.join(root, 's'), server = http.createServer(), calls = [];
 const wss = new WebSocketServer({ server });
 let status = 'idle';
@@ -36,12 +40,12 @@ cp.execFile = (...args) => { if (args[1]?.includes('--version')) { queueMicrotas
 syncBuiltinESMExports();
 globalThis.fetch = async () => new Response(JSON.stringify({id:'fixture/test',private:process.env.FIXTURE_PUBLIC !== '1'}), {status:200});`);
 let child;
-async function start({ enabled = false, locked = false } = {}) {
+async function start({ enabled = false, locked = false, shared = true } = {}) {
   child = spawn(process.execPath, ['--import', preload, 'src/index.js'], { env: {
     PATH: process.env.PATH, HOME: home, DATA_DIR: data, PORT: String(port), PUBLIC_DIR: path.join(root, 'public'),
     CODEX_HOME: home, CLAUDE_CONFIG_DIR: path.join(home, 'claude'), XDG_CONFIG_HOME: path.join(home, 'config'), XDG_DATA_HOME: path.join(home, 'share'),
     AM_REPIN_DIR: path.join(root, 'repin'), AM_INPUT_REQUIRED_DIR: path.join(root, 'input'), AM_BASHRC: '/nonexistent',
-    AM_CODEX_SHARED_SOCKET: socket, AM_CODEX_SHARED_HOME: home, AM_CODEX_BINDINGS_PILOT: enabled ? '1' : '0',
+    ...(shared ? { AM_CODEX_SHARED_SOCKET: socket, AM_CODEX_SHARED_HOME: home, AM_CODEX_BINDINGS_PILOT: enabled ? '1' : '0' } : {}),
     ...(locked ? { SPACE_ID: 'fixture/test', SPACE_HOST: 'fixture-test.hf.space', FIXTURE_PUBLIC: '1' } : {}),
   }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.resume(); child.stderr.resume();
@@ -104,7 +108,16 @@ try {
   assert.equal((await call('/api/codex/client-target?session=Microduck')).status, 403);
   assert.equal((await call(route, request)).status, 403);
   assert.equal((await call('/api/codex/import', { threadId: importedThread })).status, 403);
-  console.log('Codex context HTTP: pilot gate, lookup, mapping, restart, client target, legacy guards, audit and privacy passed.');
+  await stop(); await start({ shared: false });
+  assert.equal((await call('/api/codex/context?threadId=' + threadId)).body.code, 'codex-not-configured');
+  const standalone = await call('/api/codex/context?threadId=' + standaloneThread);
+  assert.equal(standalone.status, 200);
+  assert.equal(standalone.body.amSessionId, standaloneSession.id);
+  assert.equal(standalone.body.endpointId, null);
+  assert.equal(standalone.body.revision, null);
+  assert.equal(standalone.body.messaging.allowed, true);
+  assert.equal((await call('/api/codex/context?threadId=99999999-9999-4999-8999-999999999999')).status, 404);
+  console.log('Codex context HTTP: pilot gate, lookup, mapping, restart, client target, standalone resolution, legacy guards, audit and privacy passed.');
 } finally {
   await stop(); for (const ws of wss.clients) ws.terminate();
   await new Promise((r) => wss.close(r)); await new Promise((r) => server.close(r));

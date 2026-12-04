@@ -19,20 +19,66 @@ export function configuredEndpoint(config = observationConfig()) {
 // as `bindings` and takes the workspace as it was recorded when the thread was
 // bound, because resolving it is a round trip to the bucket on the main thread
 // (#235). Every decision asks without it, reads the file and resolves the path.
-export function contextForThread(threadId, { sessions, bindings = codexBindings, endpoint = configuredEndpoint(), display = false }) {
+export function contextForThread(threadId, { sessions, bindings = codexBindings, endpoint, config = observationConfig(), display = false }) {
   if (!validThreadId(threadId)) throw new ApiError(400, 'invalid-input', 'An exact Codex thread UUID is required.');
-  const binding = bindings.resolve(endpoint.id, threadId);
-  if (!binding) throw new ApiError(404, 'codex-unmapped', 'This Codex thread is not associated with an AM session.');
-  const session = sessions.find((s) => s.id === binding.amSessionId);
-  if (!session || session.cli !== 'codex' || session.sessionUuid !== binding.amSessionUuid
-      || session.codexSessionId !== threadId) throw new ApiError(409, 'codex-binding-stale', 'The AM session no longer matches this binding.');
-  const cwd = display ? binding.cwd : fs.realpathSync(path.join(WORKSPACES_DIR, session.path ?? session.id));
-  if (cwd !== binding.cwd) throw new ApiError(409, 'codex-workspace-changed', 'The workspace no longer matches this binding.');
-  return { amSessionId: session.id, name: session.name, threadId, endpointId: binding.endpointId,
-    revision: binding.revision, workdir: cwd, archivedAt: session.archivedAt || null,
+
+  const sharedEndpoint = endpoint || (config ? configuredEndpoint(config) : null);
+  if (sharedEndpoint) {
+    const binding = bindings.resolve(sharedEndpoint.id, threadId);
+    if (!binding) throw new ApiError(404, 'codex-unmapped', 'This Codex thread is not associated with an AM session.');
+    const session = sessions.find((s) => s.id === binding.amSessionId);
+    if (!session || session.cli !== 'codex' || session.sessionUuid !== binding.amSessionUuid
+        || session.codexSessionId !== threadId) throw new ApiError(409, 'codex-binding-stale', 'The AM session no longer matches this binding.');
+    const cwd = display ? binding.cwd : fs.realpathSync(path.join(WORKSPACES_DIR, session.path ?? session.id));
+    if (cwd !== binding.cwd) throw new ApiError(409, 'codex-workspace-changed', 'The workspace no longer matches this binding.');
+    return {
+      amSessionId: session.id, name: session.name, threadId, endpointId: binding.endpointId,
+      revision: binding.revision, workdir: cwd, archivedAt: session.archivedAt || null,
+      messaging: session.archivedAt
+        ? {allowed:false, code:'codex-sender-archived', action:'Restore this AM session from Archive before sending messages. The native thread and its history are unchanged.'}
+        : {allowed:true},
+    };
+  }
+
+  // Standalone Codex attribution: when no shared endpoint is configured, resolve
+  // from exact native AM session pins.
+  const matches = sessions.filter((s) => s.cli === 'codex' && s.codexSessionId === threadId);
+  if (matches.length === 0) throw new ApiError(404, 'codex-unmapped', 'This Codex thread is not associated with an AM session.');
+  if (matches.length > 1) throw new ApiError(409, 'codex-pin-ambiguous', 'More than one AM session claims this thread.');
+  const session = matches[0];
+  if (session.codexSharedOnly) throw new ApiError(409, 'codex-not-configured', 'Configure the shared Codex endpoint first.');
+
+  // Check durable binding evidence before allowing standalone resolution:
+  // legacy sessions associated through bindExistingThread do not have codexSharedOnly,
+  // but must never resolve as standalone without their shared endpoint. If binding
+  // records cannot be read, fail closed.
+  const records = bindings.read();
+  const bound = records.find((r) => r.amSessionId === session.id || r.threadId === threadId);
+  if (bound) throw new ApiError(409, 'codex-not-configured', 'Configure the shared Codex endpoint first.');
+
+  const root = fs.realpathSync(WORKSPACES_DIR);
+  let cwd;
+  try {
+    cwd = display ? path.resolve(WORKSPACES_DIR, session.path ?? session.id) : fs.realpathSync(path.join(WORKSPACES_DIR, session.path ?? session.id));
+  } catch {
+    throw new ApiError(409, 'codex-workspace-changed', 'The workspace no longer matches this binding.');
+  }
+  if (!display && (cwd !== root && !cwd.startsWith(root + path.sep))) {
+    throw new ApiError(409, 'codex-workspace-changed', 'The workspace no longer matches this binding.');
+  }
+
+  return {
+    amSessionId: session.id,
+    name: session.name,
+    threadId,
+    endpointId: null,
+    revision: null,
+    workdir: cwd,
+    archivedAt: session.archivedAt || null,
     messaging: session.archivedAt
       ? {allowed:false, code:'codex-sender-archived', action:'Restore this AM session from Archive before sending messages. The native thread and its history are unchanged.'}
-      : {allowed:true} };
+      : {allowed:true},
+  };
 }
 
 // This first slice completes attribution AFTER a manual handoff. It never
