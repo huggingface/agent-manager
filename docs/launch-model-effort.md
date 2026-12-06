@@ -14,7 +14,7 @@ CLI's shared default cannot move it. See `launch` in `server/src/config.js`.
 |---|---|---|---|
 | claude | `--model` | `--effort` low…max | its own `/model` picker (below); aliases if that fails |
 | codex | `-m` | `-c model_reasoning_effort=` per model | `codex debug models` |
-| pi | `--model provider/model` | `--thinking` | `pi --list-models` |
+| pi | `--model provider/model` | `--thinking` | `pi --list-models` (after best-effort `pi update --models`) |
 | opencode | `-m provider/model` | — (TUI ignores a config variant) | `opencode models` |
 | antigravity | `--model` (ids carry a tier, e.g. `gemini-4-argon-high`) | `--effort` low…max | `agy models` (network; the `modelProvider: gemini` setting when only `GEMINI_API_KEY` is set) |
 | hermes | `--provider` + `-m` | `--reasoning` | `~/.hermes/provider_models_cache.json` |
