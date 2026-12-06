@@ -261,6 +261,49 @@ test('pi model table and empty output', () => {
   assert.deepEqual(catalog.parsePiModels('No models available. Use /login to authenticate.\n'), []);
 });
 
+test('piSource refreshes the catalog before listing, tolerates update failures, and propagates list errors', async () => {
+  const table = 'provider  model  context  max-out  thinking  images\nhuggingface  moonshotai/Kimi-K3.1-Pro  1.0M  1.0M  yes  yes\n';
+  const expected = { models: [{ id: 'huggingface/moonshotai/Kimi-K3.1-Pro' }], source: 'pi --list-models' };
+
+  // `pi update --models` runs to completion before `pi --list-models`.
+  const order = [];
+  const build = catalog.piSource({
+    update: async () => {
+      order.push('update:start');
+      await new Promise((r) => setTimeout(r, 10));
+      order.push('update:end');
+    },
+    list: async () => { order.push('list'); return table; },
+  });
+  assert.deepEqual(await build(), expected);
+  assert.deepEqual(order, ['update:start', 'update:end', 'list']);
+
+  // Update rejection / timeout logs a concise warning and still lists models cleanly.
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    const orderOnFail = [];
+    const resilient = catalog.piSource({
+      update: async () => { orderOnFail.push('update'); throw new Error('timed out after 15s'); },
+      list: async () => { orderOnFail.push('list'); return table; },
+    });
+    assert.deepEqual(await resilient(), expected);
+    assert.deepEqual(orderOnFail, ['update', 'list']);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /pi update --models: timed out after 15s/);
+  } finally {
+    console.warn = origWarn;
+  }
+
+  // Listing failures still propagate as before.
+  const broken = catalog.piSource({
+    update: async () => {},
+    list: async () => { throw new Error('exited with 1'); },
+  });
+  await assert.rejects(broken(), /exited with 1/);
+});
+
 test('launch options expose the same HF default used at launch', () => {
   const old = process.env.HF_TOKEN;
   try {

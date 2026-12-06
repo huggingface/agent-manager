@@ -17,6 +17,8 @@
 //              it starts the operator's signed-in Claude, which a test or dev
 //              server must not do. Sessions never inherit the variable.
 //  - codex   : `codex debug models` — JSON with each model's effort levels
+//  - pi      : `pi update --models` (best-effort catalog refresh), then
+//              `pi --list-models`
 //  - opencode: `opencode models` — only providers that have credentials
 //  - antigravity: `agy models` — TSV `id<TAB>label`, asked over the network,
 //              with the same key provider as a launch
@@ -32,6 +34,7 @@ import { scrapeClaudePicker, killGroup, CLAUDE_FAMILIES } from './claude-models.
 
 const FILE = path.join(STATE_DIR, 'cli-models.json');
 const TIMEOUT_MS = 30_000;
+const PI_UPDATE_TIMEOUT_MS = 15_000;
 
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
@@ -154,10 +157,28 @@ export function claudeSource({
   };
 }
 
+/**
+ * The Pi list source. Refreshes Pi's model catalog first (best-effort) so new
+ * upstream models appear without a manual `pi update --models` or rebuild.
+ */
+export function piSource({
+  update = () => runList('pi update --models', { timeout: PI_UPDATE_TIMEOUT_MS }),
+  list = () => runList('pi --list-models'),
+} = {}) {
+  return async () => {
+    try {
+      await update();
+    } catch (e) {
+      console.warn(`[model-catalog] pi update --models: ${String(e && e.message || e).slice(0, 300)}`);
+    }
+    return { models: parsePiModels(await list()), source: 'pi --list-models' };
+  };
+}
+
 const SOURCES = {
   claude: claudeSource(),
   codex: async () => ({ models: parseCodexModels(await runList('codex debug models')), source: 'codex debug models' }),
-  pi: async () => ({ models: parsePiModels(await runList('pi --list-models')), source: 'pi --list-models' }),
+  pi: piSource(),
   opencode: async () => ({ models: parseOpencodeModels(await runList('opencode models')), source: 'opencode models' }),
   antigravity: async () => ({ models: parseAgyModels(await runList(agyCommand('models'))), source: 'agy models' }),
   hermes: async () => {
