@@ -75,6 +75,13 @@ function workspaceLabel(p: string | null) {
 // Serialize the current selection, joining soft-wrapped rows instead of
 // emitting a newline per visual row. Some full-width rows painted with cursor
 // movement lack xterm's wrap flag, so a filled last cell is a second signal.
+//
+// TUIs that draw code blocks as padded boxes also leave
+// screen furniture in the cells: a left margin on every row, padding to the
+// right edge (sometimes NBSP), and — where the padding fills the row — a wrap
+// seam that glued "padding + next row's margin" into the middle of a command.
+// None of that is text the agent wrote, so it is removed here.
+const ODD_SPACE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
 function selectionText(term: Terminal): string {
   try {
     const pos = term.getSelectionPosition?.();
@@ -88,14 +95,21 @@ function selectionText(term: Terminal): string {
       if (!line) continue;
       const startX = y === pos.start.y ? pos.start.x : 0;
       const endX = y === pos.end.y ? pos.end.x : cols;
-      cur += line.translateToString(false, startX, endX);
+      let seg = line.translateToString(false, startX, endX).replace(ODD_SPACE, ' ');
+      // Joining onto a wrapped row: collapse the seam to one space.
+      if (cur && /\s$/.test(cur)) { cur = cur.replace(/\s+$/, ' '); seg = seg.replace(/^\s+/, ''); }
+      cur += seg;
       const lastChar = line.getCell(cols - 1)?.getChars() ?? '';
-      const full = endX >= cols && lastChar !== '' && lastChar !== ' ';
+      const full = endX >= cols && lastChar !== '' && !/\s/.test(lastChar);
       const wrapped = y < pos.end.y && ((buf.getLine(y + 1)?.isWrapped ?? false) || full);
-      if (!wrapped) { out.push(cur.replace(/[ \t]+$/, '')); cur = ''; }
+      if (!wrapped) { out.push(cur.replace(/\s+$/, '')); cur = ''; }
     }
-    if (cur) out.push(cur.replace(/[ \t]+$/, ''));
-    const joined = out.join('\n');
+    if (cur) out.push(cur.replace(/\s+$/, ''));
+    // Drop the indent every non-blank line shares (a code block's margin);
+    // relative indentation inside the block is kept.
+    const indents = out.filter((l) => l.trim()).map((l) => /^ */.exec(l)![0].length);
+    const common = indents.length ? Math.min(...indents) : 0;
+    const joined = out.map((l) => l.slice(common)).join('\n');
     return joined || term.getSelection();
   } catch {
     return term.getSelection();
