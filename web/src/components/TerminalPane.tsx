@@ -72,44 +72,77 @@ function workspaceLabel(p: string | null) {
   return rel ? `workspace/${rel}/` : 'workspace/';
 }
 
-// Serialize the current selection, joining soft-wrapped rows instead of
-// emitting a newline per visual row. Some full-width rows painted with cursor
-// movement lack xterm's wrap flag, so a filled last cell is a second signal.
+// Serialize the current selection the way the agent wrote it, not the way
+// the pane drew it. Three kinds of screen layout are removed:
 //
-// TUIs that draw code blocks as padded boxes also leave
-// screen furniture in the cells: a left margin on every row, padding to the
-// right edge (sometimes NBSP), and — where the padding fills the row — a wrap
-// seam that glued "padding + next row's margin" into the middle of a command.
-// None of that is text the agent wrote, so it is removed here.
+//  - Soft wraps: rows xterm flags as wrapped (or whose last cell is filled,
+//    for rows painted with cursor movement) are joined, not split by newlines.
+//  - A TUI's own wrapping. Antigravity word-wraps long lines itself, ending
+//    each row with a real newline and hanging the rest LESS indented than the
+//    line it continues (a code line at column 4 continues at column 2). Such a
+//    row is joined to the one before when the next word could not have fit
+//    there: with nothing between them if the row was cut inside a word (two
+//    or more rows end on the same column), with one space if it broke at one.
+//  - Margins and padding: odd spaces (NBSP etc.) become plain spaces, trailing
+//    whitespace goes, and indentation is kept only relative to the
+//    least-indented line, so a code block's margin is not copied.
+//
+// Rows that are not joined keep their newlines, so a real multi-line block
+// still pastes as several lines.
 const ODD_SPACE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
+type SelRow = { text: string; indent: number; end: number; blank: boolean; soft: boolean; padded: boolean };
 function selectionText(term: Terminal): string {
   try {
     const pos = term.getSelectionPosition?.();
     if (!pos) return term.getSelection();
     const buf = term.buffer.active;
     const cols = term.cols;
-    const out: string[] = [];
-    let cur = '';
+    const rows: SelRow[] = [];
     for (let y = pos.start.y; y <= pos.end.y; y++) {
       const line = buf.getLine(y);
       if (!line) continue;
       const startX = y === pos.start.y ? pos.start.x : 0;
       const endX = y === pos.end.y ? pos.end.x : cols;
-      let seg = line.translateToString(false, startX, endX).replace(ODD_SPACE, ' ');
-      // Joining onto a wrapped row: collapse the seam to one space.
-      if (cur && /\s$/.test(cur)) { cur = cur.replace(/\s+$/, ' '); seg = seg.replace(/^\s+/, ''); }
-      cur += seg;
+      const cells = line.translateToString(false, startX, endX).replace(ODD_SPACE, ' ');
+      const raw = cells.replace(/\s+$/, '');
+      const lead = /^ */.exec(raw)![0].length;
       const lastChar = line.getCell(cols - 1)?.getChars() ?? '';
       const full = endX >= cols && lastChar !== '' && !/\s/.test(lastChar);
-      const wrapped = y < pos.end.y && ((buf.getLine(y + 1)?.isWrapped ?? false) || full);
-      if (!wrapped) { out.push(cur.replace(/\s+$/, '')); cur = ''; }
+      const soft = y < pos.end.y && ((buf.getLine(y + 1)?.isWrapped ?? false) || full);
+      // indent and end are absolute columns, so a selection that starts mid-row
+      // still knows how far in its first line sits.
+      rows.push({ text: raw.slice(lead), indent: startX + lead, end: startX + raw.length,
+        blank: !raw.trim(), soft, padded: cells.length > raw.length });
     }
-    if (cur) out.push(cur.replace(/\s+$/, ''));
-    // Drop the indent every non-blank line shares (a code block's margin);
-    // relative indentation inside the block is kept.
-    const indents = out.filter((l) => l.trim()).map((l) => /^ */.exec(l)![0].length);
-    const common = indents.length ? Math.min(...indents) : 0;
-    const joined = out.map((l) => l.slice(common)).join('\n');
+    if (!rows.length) return term.getSelection();
+    const wrapAt = Math.max(...rows.map((r) => r.end));
+    const atEdge = rows.filter((r) => r.end === wrapAt).length;
+    // The selection's longest row underestimates where the TUI wraps (a short
+    // block's longest line says nothing about it), so never assume it wraps
+    // further than a few columns short of the pane's edge.
+    const width = Math.max(wrapAt, cols - 4);
+    const lines: { indent: number; text: string }[] = [];
+    let cur = { indent: rows[0].indent, text: rows[0].text };
+    for (let i = 0; i < rows.length - 1; i++) {
+      const r = rows[i];
+      const next = rows[i + 1];
+      let join: string | null = null;
+      if (r.soft) {
+        // A real soft wrap ends in a character; a padded row ends in spaces, and
+        // the gap (padding + the next row's margin) was one space of text at most.
+        join = r.padded || next.indent > 0 ? ' ' : '';
+      } else if (!r.blank && !next.blank && next.indent < cur.indent) {
+        const firstWord = /^\S+/.exec(next.text)![0];
+        if (r.end === wrapAt && atEdge >= 2) join = '';
+        else if (r.end + 1 + firstWord.length > width) join = ' ';
+      }
+      if (join !== null) cur.text += join + next.text;
+      else { lines.push(cur); cur = { indent: next.indent, text: next.text }; }
+    }
+    lines.push(cur);
+    const used = lines.filter((l) => l.text);
+    const base = used.length ? Math.min(...used.map((l) => l.indent)) : 0;
+    const joined = lines.map((l) => (l.text ? ' '.repeat(l.indent - base) + l.text : '')).join('\n');
     return joined || term.getSelection();
   } catch {
     return term.getSelection();
