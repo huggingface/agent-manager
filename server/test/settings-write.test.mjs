@@ -181,6 +181,29 @@ try {
     fs.readFileSync(CONFIG, 'utf8') === damaged);
   fs.writeFileSync(CONFIG, before);
 
+  // ---- a skip list saved before newer defaults shipped picks them up ----
+  const ADDED = ['cache/huggingface', '.local/share/uv'];
+  fs.writeFileSync(CONFIG, JSON.stringify({ ...CONFIG_A, backup: { every: 'never', dataset: '', exclude: ['node_modules', 'dist'] } }));
+  const legacy = await api('/api/config');
+  check('a saved skip list without a version is read with the newer defaults appended',
+    JSON.stringify(legacy.body?.backup?.exclude) === JSON.stringify(['node_modules', 'dist', ...ADDED])
+      && Number.isInteger(legacy.body?.backup?.excludeVersion) && legacy.body.backup.excludeVersion >= 1,
+    JSON.stringify(legacy.body?.backup));
+  const removed = await putConfig({ ...legacy.body, backup: { ...legacy.body.backup, exclude: ['node_modules', 'dist', '.local/share/uv'] } }, legacy.body.rev);
+  const afterRemove = await api('/api/config');
+  check('an operator who then removes one keeps it removed',
+    removed.status === 200 && JSON.stringify(afterRemove.body?.backup?.exclude) === JSON.stringify(['node_modules', 'dist', '.local/share/uv'])
+      && JSON.parse(fs.readFileSync(CONFIG, 'utf8')).backup.excludeVersion === legacy.body.backup.excludeVersion,
+    JSON.stringify(afterRemove.body?.backup));
+  const unversioned = await putConfig({ ...CONFIG_A, backup: { every: 'never', dataset: '', exclude: ['dist'] } }, afterRemove.body.rev);
+  check('a list written without the version it was read at is given the newer defaults',
+    JSON.stringify(unversioned.body?.backup?.exclude) === JSON.stringify(['dist', ...ADDED]),
+    JSON.stringify(unversioned.body?.backup));
+  fs.writeFileSync(CONFIG, JSON.stringify({ ...CONFIG_A, backup: { every: 'never', dataset: '', exclude: [] } }));
+  check('an emptied list is not refilled by the migration',
+    JSON.stringify((await api('/api/config')).body?.backup?.exclude) === '[]');
+  fs.writeFileSync(CONFIG, before);
+
   // ---- descriptions, and the skill derived from them ----
   const notesOne = await putNotes({ [PROBE_KEY]: 'mark-a' }, null);
   check('descriptions save the same way', notesOne.status === 200 && notesOne.body?.notes?.[PROBE_KEY] === 'mark-a'

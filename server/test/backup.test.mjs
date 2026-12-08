@@ -4,6 +4,7 @@ import {
   EVERY_MS, INTERVALS, intervalMs, validRepoId, jobArgs, JOB_SCRIPT, JOB_FLAVOR,
   hasToken, unavailableReason, runNowBlockedBy, jobName, jobsUrl, isActiveStage, parseJobId,
   normalizeExclude, MAX_EXCLUDES, DEFAULT_EXCLUDE, excludeFromConfig,
+  EXCLUDE_ADDITIONS, EXCLUDE_VERSION, isDefaultExclude,
 } from '../src/backup.js';
 
 // The rule that is not obvious and cost a Hub round-trip to learn: `**/x/**` does
@@ -17,12 +18,53 @@ test('a config that never set a skip list gets the default, an emptied one stays
   // An emptied list must NOT refill itself, or clearing the field in Settings
   // would come back on the next read and the operator could never turn it off.
   assert.deepEqual(excludeFromConfig([]), []);
+  assert.deepEqual(excludeFromConfig([], 0), [], 'not even by migration');
   // A set list is passed through the same validation as anything else.
-  assert.deepEqual(excludeFromConfig(['  env  ', '/env/']), ['env']);
-  assert.deepEqual(excludeFromConfig(['a', 'rm -rf /']), ['a']);
+  assert.deepEqual(excludeFromConfig(['  env  ', '/env/'], EXCLUDE_VERSION), ['env']);
+  assert.deepEqual(excludeFromConfig(['a', 'rm -rf /'], EXCLUDE_VERSION), ['a']);
   // Junk in the config file falls back to nothing rather than to the default:
   // it IS a set value, just not a usable one.
   assert.deepEqual(excludeFromConfig('node_modules'), []);
+});
+
+test('a saved skip list picks up defaults shipped after it was saved, once', () => {
+  const added = EXCLUDE_ADDITIONS.flat();
+  assert.deepEqual(added, ['cache/huggingface', '.local/share/uv']);
+  assert.equal(EXCLUDE_VERSION, EXCLUDE_ADDITIONS.length);
+  // A list saved before versioning (no excludeVersion) is offered every
+  // addition, appended after the operator's own entries, in shipped order.
+  const legacy = DEFAULT_EXCLUDE.filter((t) => !added.includes(t)).concat(['dist']);
+  assert.deepEqual(excludeFromConfig(legacy), [...legacy, ...added]);
+  assert.deepEqual(excludeFromConfig(legacy, undefined), excludeFromConfig(legacy, 0));
+  assert.deepEqual(excludeFromConfig(['dist'], 'junk'), ['dist', ...added]);
+  // Already present (e.g. saved after the default shipped): not duplicated.
+  assert.deepEqual(excludeFromConfig(['cache/huggingface', 'dist']), ['cache/huggingface', 'dist', '.local/share/uv']);
+  // Stamped with the current version: an explicit removal stays removed.
+  assert.deepEqual(excludeFromConfig(['dist'], EXCLUDE_VERSION), ['dist']);
+  assert.deepEqual(excludeFromConfig(['dist'], EXCLUDE_VERSION + 5), ['dist'], 'a newer stamp is not a reason to add');
+  // Every addition is a real default that survives validation.
+  for (const t of added) assert.ok(DEFAULT_EXCLUDE.includes(t), `${t} must be a default`);
+  assert.deepEqual(normalizeExclude(added), added);
+  assert.ok(Object.isFrozen(EXCLUDE_ADDITIONS) && EXCLUDE_ADDITIONS.every(Object.isFrozen));
+});
+
+test('migrating defaults in never truncates an operator list that was within the old cap', () => {
+  // The cap was 40 before additions shipped; a full legacy list keeps every
+  // entry and still gains every addition.
+  const full = Array.from({ length: 40 }, (_, i) => `d${i}`);
+  const out = excludeFromConfig(full);
+  assert.deepEqual(out.slice(0, 40), full);
+  assert.deepEqual(out.slice(40), EXCLUDE_ADDITIONS.flat());
+  assert.ok(40 + EXCLUDE_ADDITIONS.flat().length <= MAX_EXCLUDES);
+  // At the cap, only an appended default can fall off — never the operator's.
+  const capped = Array.from({ length: MAX_EXCLUDES }, (_, i) => `d${i}`);
+  assert.deepEqual(excludeFromConfig(capped), capped);
+});
+
+test('the shipped defaults skip the Hub cache and uv-managed installs', () => {
+  for (const t of ['cache/huggingface', '.local/share/uv']) assert.ok(DEFAULT_EXCLUDE.includes(t), t);
+  // Not the whole of .local/share: it also holds application state.
+  assert.ok(!DEFAULT_EXCLUDE.includes('.local') && !DEFAULT_EXCLUDE.includes('.local/share'));
 });
 
 test('the default skip list keeps ambiguous build dirs', () => {
@@ -331,4 +373,13 @@ test('restore-defaults has something to restore to, and knows when it does not',
   assert.notDeepEqual(trimmed, [...DEFAULT_EXCLUDE]);
   assert.deepEqual(excludeFromConfig(undefined), [...DEFAULT_EXCLUDE]);
   assert.deepEqual(excludeFromConfig([]), [], 'an emptied list stays empty');
+  assert.equal(isDefaultExclude(excludeFromConfig(undefined)), true);
+  assert.equal(isDefaultExclude(trimmed), false);
+  assert.equal(isDefaultExclude([...DEFAULT_EXCLUDE, 'dist']), false);
+  // A saved copy of the old defaults, once migrated, holds every default in a
+  // different order: that is the default list, and Restore would do nothing.
+  const added = EXCLUDE_ADDITIONS.flat();
+  const migrated = excludeFromConfig(DEFAULT_EXCLUDE.filter((t) => !added.includes(t)));
+  assert.notDeepEqual(migrated, [...DEFAULT_EXCLUDE]);
+  assert.equal(isDefaultExclude(migrated), true);
 });

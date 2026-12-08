@@ -915,10 +915,11 @@ export default function SettingsView({
                           who trims it has no way back without retyping 30 names. Hidden when
                           the list already matches the defaults, so it is never a no-op —
                           compared against the local edit rather than the server's copy, or it
-                          would linger until the next status poll. */}
+                          would linger until the next status poll. Order is ignored: a saved
+                          list that was given newer defaults holds them all, appended. */}
                       {bk.excludeDefaults?.length > 0
                         && (cfg.backup.exclude.length !== bk.excludeDefaults.length
-                          || cfg.backup.exclude.some((t, i) => t !== bk.excludeDefaults[i])) && (
+                          || cfg.backup.exclude.some((t) => !bk.excludeDefaults.includes(t))) && (
                         <button
                           className="btn-ghost skiprestore"
                           onClick={() => setCfg({ ...cfg, backup: { ...cfg.backup, exclude: [...bk.excludeDefaults] } })}
