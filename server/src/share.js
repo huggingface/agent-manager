@@ -493,7 +493,7 @@ ${gateBlock}---
 
 # ${title}
 
-One ${harnessLabel} session, exported from [Agent Manager](https://huggingface.co/spaces/lvwerra/agent-manager-template).
+One ${harnessLabel} session, exported from [Agent Manager](https://huggingface.co/spaces/huggingface/agent-manager-template).
 
 ${gated
     ? '> **Access: approved people only.** The repo name, this card and the file list are public; reading the trace requires per-user approval.'

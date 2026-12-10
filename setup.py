@@ -12,7 +12,7 @@ log in to each agent inside its terminal (run `claude`, `codex`, ...).
 import sys
 from huggingface_hub import HfApi, Volume, create_bucket
 
-TEMPLATE = "lvwerra/agent-manager-template"
+TEMPLATE = "huggingface/agent-manager-template"
 
 if __name__ == "__main__":
     target = sys.argv[1] if len(sys.argv) > 1 else None  # optional "you/your-space"
