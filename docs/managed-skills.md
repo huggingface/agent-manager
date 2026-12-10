@@ -20,10 +20,14 @@ Distinct sources that collide after case, extension, normalization or truncation
 are rejected before either source or installation bytes change. The global
 session/group `slugify` function is unchanged.
 
-Each installed `SKILL.md` gets a quoted `description:` taken from the source's
+Each installed `SKILL.md` gets a `description:` taken from the source's
 frontmatter `description:` (or, failing that, its first heading or line). Runs
-of whitespace collapse to one space and the value is capped at 1024 characters,
-the Agent Skills spec limit.
+of whitespace collapse to one space, the value is capped at 1024 characters
+(the Agent Skills spec limit), and it is written as a YAML double-quoted scalar
+with backslashes, quotes and control characters escaped. Installed bytes from an
+earlier release's rendering stay recognized as the manager's own: a save that was
+interrupted before an upgrade completes with the current rendering, and such
+installations can be adopted after the manifest is lost.
 
 Distribution is still enabled only by `SPACE_ID` or `AM_DISTRIBUTE_SKILLS=1`.
 The destinations remain ordinary `HOME/.agents/skills`, Claude's configured
