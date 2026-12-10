@@ -24,6 +24,7 @@ import {
 } from './history-store.js';
 import { createTerminalModeTracker } from './terminal-modes.js';
 import { createInputRequiredTracker } from './input-required.js';
+import { withCpuHints } from './resources.js';
 
 // libghostty-vt ships prebuilts for linux x64/arm64 and macOS arm64. Loading it
 // is guarded so a platform without a prebuilt still boots and says so, rather
@@ -42,12 +43,14 @@ try {
 // read its model picker (model-catalog.js). A session must not pass that on
 // to a test or dev server it starts, so it is not part of a session's env.
 const { AM_CLAUDE_MODEL_PROBE: _probe, ...SERVER_ENV } = process.env;
-export const TERM_ENV = {
+// Every session's env starts from this, so the CPU-count hints for
+// quota-limited containers (resources.js) reach every CLI and shell.
+export const TERM_ENV = withCpuHints({
   ...SERVER_ENV,
   TERM: 'xterm-256color',
   COLORTERM: 'truecolor',
   LANG: process.env.LANG || 'C.UTF-8',
-};
+});
 
 // Resolve app-owned helpers from the checkout rather than assuming the Docker
 // layout. In the image this is /app/scripts; in a local install it is the
