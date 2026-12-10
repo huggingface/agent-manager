@@ -26,6 +26,10 @@ export function skillId(filename) {
   return id;
 }
 
+// The Agent Skills spec allows descriptions up to 1024 characters; clients
+// match on the whole string, including any trailing "Use when..." triggers.
+export const SKILL_DESCRIPTION_MAX = 1024;
+
 export function generatedSkill(filename, content) {
   const id = skillId(filename);
   let body = content, desc = '';
@@ -36,7 +40,7 @@ export function generatedSkill(filename, content) {
     body = fm[2];
   }
   if (!desc) desc = (body.match(/^#+\s*(.+)$/m)?.[1] || body.split('\n').find((l) => l.trim()) || id).trim();
-  desc = desc.replace(/\s+/g, ' ').slice(0, 300).replace(/"/g, '\\"');
+  desc = desc.replace(/\s+/g, ' ').slice(0, SKILL_DESCRIPTION_MAX).replace(/"/g, '\\"');
   return `---\nname: ${id}\ndescription: "${desc}"\n---\n\n${body.trim()}\n`;
 }
 

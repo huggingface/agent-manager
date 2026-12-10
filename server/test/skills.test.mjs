@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { createSkillsService, generatedSkill, retiredSkillTargetDirs, skillId, skillTargetDirs } from '../src/skills.js';
+import { createSkillsService, generatedSkill, retiredSkillTargetDirs, SKILL_DESCRIPTION_MAX, skillId, skillTargetDirs } from '../src/skills.js';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 function fixture(t, count = 5) {
@@ -43,6 +43,33 @@ test('valid mapping remains compatible and collisions never replace bytes', asyn
     await rejects(f.service.create(name, 'replacement'));
     assert.equal(read(f.source(name)), 'original');
   }
+});
+
+test('frontmatter descriptions keep up to 1024 characters, including trailing triggers', () => {
+  assert.equal(SKILL_DESCRIPTION_MAX, 1024);
+  const described = (text) => {
+    const m = generatedSkill('demo.md', `---\nname: demo\ndescription: ${text}\n---\n# Demo\nbody\n`).match(/^description: "(.*)"$/m);
+    return m[1].replace(/\\"/g, '"');
+  };
+  const sized = (n, tail = ' Use when asked to demo.') => 'x'.repeat(n - tail.length) + tail;
+  for (const n of [301, 404, 494, 1000, 1023, 1024]) {
+    const text = sized(n);
+    assert.equal(text.length, n);
+    assert.equal(described(text), text, `${n}-char description was changed`);
+    assert.ok(described(text).endsWith('Use when asked to demo.'));
+  }
+  for (const n of [1025, 1500, 5000]) {
+    const text = 'y'.repeat(n);
+    assert.equal(described(text), 'y'.repeat(1024), `${n}-char description was not capped at 1024`);
+  }
+  // Normalization and escaping are unchanged: whitespace collapses before the cap, and quotes are escaped after it.
+  assert.equal(described(`"${'a '.repeat(600)}"`), 'a '.repeat(512));
+  const quoted = 'say "hi" '.repeat(120);
+  assert.equal(described(quoted), quoted.slice(0, 1024));
+  assert.match(generatedSkill('demo.md', `---\ndescription: ${quoted}\n---\n`), /description: "say \\"hi\\" say/);
+  // The heading fallback obeys the same cap.
+  const heading = generatedSkill('demo.md', `# ${'h'.repeat(1500)}\nbody`).match(/^description: "(.*)"$/m)[1];
+  assert.equal(heading, 'h'.repeat(1024));
 });
 
 test('owned lifecycle, restart, all targets, support files and permanent deletion', async (t) => {

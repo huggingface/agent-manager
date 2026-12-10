@@ -26,6 +26,8 @@ const mutations = [
   ['pre-existing directory ownership', 'if (t.dirOwned)', 'if (true)'],
   ['recursive directory deletion', 'io.unlinkSync(t.path);', 'io.rmSync(path.dirname(t.path), { recursive: true, force: true });'],
   ['pending deletion protection', /if \(m\.skills\[name\]\?\.pending\?\.kind === 'delete'\)|if \(r\?\.pending\?\.kind === 'delete'\)/g, 'if (false)'],
+  ['description keeps up to 1024 characters', '.slice(0, SKILL_DESCRIPTION_MAX)', '.slice(0, 300)'],
+  ['description is capped', '.slice(0, SKILL_DESCRIPTION_MAX)', ''],
   ['temporary exclusive creation', 'fs.constants.O_EXCL | fs.constants.O_NOFOLLOW', 'fs.constants.O_TRUNC'],
 ];
 let failed = 0;
@@ -37,7 +39,7 @@ for (const [name, from, to] of mutations) {
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     fs.writeFileSync(path.join(root, 'src/skills.js'), source.replace(from, to));
     fs.writeFileSync(path.join(root, 'test/skills.test.mjs'), suite);
-    const run = spawnSync(process.execPath, [path.join(root, 'test/skills.test.mjs')], { encoding: 'utf8', timeout: 30000 });
+    const run = spawnSync(process.execPath, ['--test-reporter=tap', path.join(root, 'test/skills.test.mjs')], { encoding: 'utf8', timeout: 30000 });
     const killed = run.status !== 0 && /not ok/.test(run.stdout);
     console.log(`${killed ? 'KILLED' : 'SURVIVED'} ${name}`);
     if (!killed) { failed++; console.log((run.stderr || run.stdout).slice(-800)); }

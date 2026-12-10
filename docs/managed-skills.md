@@ -20,6 +20,11 @@ Distinct sources that collide after case, extension, normalization or truncation
 are rejected before either source or installation bytes change. The global
 session/group `slugify` function is unchanged.
 
+Each installed `SKILL.md` gets a quoted `description:` taken from the source's
+frontmatter `description:` (or, failing that, its first heading or line). Runs
+of whitespace collapse to one space and the value is capped at 1024 characters,
+the Agent Skills spec limit.
+
 Distribution is still enabled only by `SPACE_ID` or `AM_DISTRIBUTE_SKILLS=1`.
 The destinations remain ordinary `HOME/.agents/skills`, Claude's configured
 skills directory, `HOME/.hermes/skills`, and the `.agents/skills` directory
