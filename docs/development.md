@@ -152,7 +152,7 @@ inspected, archived, or deleted.
 | `DATA_DIR` | see purpose | Data root; `/data` in Docker, `./data` from the backend working directory otherwise |
 | `AM_SCROLLBACK_BYTES` | `67108864` | Maximum Ghostty scrollback memory per session |
 | `AM_RESIZE_SETTLE_MS` | `120` | Quiet period before a resize is applied to the PTY |
-| `AM_CPU_HINTS` | auto | Under a CPU quota (fewer usable than visible CPUs), sessions get `PYTEST_XDIST_AUTO_NUM_WORKERS`, `PYTHON_CPU_COUNT` and `OMP_NUM_THREADS` set to the usable count unless already set. `0`/`off` disables; a positive integer forces that count |
+| `AM_CPU_HINTS` | auto | Under a CPU quota (fewer usable than visible CPUs), sessions get `PYTEST_XDIST_AUTO_NUM_WORKERS`, `PYTHON_CPU_COUNT` and `OMP_NUM_THREADS` set to the usable count unless already set. `0`/`off` disables; an integer from 1 to 2147483647 forces that count. Shared Codex sessions run tools in the separate Codex daemon, which does not inherit this, so set those variables in the daemon's environment |
 | `BIND_HOST` | `127.0.0.1` | HTTP + WS bind address (`0.0.0.0` in the container image) |
 | `AM_FRAME_ANCESTORS` | — | Extra origins allowed to embed the app in a frame (comma-separated exact origins) |
 | `ANTHROPIC_API_KEY` | — | Claude Code / opencode / Hermes (Space **secret**) |

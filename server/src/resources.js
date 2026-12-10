@@ -9,13 +9,20 @@
 // count the session env gets the variables those tools honour. Where both
 // agree (bare metal, macOS, an unlimited container) nothing is added.
 //
-// AM_CPU_HINTS=0|off|false turns this off; AM_CPU_HINTS=<n> forces <n>.
+// AM_CPU_HINTS=0|off|false turns this off; AM_CPU_HINTS=<n> (1..2147483647)
+// forces <n>.
 // A variable already set to a non-empty value is never overridden.
+//
+// Shared Codex sessions are the exception to "every session": their tools run
+// in the separately managed Codex daemon, which does not inherit this env, so
+// the hint variables must be set in the daemon's own environment.
 import os from 'node:os';
 
 export const CPU_HINT_VARS = ['PYTEST_XDIST_AUTO_NUM_WORKERS', 'PYTHON_CPU_COUNT', 'OMP_NUM_THREADS'];
 
 const OFF = new Set(['0', 'off', 'false']);
+// Largest count the consumers accept (a C int); anything above falls back to detection.
+const MAX_CPUS = 2147483647;
 
 export function detectCpus() {
   return { cpus: os.availableParallelism(), visible: os.cpus().length };
@@ -26,7 +33,8 @@ export function cpuHints({ cpus, visible, env = {} }) {
   const raw = String(env.AM_CPU_HINTS ?? '').trim().toLowerCase();
   if (OFF.has(raw)) return {};
   let target = null;
-  if (/^\d+$/.test(raw) && Number(raw) > 0) target = Number(raw);
+  const forced = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (Number.isSafeInteger(forced) && forced >= 1 && forced <= MAX_CPUS) target = forced;
   else if (Number.isInteger(cpus) && cpus > 0 && cpus < visible) target = cpus;
   if (target == null) return {};
   const hints = {};

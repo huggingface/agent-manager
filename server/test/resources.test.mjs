@@ -36,12 +36,14 @@ test('AM_CPU_HINTS=0|off|false disables, case-insensitive', () => {
 test('AM_CPU_HINTS=<n> forces n, even without a quota, and still yields to set vars', () => {
   assert.deepEqual(cpuHints({ cpus: 64, visible: 64, env: { AM_CPU_HINTS: '4' } }), all(4));
   assert.deepEqual(cpuHints({ cpus: 8, visible: 64, env: { AM_CPU_HINTS: '16' } }), all(16));
+  assert.deepEqual(cpuHints({ cpus: 64, visible: 64, env: { AM_CPU_HINTS: '2147483647' } }), all(2147483647));
+  assert.deepEqual(cpuHints({ cpus: 64, visible: 64, env: { AM_CPU_HINTS: '007' } }), all(7));
   assert.deepEqual(cpuHints({ cpus: 8, visible: 64, env: { AM_CPU_HINTS: '4', OMP_NUM_THREADS: '1' } }),
     { PYTEST_XDIST_AUTO_NUM_WORKERS: '4', PYTHON_CPU_COUNT: '4' });
 });
 
-test('an invalid or blank AM_CPU_HINTS falls back to detection', () => {
-  for (const v of ['', '  ', 'abc', '-3', '2.5', 'auto']) {
+test('an invalid, oversized or blank AM_CPU_HINTS falls back to detection', () => {
+  for (const v of ['', '  ', 'abc', '-3', '2.5', 'auto', '2147483648', '1000000000000000000000', '9'.repeat(309)]) {
     assert.deepEqual(cpuHints({ cpus: 8, visible: 64, env: { AM_CPU_HINTS: v } }), all(8), JSON.stringify(v));
     assert.deepEqual(cpuHints({ cpus: 64, visible: 64, env: { AM_CPU_HINTS: v } }), {}, JSON.stringify(v));
   }
