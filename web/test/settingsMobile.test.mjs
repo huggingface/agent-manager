@@ -1,8 +1,7 @@
 // The settings page on a phone, in a real browser.
 //
 // Two things here are invariants rather than taste, and both were reported by
-// the operator ("all over the place on mobile", "the backup now button should
-// be below the time options"):
+// the operator ("all over the place on mobile"):
 //
 //   1. ONE horizontal gutter. The header, the section tabs and the page body
 //      start on the same rail. This is easy to break by accident because two
@@ -15,10 +14,8 @@
 //      the pane, so a change to the pane's width or padding can silently move
 //      the breakpoint.
 //
-// Plus the backup section's reading order: intervals → cost note → Back up now.
-//
 // The real SettingsView against a stubbed api module, so the fixture can hold
-// the states worth measuring (backup enabled with a token, a full skip list).
+// the states worth measuring.
 // Run with:  node test/settingsMobile.test.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -44,21 +41,9 @@ const cfg = {
   jobs: { askAboveUsd: 5 },
   archive: { after: 'month' },
   revive: { enabled: true, days: 3, continue: true },
-  backup: { every: '1h', dataset: 'me/backup', exclude: ['node_modules', '.venv', '__pycache__', 'dist'] },
-};
-const bk = {
-  every: '1h', source: '/data', staging: '/tmp/s', dataset: 'me/backup',
-  defaults: { dataset: 'me/backup', staging: '/tmp/s' },
-  hasToken: true, canRunNow: true, running: false, unavailable: null,
-  last: { at: 1, jobId: 'j', stage: 'done' }, jobName: 'backup', jobsUrl: 'https://example.invalid',
-  exclude: cfg.backup.exclude, excludeDefaults: cfg.backup.exclude, excludeIsDefault: true,
-  health: null, failures: 0, lastFailure: null, lastSuccessAt: 1, nextDue: 2,
-  datasetPrivate: true, error: null,
 };
 export const getConfig = () => Promise.resolve(structuredClone(cfg));
 export const saveConfig = () => Promise.resolve({ ok: true });
-export const backupStatus = () => Promise.resolve(structuredClone(bk));
-export const runBackup = () => Promise.resolve({ job: 'j2' });
 export const getSecrets = () => Promise.resolve({ detected: ['HF_TOKEN'], notes: { HF_TOKEN: 'Hub access.' } });
 export const saveSecrets = () => Promise.resolve({ ok: true });
 export const checkUpdate = () => Promise.resolve({ ok: true, canUpdate: false, behind: false, current: 'abc1234' });
@@ -121,7 +106,7 @@ const open = async (width) => {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   await page.setContent(`<style>${css}</style><div id="root"></div>`);
   await page.addScriptTag({ path: bundle });
-  await page.waitForFunction(() => !!document.querySelector('.tagf'));   // backup section painted
+  await page.waitForFunction(() => !!document.querySelector('.setting-row .cfg-ctl'));   // settings painted
   return page;
 };
 
@@ -137,8 +122,6 @@ try {
       const row = [...document.querySelectorAll('.setting-row')].find((r) => r.querySelector('.cfg-ctl'));
       const label = row.querySelector('.s-label').getBoundingClientRect();
       const ctl = row.querySelector('.cfg-ctl').getBoundingClientRect();
-      const order = [...document.querySelectorAll('.settings-page *')];
-      const at = (el) => order.indexOf(el);
       return {
         back: left('.brand .icon-btn'),
         tab: left('.settings-navitem'),
@@ -148,10 +131,6 @@ try {
         scroll: main.scrollWidth,
         client: main.clientWidth,
         stacked: ctl.top >= label.bottom,
-        intervals: at([...document.querySelectorAll('.cfg-seg')].find((s) => s.textContent.includes('24h'))),
-        cost: at(document.querySelector('.s-warn')),
-        backup: at(document.querySelector('.bk-now')),
-        skips: at(document.querySelector('.tagf')),
       };
     });
 
@@ -163,9 +142,6 @@ try {
       ));
     check('nothing hangs past the scroller', () => assert.equal(m.scroll, m.client));
     check('a control sits under its label, not beside it', () => assert.ok(m.stacked));
-    check('backup reads: intervals, then the cost note, then "Back up now", then the skip list',
-      () => assert.ok(m.intervals < m.cost && m.cost < m.backup && m.backup < m.skips,
-        `got ${JSON.stringify({ i: m.intervals, c: m.cost, b: m.backup, s: m.skips })}`));
     await page.close();
     console.log('');
   }

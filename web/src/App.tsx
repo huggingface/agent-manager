@@ -47,7 +47,7 @@ const VV_DEBUG = new URLSearchParams(location.search).has('vvdebug');
 const ViewportDebug = lazy(() => import('./components/ViewportDebug'));
 // Only dev-preview Spaces render it (AM_DEV_PREVIEW=1), so it stays out of the entry chunk.
 const DevPreviewBar = lazy(() => import('./components/DevPreviewBar'));
-// Shown only while a backup or a checkpoint is failing. If the chunk cannot be
+// Shown only while a checkpoint is failing or the disk is low. If the chunk cannot be
 // fetched the app carries on without the line rather than fail with it.
 const HealthBanners = lazy(() => import('./components/HealthBanners').catch(() => ({ default: () => null })));
 
@@ -461,7 +461,7 @@ export default function App() {
   // app reopens by itself within a check cycle of the lock clearing. While
   // unlocked it is re-read every 30 s in a visible tab, so status that changes
   // without a lock transition (the unverified-bucket warning clearing once the
-  // bucket verifies, backup health) is accurate without a reload. Cached state
+  // bucket verifies, checkpoint health) is accurate without a reload. Cached state
   // on the server: no Hub work per tab.
   useEffect(() => {
     const t = setInterval(() => { if (info?.locked || !document.hidden) loadInfo(); }, info?.locked ? 15_000 : 30_000);
@@ -1561,7 +1561,7 @@ export default function App() {
         {/* Visible where you already are, on every view. Rides on /api/info,
             which is polled every 15s, so no new request for the normal case. */}
         {noBucket && !showBucket && <NoBucketBanner onShow={() => { setSettingsOpen(false); setBucketAsked(true); }} />}
-        {(info?.backup || info?.checkpoint || info?.disk) && <Suspense><HealthBanners backup={info.backup} checkpoint={info.checkpoint} disk={info.disk} onOpenSettings={() => { setSettingsPage('general'); setSettingsOpen(true); }} /></Suspense>}
+        {(info?.checkpoint || info?.disk) && <Suspense><HealthBanners checkpoint={info.checkpoint} disk={info.disk} /></Suspense>}
         <div className="stage">
           {renderTiles(
             isMobile && !mobileStage

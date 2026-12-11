@@ -88,7 +88,7 @@ test('WebSocket destinations are upgrade-only and preserve the other admission c
 
 test('contact/delivery and external-operation reads include route aliases', () => {
   for (const route of ['/api/remote/fixture/stream', '/api/remote/fixture/messages', '/API/REMOTE/fixture/MESSAGES/',
-    '/api/update/check', '/api/backup/status', '/api/share/access', '/api/sessions/fixture/share/']) assert.ok(protectedRead(route), route);
+    '/api/update/check', '/api/share/access', '/api/sessions/fixture/share/']) assert.ok(protectedRead(route), route);
   for (const route of ['/api/health', '/api/info', '/api/trace/fixture', '/api/files/fixture/raw',
     '/api/sessions/fixture/remote', '/api/remote/fixture/ping']) assert.equal(protectedRead(route), false, route);
 });

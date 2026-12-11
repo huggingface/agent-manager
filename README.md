@@ -138,8 +138,7 @@ unfinished turn picks up by itself. Configure both in **Settings → General →
 Restart sessions after a reboot** ([details](docs/session-revive.md)).
 
 Without a bucket, local files and logins are temporary. For details on what is
-saved, see [state checkpoints](docs/agent-state-checkpoints.md) and
-[bucket backups](docs/bucket-backup.md).
+saved, see [state checkpoints](docs/agent-state-checkpoints.md).
 
 ## Go further
 

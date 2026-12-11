@@ -221,7 +221,7 @@ try {
   // ---- 1. never verified: locked, checking, safe routes only ----
   let i = await info();
   check('boot without evidence: locked with reason checking', i.locked === true && i.lockReason === 'checking' && i.visibility?.reason === 'checking');
-  check('locked /api/info withholds secrets and backup detail', Array.isArray(i.secrets) && i.secrets.length === 0 && i.backup === null);
+  check('locked /api/info withholds secrets', Array.isArray(i.secrets) && i.secrets.length === 0 && i.backup === undefined);
   let r = await api('/api/sessions');
   check('protected route refused with the machine-readable reason', r.status === 403 && r.body?.error === 'locked' && r.body?.reason === 'checking', JSON.stringify(r.body));
   r = await api('/api/sessions', { method: 'POST', body: JSON.stringify({ name: 'nope', cli: 'claude' }) });

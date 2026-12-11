@@ -101,7 +101,7 @@ try {
       ['/api/sessions', {}], ['/api/sessions', { cli: 'wrong' }], ['/api/sessions', { cli: 'files', name: [] }], ['/api/sessions', { cli: 'files', path: null }],
       ['/api/groups', null], ['/api/groups', []], ['/api/groups', { name: false }], ['/api/groups/one', { name: '' }, 'PUT'], ['/api/groups/one', { layout: { cols: 0, rows: 1 } }, 'PUT'],
       ['/api/groups/one', { sessionIds: ['gone'] }, 'PUT'], ['/api/move', { ref: 's:gone', to: { kind: 'into', groupId: 'group' } }],
-      ['/api/config', { artifacts: { enabled: 'false' } }, 'PUT'], ['/api/config', { revive: { days: 4 } }, 'PUT'], ['/api/config', { jobs: { askAboveUsd: -1 } }, 'PUT'], ['/api/config', { backup: { exclude: null } }, 'PUT'],
+      ['/api/config', { artifacts: { enabled: 'false' } }, 'PUT'], ['/api/config', { revive: { days: 4 } }, 'PUT'], ['/api/config', { jobs: { askAboveUsd: -1 } }, 'PUT'],
       ['/api/secrets', { notes: { fixture: {} } }, 'PUT'], ['/api/notify', { body: '' }], ['/api/notify', { body: 'safe', title: 123 }],
       ['/api/sessions/one/input', { text: [], attachmentIds: [] }], ['/api/sessions/one/input', { attachmentIds: null }], ['/api/sessions/one/remote/paused', { paused: 'false' }],
       ['/api/push/subscribe', { subscription: { endpoint: 'https://fixture.test' } }], ['/api/push/unsubscribe', { endpoint: null }],

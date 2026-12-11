@@ -1,5 +1,4 @@
-import type { BackupHealth, CheckpointHealth, DiskHealth } from '../api';
-import BackupBanner from './BackupBanner';
+import type { CheckpointHealth, DiskHealth } from '../api';
 import CheckpointBanner from './CheckpointBanner';
 import DiskBanner from './DiskBanner';
 
@@ -8,17 +7,14 @@ import DiskBanner from './DiskBanner';
  * of boot headroom, in one chunk: App loads it only when /api/info reports one,
  * so none of these banners is in the entry chunk (test/lazyPanels.test.mjs).
  */
-export default function HealthBanners({ backup, checkpoint, disk, onOpenSettings }: {
-  backup: BackupHealth | null | undefined;
+export default function HealthBanners({ checkpoint, disk }: {
   checkpoint: CheckpointHealth | null | undefined;
   disk?: DiskHealth | null | undefined;
-  onOpenSettings: () => void;
 }) {
   return (
     <>
       <DiskBanner health={disk} />
       <CheckpointBanner health={checkpoint} />
-      <BackupBanner health={backup} onOpenSettings={onOpenSettings} />
     </>
   );
 }

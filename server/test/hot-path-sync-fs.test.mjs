@@ -86,8 +86,10 @@ const tmpName = (file) => file.replace(/\.\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4
 // calls each can make in it. Optional: whether a 30 s timer fires inside the
 // window depends on the machine.
 const TIMERS = [
-  // backup.js reads the config on its tick (#235 step 6).
-  ['background', 'readFileSync', 'am-config.json', 4],
+  // Boot-time readers of the config (revive on boot, the environment skill
+  // rebuild) can land inside the window. Was 4 while backup.js also read it
+  // on its tick; that timer is gone.
+  ['background', 'readFileSync', 'am-config.json', 2],
   // model-catalog.js saves the model lists once, 5 s after boot or later.
   ['background', 'mkdirSync', 'state', 1],
   ['background', 'writeFileSync', 'state/cli-models.json.tmp', 1],

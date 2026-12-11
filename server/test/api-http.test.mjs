@@ -112,7 +112,7 @@ try {
   assert.equal((await call(`/api/groups/${group.id}`, { sessionIds: [id], layout: { cols: 1, rows: 1 } }, 'PUT')).status, 200);
   const patch = await call(`/api/groups/${group.id}`, { layout: null }, 'PUT'); assert.deepEqual(patch.body.sessionIds, [id]); assert.equal(patch.body.layout, undefined);
   assert.equal((await putConfig({ artifacts: { enabled: false }, jobs: { askAboveUsd: 0 }, backup: { exclude: [] } })).status, 200);
-  const config = (await call('/api/config', undefined, 'GET')).body; assert.equal(config.artifacts.enabled, false); assert.deepEqual(config.backup.exclude, []);
+  const config = (await call('/api/config', undefined, 'GET')).body; assert.equal(config.artifacts.enabled, false); assert.equal(config.backup, undefined);
   assert.equal((await putConfig({})).status, 200);
   assert.equal((await call('/api/config', undefined, 'GET')).body.artifacts.enabled, true, 'PUT still replaces with defaults');
   assert.equal((await putConfig({ artifacts: { enabled: null } })).status, 400);
@@ -171,7 +171,7 @@ try {
   assert.equal((await call('/api/relaunch')).body.reason, 'no-space');
   const emptyCommand = await call('/api/relaunch', undefined, 'POST', { 'content-type': 'application/json' });
   assert.equal(emptyCommand.status, 200); assert.equal(emptyCommand.body.reason, 'no-space');
-  assert.equal((await call('/api/backup/run')).status, 403);
+  assert.equal((await call('/api/backup/run')).body.code, 'api-not-found');
   assert.equal((await call('/api/not-real', undefined, 'GET')).body.code, 'api-not-found');
   assert.match(await (await fetch(base + '/nested/page')).text(), /fixture SPA/);
   const operations = (await call('/api/operations?limit=500', undefined, 'GET')).body.operations;

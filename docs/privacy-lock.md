@@ -123,7 +123,7 @@ On every transition into a locked state, the server:
    The exceptions are the deliberately safe trio `/api/health`, `/api/info` and
    `/api/visibility` (in any routed spelling), and static assets, so the lock
    page can render and explain itself. `/api/info` withholds secret names and
-   backup details while locked.
+   checkpoint details while locked.
 2. **Refuses new terminal attachments.** A WebSocket is closed with code
    `4003` and reason `locked:<reason>:<seq>:<boot>` before anything is attached
    or replayed.
@@ -184,7 +184,7 @@ The app learns the state through one shared channel (`web/src/lib/lockStatus.ts`
   every 15 s while locked — so an open app reopens by itself within a check
   cycle of the lock clearing — and every 30 s while unlocked and visible, so
   status that changes without a lock transition (the unverified-bucket warning
-  clearing once the bucket verifies, backup health) is accurate without a
+  clearing once the bucket verifies, checkpoint health) is accurate without a
   reload. These are cached reads on the server; no tab causes Hub work;
 - observations are ordered in both directions, and only ever within one server
   generation. Every status, every `403 {"error":"locked"}` body and every

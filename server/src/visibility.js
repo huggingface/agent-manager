@@ -480,8 +480,6 @@ export const isLocked = () => monitor.isLocked();
 /** { locked, reason, bucket, bucketUnverified, seq } — the one effective state, published. */
 export const lockState = () => monitor.snapshot();
 export const visibility = () => monitor.publicStatus();
-/** The mounted bucket ids, once discovery has succeeded (backup.js needs the source bucket). */
-export const mountedBuckets = () => monitor.mountedBuckets();
 export const onVisibilityChange = (fn) => monitor.onChange(fn);
 /** Returns the first cycle's promise so startup can wait (bounded) for a verdict. */
 export const startVisibilityWatch = () => monitor.start();
