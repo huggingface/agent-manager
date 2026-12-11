@@ -195,9 +195,10 @@ That is local disk; the Job reads a FUSE mount, which is slower, so the real
 saving is larger than this.
 
 **The list ships prepopulated.** An install that has never set one gets
-`node_modules`, `.venv`, `venv`, `__pycache__`, `.cache`, `.npm`, `.pnpm-store`,
-`.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.ipynb_checkpoints`, `.next`,
-`.turbo` and `.config/google-chrome-for-testing`. Most are rebuilt on demand; Chrome crash dumps are excluded because they can contain credentials. Crash Reports and Crashpad directories are always skipped, including for saved skip lists.
+`DEFAULT_EXCLUDE` in `server/src/backup.js`: dependency trees (`node_modules`,
+`.venv`, `site-packages`, …), package-manager caches (`.cache`, `cache/huggingface`,
+`.local/share/uv`, `.npm/_cacache`, …), re-fetchable toolchains, scratch folders
+and `.config/google-chrome-for-testing`. Most are rebuilt on demand; Chrome crash dumps are excluded because they can contain credentials. Crash Reports and Crashpad directories are always skipped, including for saved skip lists.
 
 The names came from walking this Space's own bucket, not from taste. Across 24
 workspace folders: 11 `node_modules`, 6 `.venv`, 4 `.cache`, plus a `$HOME/.cache`
@@ -217,6 +218,19 @@ config predates this: it has no key, so it picks the default up and its next run
 skips those folders. Nothing already backed up is lost — newly excluded files drop
 out of the newest commit but stay in the dataset's history, retrievable from the
 revision that last held them.
+
+**A saved list picks up defaults shipped after it.** Defaults added once installs
+could already have saved a list are recorded, in groups, in `EXCLUDE_ADDITIONS`,
+and a saved list carries `excludeVersion`: how many of those groups it has been
+offered. On read, a non-empty list gets the tokens of every later group appended
+(not duplicated); a list saved before the field existed counts as version 0. Every
+save is stamped with the current version, so a default the operator removes after
+that stays removed, and an emptied list is never refilled. The first group is
+`cache/huggingface` (the Hub cache once `HF_HOME` moved onto `/data`) and
+`.local/share/uv` (uv-managed Pythons and tools): on one Space the Hub cache alone
+was 76% of the backup's bytes and pushed hourly runs past the Job timeout. The cap
+on the list (`MAX_EXCLUDES`, 64) leaves room for every default and a custom list,
+so a migration never pushes an operator's own entry off the end.
 
 ### 3.9 The server-side mirror cannot filter
 
@@ -332,6 +346,7 @@ backup: {
   mirror: '',                              // default <ns>/<space>-backup
   dataset: '',                             // default <ns>/<space>-backup
   exclude: [],                             // folder tokens kept out of the history
+  excludeVersion: 1,                       // later default groups `exclude` was offered (§3.8)
 }
 ```
 
@@ -507,6 +522,14 @@ Two mechanisms, because either alone is insufficient:
   `/.credentials.json` — that gap put a credentials file into a probe commit.
 - **Scrub** stray occurrences in all files with same-length filler, then **verify**, then commit. The
   verify is mandatory: if anything still matches, the run ends with no commit.
+
+The tree is read once. A file the scrub reads and leaves alone has just had every
+pattern run over it and match nothing, so the scrub records its identity (inode,
+size, mtime, ctime) from before the read. The verify then walks the tree again and
+re-reads from disk every file whose identity does not match a record: the files
+the scrub rewrote, and anything that changed or appeared after the scrub read it.
+Every committed byte is therefore either re-read by the verify or exactly what the
+scrub found clean, without a second full read of tens of GB on `cpu-basic`.
 
 The searchable same-length marker is logged with altered paths; binary checksums
 and indexes may break. UTF-16, base64 and tokens adjacent to hyphens are not

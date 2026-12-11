@@ -75,7 +75,9 @@ export const validRepoId = (s) => typeof s === 'string' && s.length <= 96 && ID_
 // shell metacharacters: these are joined into one env var and split apart again
 // inside the Job, so the charset is what makes that split exact.
 const EXCLUDE_RE = /^[A-Za-z0-9._*?/-]+$/;
-export const MAX_EXCLUDES = 40;
+// Room for every default plus a custom list, so migrating in a newly shipped
+// default (EXCLUDE_ADDITIONS) never pushes an operator's own entry off the end.
+export const MAX_EXCLUDES = 64;
 
 /**
  * What a fresh install skips until the operator says otherwise.
@@ -103,7 +105,7 @@ export const DEFAULT_EXCLUDE = Object.freeze([
   // dependency trees
   'node_modules', '.venv', 'venv', 'site-packages', '.lake/packages', '.pnpm-store',
   // caches, by manager
-  '.cache', 'cache/huggingface', '.npm/_cacache', '.npm/_npx', '.yarn/cache', '.cargo/registry', 'pkg/mod',
+  '.cache', 'cache/huggingface', '.local/share/uv', '.npm/_cacache', '.npm/_npx', '.yarn/cache', '.cargo/registry', 'pkg/mod',
   '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.ipynb_checkpoints',
   '.gradle/caches', '.m2/repository', '.deno', '.bun/install/cache', '.turbo', '.next',
   // toolchains an installer re-fetches
@@ -115,17 +117,51 @@ export const DEFAULT_EXCLUDE = Object.freeze([
 ]);
 
 /**
+ * Defaults shipped after installs could already have saved their own list, one
+ * group per release, oldest first. A saved list records how many groups it has
+ * been offered as `backup.excludeVersion`; a list saved before that field
+ * existed has been offered none.
+ *
+ * Only append here — never edit or reorder a shipped group, or saved lists will
+ * be offered the wrong tokens. Every token must also be in DEFAULT_EXCLUDE.
+ */
+export const EXCLUDE_ADDITIONS = Object.freeze([
+  // 1. The Hub cache under /data (HF_HOME=/data/cache/huggingface) and uv's
+  //    managed Pythons and tools: both re-downloaded on demand, and together
+  //    most of the bytes and files on a Space that uses them.
+  Object.freeze(['cache/huggingface', '.local/share/uv']),
+]);
+export const EXCLUDE_VERSION = EXCLUDE_ADDITIONS.length;
+
+/**
  * The stored value, or the default when the operator has never set one.
  *
  * An absent key and an empty list are NOT the same: `undefined` means "never
  * asked", which takes the default, while `[]` is a list the operator emptied on
  * purpose and must stay empty — otherwise clearing the field in Settings would
  * silently refill itself on the next read.
+ *
+ * A non-empty saved list also picks up the defaults shipped since it was saved
+ * (`version`, see EXCLUDE_ADDITIONS), appended once. Saves are stamped with
+ * EXCLUDE_VERSION, so an operator who then removes one of them keeps it removed.
  */
-export function excludeFromConfig(saved) {
+export function excludeFromConfig(saved, version) {
   if (saved === undefined || saved === null) return [...DEFAULT_EXCLUDE];
-  return normalizeExclude(saved);
+  const list = normalizeExclude(saved);
+  if (!list.length) return list;
+  const seen = Number.isInteger(version) ? Math.min(Math.max(version, 0), EXCLUDE_VERSION) : 0;
+  for (const t of EXCLUDE_ADDITIONS.slice(seen).flat()) {
+    if (!list.includes(t)) list.push(t);
+  }
+  // Only an appended default can fall off here: the operator's own entries
+  // were already capped above, and they come first.
+  return list.slice(0, MAX_EXCLUDES);
 }
+
+/** Whether a normalized (so deduplicated) list holds exactly the defaults, in
+ *  any order: a migrated list has them all, with the additions at the end. */
+export const isDefaultExclude = (list) => list.length === DEFAULT_EXCLUDE.length
+  && list.every((t) => DEFAULT_EXCLUDE.includes(t));
 
 export function normalizeExclude(list) {
   if (!Array.isArray(list)) return [];
@@ -367,23 +403,33 @@ try:
     def allfiles():
         for root, _, fs in os.walk(WORK):
             for fn in fs:
-                fp = os.path.join(root, fn)
-                with open(fp, "rb") as source:
-                    yield fp, source.read()
+                yield os.path.join(root, fn)
+    def identity(st):
+        # Any write moves ctime, which nothing in user space can set back.
+        return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
     hits = collections.Counter()
     touched = 0
+    # Files the scrub read and left alone, by their identity BEFORE the read.
+    # Every pattern matched nothing in exactly those bytes, which is the check
+    # verify would repeat, so verify needs to read only what is not in here.
+    clean = {}
     t = time.time()
-    for fp, data in allfiles():
-        orig = data
+    for fp in allfiles():
+        with open(fp, "rb") as source:
+            before = identity(os.fstat(source.fileno()))
+            data = orig = source.read()
         for name, rx in SECRETS:
             data, k = rx.subn(lambda m: b"[REDACTED-SECRET]" + b"#" * (len(m.group()) - len(b"[REDACTED-SECRET]")), data)
             if k:
                 hits[name] += k
         if data != orig:
-            open(fp, "wb").write(data)
+            with open(fp, "wb") as out:
+                out.write(data)
             touched += 1
             say("scrub: altered " + safe_path(os.path.relpath(fp, WORK)))
+        else:
+            clean[fp] = before
     say("scrub: redacted " + str(sum(hits.values())) + " secrets in " + str(touched)
         + " files " + str(dict(hits)) + " in " + format(time.time() - t, ".0f") + "s")
 
@@ -391,11 +437,27 @@ try:
     # Mandatory, not a nicety. The Hub's scanner is TruffleHog and it verifies a
     # find by authenticating with it, which INVALIDATES a live token. A commit
     # that leaks one does not merely fail: it breaks the operator's credentials.
+    #
+    # Every file about to be committed is either re-read from disk here, or is
+    # byte-for-byte what the scrub found clean: same inode, size, mtime and
+    # ctime as before the scrub read it. That re-reads the files the scrub
+    # rewrote and anything that changed or appeared since, not the whole tree.
     STEP = "verify"
-    left = sum(1 for _, d in allfiles() if any(rx.search(d) for _, rx in SECRETS))
+    t = time.time()
+    left = reread = total = 0
+    for fp in allfiles():
+        total += 1
+        if clean.get(fp) == identity(os.stat(fp)):
+            continue
+        reread += 1
+        with open(fp, "rb") as source:
+            data = source.read()
+        if any(rx.search(data) for _, rx in SECRETS):
+            left += 1
     if left:
         sys.exit("refusing to commit: secrets still present in " + str(left) + " files")
-    say("verified: no secret patterns remain")
+    say("verified: no secret patterns remain (re-read " + str(reread) + " of " + str(total)
+        + " files in " + format(time.time() - t, ".0f") + "s)")
 
     # --------------------------------------------------------------- 7. commit
     # delete_patterns makes the newest commit match the scope, while every
@@ -505,7 +567,7 @@ async function targets(cfg) {
   const d = await defaultsFor();
   const dataset = (cfg?.backup?.dataset || d.dataset || '').trim();
   const staging = (cfg?.backup?.staging || d.staging || '').trim();
-  return { dataset, staging, defaults: d, exclude: excludeFromConfig(cfg?.backup?.exclude) };
+  return { dataset, staging, defaults: d, exclude: excludeFromConfig(cfg?.backup?.exclude, cfg?.backup?.excludeVersion) };
 }
 
 /** Launch one backup Job now. Returns { job } — the Hub does the rest. */
@@ -744,8 +806,7 @@ export async function backupStatus(cfg) {
     // "restore defaults" and show whether the current list differs from them.
     exclude,
     excludeDefaults: [...DEFAULT_EXCLUDE],
-    excludeIsDefault: exclude.length === DEFAULT_EXCLUDE.length
-      && exclude.every((t, i) => t === DEFAULT_EXCLUDE[i]),
+    excludeIsDefault: isDefaultExclude(exclude),
     health: backupHealth(cfg),
     failures: state.failures || 0,
     lastFailure: state.lastFailure || null,

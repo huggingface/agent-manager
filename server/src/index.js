@@ -2232,8 +2232,11 @@ function normalizeAmConfig(saved) {
       dataset: (saved.backup?.dataset || '').trim(),
       // Folder names to keep out of the history — the slow, regenerable kind.
       // Prepopulated on a config that has never set one, so a fresh install is
-      // quick by default; an emptied list stays empty. backup.js explains both.
-      exclude: backup.excludeFromConfig(saved.backup?.exclude),
+      // quick by default; an emptied list stays empty; a saved list picks up
+      // defaults shipped since it was saved. backup.js explains all three.
+      exclude: backup.excludeFromConfig(saved.backup?.exclude, saved.backup?.excludeVersion),
+      // The list above already holds every shipped default it was due.
+      excludeVersion: backup.EXCLUDE_VERSION,
     },
   };
 }
@@ -2278,7 +2281,10 @@ api.put('/api/config', async (req, res) => {
       // Normalized here, not trusted: these end up in a Job's argument list.
       // Same undefined-vs-empty rule as the read path: a body that omits the key
       // never asked and takes the default, `[]` is an emptied list and persists.
-      exclude: backup.excludeFromConfig(b.backup?.exclude),
+      // A list sent without the excludeVersion it was read at predates it, and
+      // gets the newer defaults; once stamped, a removed default stays removed.
+      exclude: backup.excludeFromConfig(b.backup?.exclude, b.backup?.excludeVersion),
+      excludeVersion: backup.EXCLUDE_VERSION,
     },
   };
   // Whole-resource replacement, guarded by the revision being replaced: that is

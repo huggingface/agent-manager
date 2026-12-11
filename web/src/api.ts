@@ -274,7 +274,9 @@ export interface AmConfig {
   // After a restart, sessions that were running come back if you prompted them
   // within `days` (or had work still in flight).
   revive: { enabled: boolean; days: 1 | 3 | 7; continue: boolean };
-  backup: { every: BackupEvery; dataset: string; exclude: string[] };
+  // excludeVersion: how many groups of later-shipped defaults `exclude` has been
+  // offered; sent back on save so a removed default stays removed.
+  backup: { every: BackupEvery; dataset: string; exclude: string[]; excludeVersion?: number };
   defaultArtifactsSpace?: string;
   /** Revision of the committed bytes. Send it back to replace them. */
   rev?: string | null;
