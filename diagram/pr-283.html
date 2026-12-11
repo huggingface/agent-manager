@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent Manager PR #283 - Remove the bucket backup feature</title>
+<style>
+  /* ---------- fonts (files in ./fonts, copied from the skill's assets/fonts) ---------- */
+  /* Leroy-template lettering for every drawing label. */
+  @font-face { font-family: "Routed Gothic"; src: url("fonts/routed-gothic.ttf"); unicode-range: U+0000-0030, U+0032-FFFF; }
+  @font-face { font-family: "Routed Gothic Narrow"; src: url("fonts/routed-gothic-narrow.ttf"); unicode-range: U+0000-0030, U+0032-FFFF; }
+  /* Leroy's plain "1" reads as "I" (API V1, T1). Borrow a flagged one. Delete these two
+     rules for a strictly period look on pages without versions or subscripts. */
+  @font-face { font-family: "Routed Gothic"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); unicode-range: U+0031; }
+  @font-face { font-family: "Routed Gothic Narrow"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); unicode-range: U+0031; }
+  /* IBM Selectric Letter Gothic: crew checklists only. */
+  @font-face { font-family: "Letter Gothic"; src: url("fonts/LetterGothicCode-R.ttf"); font-weight: 400; }
+  @font-face { font-family: "Letter Gothic"; src: url("fonts/LetterGothicCode-B.ttf"); font-weight: 700; }
+
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #8a8a86; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @media print { html, body { background: none; } }
+
+  :root {
+    --ink: #000000;
+    --paper: #fbfaf5;   /* screen only; print is pure white (below) */
+    --type: "Iowan Old Style", "Iowan", Georgia, serif;
+    --leroy: "Routed Gothic Narrow", "Routed Gothic", sans-serif;
+    --selectric: "Letter Gothic", "Courier", monospace;
+  }
+  /* Must come after :root. A printed off-white tint is halftoned into dots. */
+  @media print { :root { --paper: #ffffff; } }
+
+  .page {
+    position: relative;
+    width: 210mm;
+    height: 297mm;
+    margin: 0 auto;
+    padding: 9mm 15mm 0 16mm;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--type);
+    font-size: 8pt;
+    line-height: 1.33;
+    letter-spacing: 0.055em;   /* the Selectric typewriter spacing */
+    overflow: hidden;
+  }
+
+  /* ---------- running head / foot ---------- */
+  .head { text-align: center; line-height: 1.25; }
+  .head .doc { font-weight: 700; font-size: 8.6pt; letter-spacing: 0.06em; }
+  .head .title { font-weight: 700; font-size: 8.6pt; letter-spacing: 0.08em; }
+  .head .part { margin-top: 2.2mm; font-size: 8.2pt; letter-spacing: 0.1em; }
+  .rule { height: 0; border-top: 1.5pt solid var(--ink); margin: 1.4mm -2mm 0; }
+
+  .foot { position: absolute; left: 16mm; right: 15mm; bottom: 8mm; }
+  .foot .rule { margin: 0 -2mm 1.6mm; }
+  .foot .sub { text-align: center; letter-spacing: 0.1em; font-size: 8.2pt; }
+  .foot .line { display: flex; align-items: baseline; justify-content: space-between; margin-top: 2.2mm; font-size: 8.2pt; }
+  .foot .fill { display: inline-block; border-bottom: 0.6pt solid var(--ink); text-align: center; padding: 0 1mm; font-size: 8.8pt; letter-spacing: 0.03em; }
+
+  /* ---------- section opener ---------- */
+  .opener { text-align: center; letter-spacing: 0.12em; margin: 3.4mm 0 2mm; line-height: 1.6; }
+
+  /* ---------- numbered paragraphs ---------- */
+  .para { display: grid; grid-template-columns: 19mm 1fr; position: relative; }
+  .para .num { letter-spacing: 0.08em; }
+  .para h2, .para h3 { margin: 0 0 0.8mm; font: inherit; font-weight: 400; letter-spacing: 0.08em; }
+  .para h3 { text-decoration: underline; text-underline-offset: 1.6pt; text-decoration-thickness: 0.5pt; letter-spacing: 0.06em; }
+  .para p { margin: 0 0 1mm; text-indent: 9mm; text-align: left; }
+  .para p.flush { text-indent: 0; }
+  .changebar { position: absolute; left: -9mm; width: 1.3mm; background: var(--ink); }
+  .nowrap { white-space: nowrap; }
+
+  /* ---------- figures ---------- */
+  figure { margin: 1.6mm 0 0; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { text-align: center; margin-top: 0.6mm; letter-spacing: 0.07em; }
+  figcaption .n { margin-right: 3mm; }
+
+  /* SVG units are millimetres on paper: a figure 180 units wide fills the 179 mm column. */
+  svg text { font-family: var(--leroy); fill: var(--ink); letter-spacing: 0.04px; }
+  svg .o    { fill: none; stroke: var(--ink); stroke-width: 0.42; stroke-linejoin: round; stroke-linecap: round; } /* object line */
+  svg .of   { fill: var(--paper); stroke: var(--ink); stroke-width: 0.42; stroke-linejoin: round; }               /* object, opaque */
+  svg .t    { fill: none; stroke: var(--ink); stroke-width: 0.17; stroke-linecap: round; }                        /* thin detail */
+  svg .hid  { fill: none; stroke: var(--ink); stroke-width: 0.22; stroke-dasharray: 1.3 0.7; }                     /* hidden */
+  svg .cl   { fill: none; stroke: var(--ink); stroke-width: 0.16; stroke-dasharray: 5 0.8 0.9 0.8; }               /* centerline */
+  svg .cut  { fill: none; stroke: var(--ink); stroke-width: 0.5; stroke-dasharray: 5 1 1 1; }                      /* section cut */
+  svg .ld   { fill: none; stroke: var(--ink); stroke-width: 0.16; marker-end: url(#nh-leader); }                   /* leader */
+  svg .dim  { fill: none; stroke: var(--ink); stroke-width: 0.16; marker-start: url(#nh-dim); }                    /* dimension half */
+  svg .w    { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-linejoin: round; }                         /* wire */
+  svg .wa   { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-linejoin: round; marker-end: url(#nh-arrow); } /* wire with arrow */
+  svg .box  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.45; }
+  svg .panel{ fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-dasharray: 2 1; }
+  svg .ev   { fill: none; stroke: var(--ink); stroke-width: 0.18; stroke-dasharray: 1 0.7; }                       /* timeline event */
+  svg .vid  { fill: url(#nh-hatch); stroke: var(--ink); stroke-width: 0.35; }                                      /* hatched bar */
+  svg .aud  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.35; }                                        /* plain bar */
+  svg .gap  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.35; stroke-dasharray: 0.6 0.5; }             /* dotted bar */
+  svg .grain{ fill: url(#nh-dots); stroke: var(--ink); stroke-width: 0.35; }                                       /* granular, powder, fill */
+  svg .dot  { fill: var(--ink); }
+  svg .lbl   { font-size: 2.35px; }                                         /* callouts, box titles */
+  svg .lbl-s { font-size: 2.05px; }                                         /* secondary lines, wire names */
+  svg .lbl-b { font-size: 2.5px; font-family: "Routed Gothic", sans-serif; } /* view titles, big letters */
+  svg .code  { font-size: 2.4px; font-family: "Routed Gothic", sans-serif; } /* figure code, bottom right */
+
+  /* ---------- lower band: data table + notice + checklist ---------- */
+  .lower { display: grid; grid-template-columns: 1fr 64mm; column-gap: 6mm; margin-top: 2.8mm; }
+  .tcap { text-align: center; letter-spacing: 0.07em; margin: 0 0 0.8mm; }
+  table { width: 100%; border-collapse: collapse; font-size: 7.3pt; line-height: 1.2; }
+  th, td { border: 0.6pt solid var(--ink); padding: 0.35mm 1.6mm; text-align: left; vertical-align: top; font-weight: 400; }
+  thead th { text-align: center; letter-spacing: 0.1em; padding: 0.5mm 1.6mm; }
+  td.v { white-space: nowrap; }
+
+  .notice { text-align: left; margin-bottom: 1.8mm; }
+  .notice .tag { display: block; text-align: center; letter-spacing: 0.18em; font-weight: 700; text-decoration: underline; text-underline-offset: 1.6pt; text-decoration-thickness: 0.6pt; margin-bottom: 0.8mm; }
+  .notice p { margin: 0; font-size: 7.4pt; line-height: 1.28; }
+
+  .card { border: 0.8pt solid var(--ink); font-family: var(--selectric); font-size: 7.1pt; line-height: 1.3; letter-spacing: 0; }
+  .card .bar { background: var(--ink); color: var(--paper); font-weight: 700; padding: 0.5mm 1.8mm; display: flex; justify-content: space-between; }
+  .card ol { list-style: none; margin: 0; padding: 0.8mm 1.8mm 1mm; }
+  .card li { display: grid; grid-template-columns: 3.2mm 1fr; white-space: pre; }
+
+  /* black thumb tab, bleeds off the trim edge */
+  .tab { position: absolute; right: 0; top: 112mm; width: 8.5mm; height: 17mm; background: var(--ink); color: var(--paper);
+    font-family: "Routed Gothic", sans-serif; font-size: 8pt; letter-spacing: 0.08em; display: flex; align-items: center; justify-content: center; }
+
+  :root { --paper: #ffffff; }
+  .head .doc { font-size: 9pt; }
+  .ttag { background: #000; color: #fff; padding: 0.2mm 1.6mm; letter-spacing: 0.1em; }
+  svg .hv  { stroke-width: 0.5; }
+  svg .wah { fill: none; stroke: var(--ink); stroke-width: 0.5; stroke-linejoin: round; marker-end: url(#nh-arrow); }
+  svg .dep { stroke-dasharray: 0.5 0.55; }
+  svg .wx  { fill: none; stroke: var(--ink); stroke-width: 0.35; stroke-dasharray: 0.5 0.55; marker-end: url(#nh-arrow); }
+  svg .wad { fill: none; stroke: var(--ink); stroke-width: 0.35; stroke-dasharray: 1.4 0.8; marker-end: url(#nh-arrow); }
+  .foot .line1 { text-align: center; font-size: 8.2pt; letter-spacing: 0.06em; }
+</style>
+</head>
+<body>
+<!-- Shared drawing defs: every figure on the page uses these ids. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="nh-leader" viewBox="0 0 6 4" refX="5.6" refY="2" markerWidth="2.1" markerHeight="1.05" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M0,0 L6,2 L0,4 Z" fill="#000"/></marker>
+    <marker id="nh-arrow" viewBox="0 0 6 4" refX="5.6" refY="2" markerWidth="2.4" markerHeight="1.3" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M0,0 L6,2 L0,4 Z" fill="#000"/></marker>
+    <marker id="nh-dim" viewBox="0 0 6 4" refX="0" refY="2" markerWidth="2.2" markerHeight="0.95" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M6,0 L0,2 L6,4 Z" fill="#000"/></marker>
+    <pattern id="nh-hatch" width="1.1" height="1.1" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="1.1" stroke="#000" stroke-width="0.2"/></pattern>
+    <pattern id="nh-bp" width="1.4" height="1.4" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="0.7" height="1.4" fill="#000"/></pattern>
+    <pattern id="nh-dots" width="1.3" height="1.3" patternUnits="userSpaceOnUse"><circle cx="0.32" cy="0.32" r="0.15" fill="#000"/><circle cx="0.97" cy="0.97" r="0.15" fill="#000"/></pattern>
+  </defs>
+</svg>
+
+<div class="page">
+
+  <header class="head">
+    <div class="doc">AGENT MANAGER - PR #283 - <span class="ttag">DEPRECATION</span></div>
+    <div class="title">REMOVE THE BUCKET BACKUP FEATURE</div>
+    <div class="rule"></div>
+  </header>
+
+  <div class="tab">BKP</div>
+
+  <section class="para" style="margin-top:4mm">
+    <div class="num">1</div>
+    <div>
+      <h2>INTRODUCTION.</h2>
+      <p>The bucket backup copied /data to a private dataset and bucket on the Hub, through an HF Job launched by a timer. It caused more trouble than it saved, so this PR removes it: the settings row, the failure banner, the timer, its two API routes and the backup setting (figure 1). Agent-state checkpoints are a separate feature and stay.</p>
+    </div>
+  </section>
+
+  <figure>
+    <svg viewBox="0 0 180 90" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bucket backup removal layout">
+      <rect class="panel" x="1.5" y="2.5" width="56.5" height="73.5"/><text class="lbl-s" x="3.4" y="5.6">BROWSER - WEB/SRC</text>
+      <rect class="box" x="4" y="10" width="52" height="9"/><text class="lbl" x="30.0" y="13.9" text-anchor="middle">APP.TSX</text><text class="lbl-s" x="30.0" y="16.9" text-anchor="middle">POLLS /API/INFO EVERY 30 S</text>
+      <rect class="box hv" x="4" y="23" width="52" height="9"/><text class="lbl" x="30.0" y="26.9" text-anchor="middle">HEALTHBANNERS</text><text class="lbl-s" x="30.0" y="29.9" text-anchor="middle">CHECKPOINT + DISK ONLY</text><g transform="translate(5.4 23)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">MOD</text></g><g transform="translate(54 23)"><circle class="of" r="1.5"/><text class="lbl-s" y="0.65" text-anchor="middle" style="font-size:1.8px">2</text></g>
+      <rect class="box" x="4" y="36" width="16" height="8"/><text class="lbl" x="12.0" y="39.4" text-anchor="middle">CHECKPOINT</text><text class="lbl-s" x="12.0" y="42.4" text-anchor="middle">BANNER</text>
+      <rect class="box" x="22" y="36" width="16" height="8"/><text class="lbl" x="30.0" y="39.4" text-anchor="middle">DISK</text><text class="lbl-s" x="30.0" y="42.4" text-anchor="middle">BANNER</text>
+      <rect class="box hv dep" x="40" y="36" width="16" height="8"/><text class="lbl" x="48.0" y="39.4" text-anchor="middle">BACKUP</text><text class="lbl-s" x="48.0" y="42.4" text-anchor="middle">BANNER</text><g transform="translate(41.4 36)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">DEP</text></g><g transform="translate(54 36)"><circle class="of" r="1.5"/><text class="lbl-s" y="0.65" text-anchor="middle" style="font-size:1.8px">3</text></g>
+      <rect class="box hv dep" x="4" y="52" width="52" height="10"/><text class="lbl" x="30.0" y="56.4" text-anchor="middle">SETTINGS - GENERAL</text><text class="lbl-s" x="30.0" y="59.4" text-anchor="middle">"BACK UP THE BUCKET" ROW</text><g transform="translate(5.4 52)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">DEP</text></g><g transform="translate(54 52)"><circle class="of" r="1.5"/><text class="lbl-s" y="0.65" text-anchor="middle" style="font-size:1.8px">1</text></g>
+      <text class="lbl-s" x="30" y="65.8" text-anchor="middle">INTERVAL, DATASET, SKIP LIST, "BACK UP NOW"</text>
+      <line class="wa" x1="30" y1="19" x2="30" y2="22.6"/><line class="wa" x1="12" y1="32" x2="12" y2="35.6"/><line class="wa" x1="30" y1="32" x2="30" y2="35.6"/><line class="wx" x1="50.5" y1="32" x2="50.5" y2="35.6"/>
+      <rect class="panel" x="62" y="2.5" width="70" height="73.5"/><text class="lbl-s" x="63.9" y="5.6">SERVER - SERVER/SRC</text>
+      <rect class="box hv" x="65" y="10" width="64" height="9"/><text class="lbl" x="97.0" y="13.9" text-anchor="middle">GET /API/INFO</text><text class="lbl-s" x="97.0" y="16.9" text-anchor="middle">NO BACKUP FIELD</text><g transform="translate(66.4 10)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">MOD</text></g><g transform="translate(127 10)"><circle class="of" r="1.5"/><text class="lbl-s" y="0.65" text-anchor="middle" style="font-size:1.8px">4</text></g>
+      <rect class="box hv dep" x="65" y="24" width="64" height="9"/><text class="lbl" x="97.0" y="27.9" text-anchor="middle">GET /API/BACKUP/STATUS, POST /RUN</text><text class="lbl-s" x="97.0" y="30.9" text-anchor="middle">OLD TAB NOW GETS API-NOT-FOUND</text><g transform="translate(66.4 24)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">DEP</text></g><g transform="translate(127 24)"><circle class="of" r="1.5"/><text class="lbl-s" y="0.65" text-anchor="middle" style="font-size:1.8px">5</text></g>
+      <rect class="box hv dep" x="65" y="38" width="64" height="9"/><text class="lbl" x="97.0" y="41.9" text-anchor="middle">BACKUP.JS - STARTBACKUPTIMER()</text><text class="lbl-s" x="97.0" y="44.9" text-anchor="middle">EVERY 5 MIN: DUE? LAUNCH A JOB</text><g transform="translate(66.4 38)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">DEP</text></g><g transform="translate(127 38)"><circle class="of" r="1.5"/><text class="lbl-s" y="0.65" text-anchor="middle" style="font-size:1.8px">6</text></g>
+      <rect class="box hv" x="65" y="52" width="64" height="9"/><text class="lbl" x="97.0" y="55.9" text-anchor="middle">GET + PUT /API/CONFIG</text><text class="lbl-s" x="97.0" y="58.9" text-anchor="middle">BACKUP NOT READ, NOT SAVED</text><g transform="translate(66.4 52)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">MOD</text></g><g transform="translate(127 52)"><circle class="of" r="1.5"/><text class="lbl-s" y="0.65" text-anchor="middle" style="font-size:1.8px">7</text></g>
+      <line class="t" x1="85" y1="61" x2="85" y2="64.6"/><path class="box" d="M68,66 L68,71.6 A17.0,1.4 0 0 0 102,71.6 L102,66"/><ellipse class="box" cx="85.0" cy="66" rx="17.0" ry="1.4"/><text class="lbl" x="85.0" y="70.39999999999999" text-anchor="middle">AM-CONFIG.JSON</text>
+      <rect class="box" x="105" y="64" width="24" height="9"/><text class="lbl" x="117.0" y="67.9" text-anchor="middle">AGENT-STATE.SH</text><text class="lbl-s" x="117.0" y="70.9" text-anchor="middle">CHECKPOINTS, KEPT</text>
+      <line class="wa" x1="56" y1="14.5" x2="64.6" y2="14.5"/>
+      <line class="wa" x1="56" y1="55" x2="64.6" y2="55"/>
+      <polyline class="wx" points="56,59.5 60,59.5 60,28.5 64.6,28.5"/>
+      <rect class="panel" x="136" y="2.5" width="42.5" height="73.5"/><text class="lbl-s" x="137.9" y="5.6">HUGGING FACE HUB</text>
+      <path class="box" d="M141,11 L141,18.4 A16.5,1.4 0 0 0 174,18.4 L174,11"/><ellipse class="box" cx="157.5" cy="11" rx="16.5" ry="1.4"/><text class="lbl" x="157.5" y="14.899999999999999" text-anchor="middle">/DATA BUCKET</text><text class="lbl-s" x="157.5" y="17.7" text-anchor="middle">MOUNTED HERE</text>
+      <rect class="box hv dep" x="139" y="38" width="37" height="9"/><text class="lbl" x="157.5" y="41.9" text-anchor="middle">HF JOB</text><text class="lbl-s" x="157.5" y="44.9" text-anchor="middle">CPU-BASIC, BILLED</text><g transform="translate(140.4 38)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">DEP</text></g>
+      <line class="wx" x1="129" y1="42.5" x2="138.6" y2="42.5"/>
+      <line class="wx" x1="157.5" y1="21.2" x2="157.5" y2="37.6"/><text class="lbl-s" x="158.7" y="30">READ-ONLY</text>
+      <path class="box" d="M139,55 L139,60.6 A8.5,1.4 0 0 0 156,60.6 L156,55"/><ellipse class="box" cx="147.5" cy="55" rx="8.5" ry="1.4"/><text class="lbl" x="147.5" y="59.4" text-anchor="middle">DATASET</text><path class="box" d="M159,55 L159,60.6 A8.5,1.4 0 0 0 176,60.6 L176,55"/><ellipse class="box" cx="167.5" cy="55" rx="8.5" ry="1.4"/><text class="lbl" x="167.5" y="59.4" text-anchor="middle">BUCKET</text>
+      <line class="wx" x1="147.5" y1="47" x2="147.5" y2="53.2"/><line class="wx" x1="167.5" y1="47" x2="167.5" y2="53.2"/><text class="lbl-s" x="157.5" y="66.4" text-anchor="middle">PRIVATE COPIES ALREADY</text><text class="lbl-s" x="157.5" y="69.2" text-anchor="middle">MADE: LEFT AS IS</text>
+      <rect class="box" x="4" y="79.2" width="5" height="2.4" style="stroke-width:0.25"/><text class="lbl-s" x="10.4" y="81.2">EXISTED</text><rect class="box hv" x="30" y="79.2" width="5" height="2.4"/><text class="lbl-s" x="36.4" y="81.2">CHANGED (MOD)</text><rect class="box hv dep" x="62" y="79.2" width="5" height="2.4"/><text class="lbl-s" x="68.4" y="81.2">REMOVED (DEP)</text><path class="box" d="M96,79 L96,81.2 A2,0.6 0 0 0 100,81.2 L100,79"/><ellipse class="box" cx="98" cy="79" rx="2" ry="0.6"/><text class="lbl-s" x="102" y="81.2">STORAGE</text><line class="wa" x1="4" y1="85" x2="9" y2="85"/><text class="lbl-s" x="10.4" y="85.8">FLOW, EXISTING</text><line class="wx" x1="30" y1="85" x2="35" y2="85"/><text class="lbl-s" x="36.4" y="85.8">FLOW, REMOVED</text><text class="code" x="178.6" y="88.6" text-anchor="end">BKP-501A</text>
+    </svg>
+    <figcaption><span class="n">Figure 1.</span>What Was Removed</figcaption>
+  </figure>
+
+  <section class="para" style="margin-top:2.2mm">
+    <div class="num">2</div>
+    <div>
+      <h2>HOW IT WORKS.</h2>
+      <p>The "Back up the bucket" row in Settings is gone, with its interval, dataset links, skip list and "Back up now" (1). HealthBanners now shows only the checkpoint and disk warnings (2); BackupBanner is deleted (3). /api/info no longer carries a backup field (4). GET /api/backup/status and POST /api/backup/run are removed (5). backup.js is deleted, so no five-minute timer launches an HF Job any more (6). /api/config neither reads nor saves the backup setting (7).</p>
+    </div>
+  </section>
+
+  <section class="para">
+    <div class="num">2.1</div>
+    <div>
+      <h3>Old settings.</h3>
+      <p class="flush">A backup value already saved in am-config.json is ignored and drops out at the next save. A tab opened before the update may still send it; the save is accepted rather than refused (figure 2). Backup datasets and buckets already on the Hub are left alone and keep using storage until deleted there.</p>
+    </div>
+  </section>
+
+  <figure>
+    <svg viewBox="0 0 180 37.6" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Old backup setting dropped on save">
+      <path class="box" d="M2,6 L2,12.6 A14.0,1.4 0 0 0 30,12.6 L30,6"/><ellipse class="box" cx="16.0" cy="6" rx="14.0" ry="1.4"/><text class="lbl" x="16.0" y="9.5" text-anchor="middle">AM-CONFIG.JSON</text><text class="lbl-s" x="16.0" y="12.3" text-anchor="middle">BACKUP: {EVERY: '1H'}</text>
+      <line class="wa" x1="30" y1="10" x2="35.6" y2="10"/>
+      <rect class="box hv" x="36" y="5.5" width="32" height="9"/><text class="lbl" x="52.0" y="9.4" text-anchor="middle">GET /API/CONFIG</text><text class="lbl-s" x="52.0" y="12.4" text-anchor="middle">NORMALIZEAMCONFIG() SKIPS IT</text><g transform="translate(37.4 5.5)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">MOD</text></g>
+      <line class="wa" x1="68" y1="10" x2="73.6" y2="10"/>
+      <rect class="box" x="74" y="5.5" width="32" height="9"/><text class="lbl" x="90.0" y="9.4" text-anchor="middle">A TAB SAVES</text><text class="lbl-s" x="90.0" y="12.4" text-anchor="middle">OLD TABS MAY STILL SEND IT</text>
+      <line class="wa" x1="106" y1="10" x2="111.6" y2="10"/>
+      <rect class="box hv" x="112" y="5.5" width="32" height="9"/><text class="lbl" x="128.0" y="9.4" text-anchor="middle">PUT /API/CONFIG</text><text class="lbl-s" x="128.0" y="12.4" text-anchor="middle">ACCEPTED, 200</text><g transform="translate(113.4 5.5)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">MOD</text></g>
+      <line class="wa" x1="144" y1="10" x2="149.6" y2="10"/>
+      <path class="box" d="M150,6 L150,12.6 A14.0,1.4 0 0 0 178,12.6 L178,6"/><ellipse class="box" cx="164.0" cy="6" rx="14.0" ry="1.4"/><text class="lbl" x="164.0" y="9.5" text-anchor="middle">AM-CONFIG.JSON</text><text class="lbl-s" x="164.0" y="12.3" text-anchor="middle">NO BACKUP KEY</text>
+      <rect class="box" x="2" y="21" width="28" height="9"/><text class="lbl" x="16" y="24.9" text-anchor="middle">SERVER BOOTS</text><text class="lbl-s" x="16" y="27.9" text-anchor="middle">INDEX.JS</text><line class="wa" x1="30" y1="25.5" x2="35.6" y2="25.5"/><rect class="box hv dep" x="36" y="21" width="32" height="9"/><text class="lbl" x="52" y="24.9" text-anchor="middle">NO BACKUP TIMER</text><text class="lbl-s" x="52" y="27.9" text-anchor="middle">NO HF JOB, NO JOB BILL</text><g transform="translate(37.4 21)"><rect x="0" y="-1.3" width="6.4" height="2.6" fill="#000"/><text class="lbl-s" x="3.2" y="0.75" text-anchor="middle" style="fill:#fff">DEP</text></g><line class="wa" x1="68" y1="25.5" x2="73.6" y2="25.5"/><rect class="box" x="74" y="21" width="70" height="9"/><text class="lbl" x="109" y="24.9" text-anchor="middle">AGENT-STATE.SH CHECKPOINTS</text><text class="lbl-s" x="109" y="27.9" text-anchor="middle">AGENT STATE TO /DATA, AS BEFORE</text><line class="wa" x1="144" y1="25.5" x2="149.6" y2="25.5"/><path class="box" d="M150,21.5 L150,28.1 A14,1.4 0 0 0 178,28.1 L178,21.5"/><ellipse class="box" cx="164" cy="21.5" rx="14" ry="1.4"/><text class="lbl" x="164" y="25.6" text-anchor="middle">/DATA BUCKET</text><text class="lbl-s" x="164" y="28.4" text-anchor="middle">THE ONLY COPY</text><text class="lbl-s" x="2" y="36.4">TOP: AN OLD SAVED SETTING. BOTTOM: EVERY BOOT. NOTHING ON THE HUB IS DELETED.</text>
+      <text class="code" x="178.6" y="36.6" text-anchor="end">BKP-502A</text>
+    </svg>
+    <figcaption><span class="n">Figure 2.</span>An Old Setting, and Every Boot, After the Removal</figcaption>
+  </figure>
+
+  <div class="lower">
+    <div>
+      <section class="para">
+        <div class="num">3</div>
+        <div><h2>DATA.</h2></div>
+      </section>
+      <div class="tcap">Table 1. Removal Details</div>
+      <table>
+        <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>Files deleted</td><td class="v">6 (backup.js, BackupBanner.tsx, doc, 3 tests)</td></tr>
+          <tr><td>Lines</td><td class="v">+48 / &minus;2730, 1 commit</td></tr>
+          <tr><td>Routes removed</td><td class="v">GET /api/backup/status, POST /api/backup/run</td></tr>
+          <tr><td>Timer removed</td><td class="v">every 5 min, launched a cpu-basic HF Job</td></tr>
+          <tr><td>Config key</td><td class="v">backup: ignored on read, dropped on save</td></tr>
+          <tr><td>Kept</td><td class="v">agent-state checkpoints, checkpoint + disk banners</td></tr>
+          <tr><td>Tests</td><td class="v">typecheck clean; 5 suites also fail on main</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <div class="notice">
+        <span class="tag">CAUTION</span>
+        <p>After this, /data has no copy outside its own bucket. A deleted Space or an rm -rf in the wrong folder cannot be undone from Agent Manager.</p>
+      </div>
+      <div class="card">
+        <div class="bar"><span>VERIFY THE REMOVAL</span><span>OPERATOR</span></div>
+        <ol>
+          <li><span>1</span><span>SETTINGS - GENERAL - open</span></li>
+          <li><span></span><span>√ NO "Back up the bucket" ROW</span></li>
+          <li><span>2</span><span>DASHBOARD - open</span></li>
+          <li><span></span><span>√ NO BACKUP STRIP</span></li>
+          <li><span>3</span><span>HUB JOBS PAGE - after 1 h</span></li>
+          <li><span></span><span>√ NO NEW BACKUP JOB</span></li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <footer class="foot">
+    <div class="rule"></div>
+    <div class="line1">PR #283 - remove-bucket-backup - opened 11 Dec 2026 - last commit 11 Dec 2026 - 1 commit, +48 / &minus;2730</div>
+  </footer>
+
+</div>
+
+<script>
+  // Fit check: room left between the last content block and the footer.
+  // .page hides overflow, so without this an overfull page fails silently.
+  // render.sh prints the result from <html data-fit>.
+  document.fonts.ready.then(() => {
+    const page = document.querySelector('.page')
+    const foot = page.querySelector('.foot')
+    let bottom = 0
+    for (const el of page.children) {
+      if (el === foot || el.classList.contains('tab')) continue
+      bottom = Math.max(bottom, el.getBoundingClientRect().bottom)
+    }
+    const free = (foot.getBoundingClientRect().top - bottom) * 25.4 / 96
+    document.documentElement.dataset.fit = free >= 0 ? `ok, ${free.toFixed(1)} mm free above the footer` : `OVERFLOW by ${(-free).toFixed(1)} mm`
+  })
+</script>
+</body>
+</html>
