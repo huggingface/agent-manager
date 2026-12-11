@@ -26,7 +26,17 @@ export function skillId(filename) {
   return id;
 }
 
-export function generatedSkill(filename, content) {
+// The Agent Skills spec allows descriptions up to 1024 characters; clients
+// match on the whole string, including any trailing "Use when..." triggers.
+export const SKILL_DESCRIPTION_MAX = 1024;
+
+// JSON strings are YAML double-quoted scalars. JSON leaves DEL and the C1
+// controls raw, but YAML does not allow them unescaped (and 1.1 reads U+0085
+// as a line break), so escape those too.
+const yamlQuoted = (text) => JSON.stringify(text)
+  .replace(/[\x7f-\x9f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+function renderSkill(filename, content, { max, quote }) {
   const id = skillId(filename);
   let body = content, desc = '';
   const fm = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
@@ -36,9 +46,21 @@ export function generatedSkill(filename, content) {
     body = fm[2];
   }
   if (!desc) desc = (body.match(/^#+\s*(.+)$/m)?.[1] || body.split('\n').find((l) => l.trim()) || id).trim();
-  desc = desc.replace(/\s+/g, ' ').slice(0, 300).replace(/"/g, '\\"');
-  return `---\nname: ${id}\ndescription: "${desc}"\n---\n\n${body.trim()}\n`;
+  return `---\nname: ${id}\ndescription: ${quote(desc.replace(/\s+/g, ' '), max)}\n---\n\n${body.trim()}\n`;
 }
+
+// Cap by code point so a surrogate pair is never split.
+export function generatedSkill(filename, content) {
+  return renderSkill(filename, content, { max: SKILL_DESCRIPTION_MAX, quote: (desc, max) => yamlQuoted([...desc].slice(0, max).join('')) });
+}
+
+// Renderings that earlier releases installed. Their bytes are still the
+// manager's own: a pending write recorded under one, or an installation that
+// lost its manifest, is recognized instead of being reported as an outside edit.
+const previousRenderings = [
+  (filename, content) => renderSkill(filename, content, { max: 300, quote: (desc, max) => `"${desc.slice(0, max).replace(/"/g, '\\"')}"` }),
+];
+const renderingHashes = (name, content) => [generatedSkill, ...previousRenderings].map((render) => hash(render(name, content)));
 
 export function skillTargetDirs(env = process.env) {
   if (!env.SPACE_ID && env.AM_DISTRIBUTE_SKILLS !== '1') return [];
@@ -293,7 +315,7 @@ export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], r
       if (result.some((t) => t.root === root)) continue;
       const file = path.join(root, id, 'SKILL.md');
       const actual = current(root, file);
-      if (actual !== null && (!adopt || actual !== expected)) conflict(`Unowned installation at ${file}; choose another name or resolve it outside the manager`);
+      if (actual !== null && (!adopt || !expected.includes(actual))) conflict(`Unowned installation at ${file}; choose another name or resolve it outside the manager`);
       result.push({ root, path: file, hash: actual, dirOwned: !stat(path.dirname(file)) });
     }
     return result;
@@ -315,7 +337,17 @@ export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], r
       if (actual !== pending.sourceHash) atomic(source, file, content, actual);
       sourceStatus = 'persisted';
     } catch (e) { return outcome(name, 'failed', r.targets.map((t) => ({ path: t.path, status: 'not-attempted' })), 'persisted', e.message); }
-    const generated = generatedSkill(name, content);
+    const generated = generatedSkill(name, content), targetHash = hash(generated);
+    if (pending.targetHash !== targetHash) {
+      // The intent was recorded by a release that rendered SKILL.md
+      // differently. Installations already carrying its recorded bytes were
+      // written by this manager: own them, then move the intent to the current
+      // rendering before any new bytes are written, so an interruption from
+      // here on is recovered like any other.
+      for (const t of r.targets) if (current(t.root, t.path) === pending.targetHash) t.hash = pending.targetHash;
+      pending.targetHash = targetHash;
+      persist(m);
+    }
     for (const t of r.targets) {
       try {
         const actual = current(t.root, t.path);
@@ -354,7 +386,7 @@ export function createSkillsService({ sourceRoot, stateRoot, targetRoots = [], r
     }
     // Legacy adoption is checked against the CURRENT source, including for the
     // generated environment skill, before any newly generated text is written.
-    r.targets = targetPlan(r, id, hash(generatedSkill(name, existing ?? content)), boot && existing !== null);
+    r.targets = targetPlan(r, id, renderingHashes(name, existing ?? content), boot && existing !== null);
     r.generated = r.generated || generated;
     r.pending = { kind: 'write', id: nonce(), sourceHash: hash(content), targetHash: hash(generatedSkill(name, content)) };
     m.skills[name] = r;

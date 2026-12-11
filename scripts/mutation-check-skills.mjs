@@ -21,11 +21,17 @@ const mutations = [
   ['normalized collision guard', 'if (other.toLowerCase() === name.toLowerCase() || otherId === id)', 'if (false)'],
   ['stale revision guard', 'if (observed.revision !== revision)', 'if (false)'],
   ['external installed-file guard', 'if (actual !== t.hash && actual !== r.pending?.targetHash && actual !== null)', 'if (false)'],
-  ['unowned installation guard', 'if (actual !== null && (!adopt || actual !== expected))', 'if (false)'],
+  ['unowned installation guard', 'if (actual !== null && (!adopt || !expected.includes(actual)))', 'if (false)'],
   ['manifest destination identity', "t.path !== path.join(t.root, r.id, 'SKILL.md')", 'false'],
   ['pre-existing directory ownership', 'if (t.dirOwned)', 'if (true)'],
   ['recursive directory deletion', 'io.unlinkSync(t.path);', 'io.rmSync(path.dirname(t.path), { recursive: true, force: true });'],
   ['pending deletion protection', /if \(m\.skills\[name\]\?\.pending\?\.kind === 'delete'\)|if \(r\?\.pending\?\.kind === 'delete'\)/g, 'if (false)'],
+  ['description keeps up to 1024 characters', '{ max: SKILL_DESCRIPTION_MAX,', '{ max: 300,'],
+  ['description is capped', "[...desc].slice(0, max).join('')", 'desc'],
+  ['description is a YAML-safe scalar', 'JSON.stringify(text)', '`"${text}"`'],
+  ['description escapes YAML non-printables', '.replace(/[\\x7f-\\x9f]/g,', '.replace(/(?!)/g,'],
+  ['pending write recorded by an earlier renderer is rebased', 'if (pending.targetHash !== targetHash) {', 'if (false) {'],
+  ['earlier renderings are recognized for adoption', '[generatedSkill, ...previousRenderings]', '[generatedSkill]'],
   ['temporary exclusive creation', 'fs.constants.O_EXCL | fs.constants.O_NOFOLLOW', 'fs.constants.O_TRUNC'],
 ];
 let failed = 0;
@@ -37,7 +43,7 @@ for (const [name, from, to] of mutations) {
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     fs.writeFileSync(path.join(root, 'src/skills.js'), source.replace(from, to));
     fs.writeFileSync(path.join(root, 'test/skills.test.mjs'), suite);
-    const run = spawnSync(process.execPath, [path.join(root, 'test/skills.test.mjs')], { encoding: 'utf8', timeout: 30000 });
+    const run = spawnSync(process.execPath, ['--test-reporter=tap', path.join(root, 'test/skills.test.mjs')], { encoding: 'utf8', timeout: 30000 });
     const killed = run.status !== 0 && /not ok/.test(run.stdout);
     console.log(`${killed ? 'KILLED' : 'SURVIVED'} ${name}`);
     if (!killed) { failed++; console.log((run.stderr || run.stdout).slice(-800)); }

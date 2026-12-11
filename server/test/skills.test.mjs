@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { createSkillsService, generatedSkill, retiredSkillTargetDirs, skillId, skillTargetDirs } from '../src/skills.js';
+import { createSkillsService, generatedSkill, retiredSkillTargetDirs, SKILL_DESCRIPTION_MAX, skillId, skillTargetDirs } from '../src/skills.js';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 function fixture(t, count = 5) {
@@ -43,6 +43,87 @@ test('valid mapping remains compatible and collisions never replace bytes', asyn
     await rejects(f.service.create(name, 'replacement'));
     assert.equal(read(f.source(name)), 'original');
   }
+});
+
+// The renderer shipped before descriptions kept 1024 characters, verbatim.
+function legacyGeneratedSkill(filename, content) {
+  const id = skillId(filename);
+  let body = content, desc = '';
+  const fm = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  if (fm) {
+    const d = fm[1].match(/^description:\s*(.+)$/m);
+    if (d) desc = d[1].trim().replace(/^["']|["']$/g, '');
+    body = fm[2];
+  }
+  if (!desc) desc = (body.match(/^#+\s*(.+)$/m)?.[1] || body.split('\n').find((l) => l.trim()) || id).trim();
+  desc = desc.replace(/\s+/g, ' ').slice(0, 300).replace(/"/g, '\\"');
+  return `---\nname: ${id}\ndescription: "${desc}"\n---\n\n${body.trim()}\n`;
+}
+
+// Strict YAML 1.2 single-line double-quoted scalar (spec 7.3.1): only
+// printable characters, and only the spec's escapes. Returns the value.
+const YAML_ESCAPES = { 0: '\0', a: '\x07', b: '\b', t: '\t', '\t': '\t', n: '\n', v: '\v', f: '\f', r: '\r', e: '\x1b', ' ': ' ', '"': '"', '/': '/', '\\': '\\', N: '\x85', _: '\xa0', L: '\u2028', P: '\u2029' };
+const YAML_HEX = { x: 2, u: 4, U: 8 };
+const yamlPrintable = (cp) => cp === 0x09 || (cp >= 0x20 && cp <= 0x7e) || cp === 0x85 || (cp >= 0xa0 && cp <= 0xd7ff) || (cp >= 0xe000 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0x10ffff);
+function yamlDoubleQuoted(scalar) {
+  const chars = [...scalar];
+  assert.equal(chars[0], '"', 'scalar must open with a double quote');
+  let value = '', i = 1;
+  for (;;) {
+    const c = chars[i++];
+    assert.ok(c !== undefined, 'unterminated double-quoted scalar');
+    if (c === '"') break;
+    assert.ok(yamlPrintable(c.codePointAt(0)), `non-printable U+${c.codePointAt(0).toString(16)} in YAML scalar`);
+    if (c !== '\\') { value += c; continue; }
+    const e = chars[i++];
+    if (Object.hasOwn(YAML_ESCAPES, e)) { value += YAML_ESCAPES[e]; continue; }
+    assert.ok(Object.hasOwn(YAML_HEX, e), `invalid YAML escape \\${e}`);
+    const hex = chars.slice(i, i + YAML_HEX[e]).join('');
+    assert.match(hex, new RegExp(`^[0-9a-fA-F]{${YAML_HEX[e]}}$`), `invalid YAML escape \\${e}${hex}`);
+    const cp = parseInt(hex, 16);
+    assert.ok(cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff), `escape \\${e}${hex} is not a Unicode scalar value`);
+    value += String.fromCodePoint(cp); i += YAML_HEX[e];
+  }
+  assert.equal(i, chars.length, 'trailing characters after the scalar');
+  return value;
+}
+const installedDescription = (skill) => yamlDoubleQuoted(skill.match(/^description: (.*)$/m)[1]);
+const describedAs = (text, quote = '') => installedDescription(generatedSkill('demo.md', `---\nname: demo\ndescription: ${quote}${text}${quote}\n---\n# Demo\nbody\n`));
+
+test('frontmatter descriptions keep up to 1024 characters, including trailing triggers', () => {
+  assert.equal(SKILL_DESCRIPTION_MAX, 1024);
+  const sized = (n, tail = ' Use when asked to demo.') => 'x'.repeat(n - tail.length) + tail;
+  for (const n of [301, 404, 494, 1000, 1023, 1024]) {
+    const text = sized(n);
+    assert.equal(text.length, n);
+    assert.equal(describedAs(text), text, `${n}-char description was changed`);
+  }
+  for (const n of [1025, 1500, 5000]) assert.equal(describedAs('y'.repeat(n)), 'y'.repeat(1024), `${n}-char description was not capped at 1024`);
+  // Whitespace still collapses before the cap; surrounding quotes are still stripped.
+  assert.equal(describedAs('a '.repeat(600), '"'), 'a '.repeat(512));
+  assert.equal(describedAs('a\t\t b\u00a0 c'), 'a b c');
+  const quoted = 'say "hi" '.repeat(120);
+  assert.equal(describedAs(quoted), quoted.slice(0, 1024));
+  // The heading fallback obeys the same cap.
+  assert.equal(installedDescription(generatedSkill('demo.md', `# ${'h'.repeat(1500)}\nbody`)), 'h'.repeat(1024));
+});
+
+test('installed descriptions are valid YAML double-quoted scalars, including backslashes at the cap', () => {
+  // A single-quoted source description may hold any backslash sequence literally.
+  const backslashed = `${'x'.repeat(350)} \\q C:\\Users\\demo \\n \\u00e9 \\" \\`;
+  assert.equal(describedAs(backslashed, "'"), backslashed);
+  for (let end = 1020; end <= 1026; end++) {
+    const text = `${'b'.repeat(end - 1)}\\${'tail'.repeat(10)}`;
+    assert.equal(describedAs(text, "'"), text.slice(0, 1024), `backslash at character ${end}`);
+  }
+  // Characters YAML forbids unescaped (C0 and C1 controls, DEL) round-trip through escapes.
+  const controls = `${'c'.repeat(400)} \x01\x07\x1b\x7f\x80\x85\x9f end`;
+  assert.equal(describedAs(controls), controls);
+  // A surrogate pair straddling the cap is kept whole or dropped, never split.
+  assert.equal(describedAs(`${'e'.repeat(1023)}\u{1f600}tail`), `${'e'.repeat(1023)}\u{1f600}`);
+  assert.equal(describedAs(`${'e'.repeat(1024)}\u{1f600}`), 'e'.repeat(1024));
+  // Descriptions without special characters render exactly as before.
+  assert.equal(generatedSkill('demo.md', '---\ndescription: Plain "words" here\n---\nbody'), legacyGeneratedSkill('demo.md', '---\ndescription: Plain "words" here\n---\nbody'));
 });
 
 test('owned lifecycle, restart, all targets, support files and permanent deletion', async (t) => {
@@ -492,6 +573,79 @@ test('an incomplete create retries with the original content and cannot become a
   assert.equal((await restart.create('independent.md', 'untouched')).ok, true);
   assert.equal((await restart.update('demo.md', 'first', await revision(restart))).ok, true);
   assert.equal(read(f.source('independent.md')), 'untouched');
+});
+
+for (const resume of ['redistribute', 'update']) {
+  test(`a save interrupted under the previous renderer completes after upgrade via ${resume}`, async (t) => {
+    const f = fixture(t);
+    await f.service.create('demo.md', 'first');
+    // Reproduce exactly what the previous release left behind: the intent
+    // recorded with its own rendering, the source written, two of five
+    // installations renamed into place, then the process stopped.
+    const second = `---\ndescription: ${'d'.repeat(380)} Use when asked to demo.\n---\n# Demo\nbody\n`;
+    const legacy = legacyGeneratedSkill('demo.md', second), current = generatedSkill('demo.md', second);
+    assert.notEqual(legacy, current);
+    const m = JSON.parse(read(f.manifest));
+    m.skills['demo.md'].pending = { kind: 'write', id: 'pre-upgrade', sourceHash: sha(second), targetHash: sha(legacy) };
+    fs.writeFileSync(f.manifest, JSON.stringify(m, null, 2) + '\n');
+    fs.writeFileSync(f.source(), second);
+    for (const i of [0, 1]) fs.writeFileSync(f.target(i), legacy);
+
+    const restart = createSkillsService(f.options);
+    assert.equal((await restart.get('demo.md')).problem, undefined);
+    const r = resume === 'redistribute' ? (await restart.redistribute()).results[0] : await restart.update('demo.md', second, await revision(restart));
+    assert.equal(r.ok, true, r.error);
+    const record = JSON.parse(read(f.manifest)).skills['demo.md'];
+    assert.equal(record.pending, undefined);
+    assert.equal(record.sourceHash, sha(second));
+    for (let i = 0; i < 5; i++) {
+      assert.equal(read(f.target(i)), current);
+      assert.equal(record.targets[i].hash, sha(current));
+    }
+    assert.equal((await restart.redistribute()).ok, true);
+    assert.equal((await restart.update('demo.md', 'third', await revision(restart))).ok, true);
+    for (let i = 0; i < 5; i++) assert.equal(read(f.target(i)), generatedSkill('demo.md', 'third'));
+    assert.equal((await restart.remove('demo.md', await revision(restart))).ok, true);
+    for (let i = 0; i < 5; i++) assert.equal(fs.existsSync(f.target(i)), false);
+    assert.equal(fs.existsSync(f.source()), false);
+  });
+}
+
+test('a pre-upgrade save interrupted again while resuming still recovers', async (t) => {
+  const f = fixture(t);
+  await f.service.create('demo.md', 'first');
+  const second = `---\ndescription: ${'d'.repeat(380)}\n---\nbody\n`;
+  const legacy = legacyGeneratedSkill('demo.md', second), current = generatedSkill('demo.md', second);
+  const m = JSON.parse(read(f.manifest));
+  m.skills['demo.md'].pending = { kind: 'write', id: 'pre-upgrade', sourceHash: sha(second), targetHash: sha(legacy) };
+  fs.writeFileSync(f.manifest, JSON.stringify(m, null, 2) + '\n');
+  fs.writeFileSync(f.source(), second);
+  fs.writeFileSync(f.target(0), legacy);
+  // Targets 0-1 end with the new rendering, 2 keeps the old, 3-4 the original.
+  let renames = 0;
+  const s = createSkillsService({ ...f.options, io: { ...fs, renameSync(a, b) {
+    if (b !== f.manifest && ++renames === 3) throw fail('resume');
+    return fs.renameSync(a, b);
+  } } });
+  const r = (await s.redistribute()).results[0];
+  assert.equal(r.ok, false); assert.equal(r.manifest, 'persisted');
+  assert.equal(read(f.target(1)), current);
+  assert.equal(read(f.target(2)), generatedSkill('demo.md', 'first'));
+  assert.equal(JSON.parse(read(f.manifest)).skills['demo.md'].pending.targetHash, sha(current));
+  const restart = createSkillsService(f.options);
+  assert.equal((await restart.redistribute()).ok, true);
+  for (let i = 0; i < 5; i++) assert.equal(read(f.target(i)), current);
+  assert.equal((await restart.update('demo.md', 'third', await revision(restart))).ok, true);
+});
+
+test('installations rendered by the previous release are adopted after manifest loss', async (t) => {
+  const f = fixture(t);
+  const content = `---\ndescription: ${'l'.repeat(400)}\n---\nbody\n`;
+  f.seed(f.source(), content);
+  for (let i = 0; i < 5; i++) f.seed(f.target(i), legacyGeneratedSkill('demo.md', content));
+  assert.equal((await f.service.redistribute()).ok, true);
+  for (let i = 0; i < 5; i++) assert.equal(read(f.target(i)), generatedSkill('demo.md', content));
+  assert.equal((await f.service.remove('demo.md', await revision(f.service))).ok, true);
 });
 
 test('a fresh revision cannot claim an unrelated source after its initial creation failed', async (t) => {
