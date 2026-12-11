@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -106,10 +106,14 @@ function boot(sb) {
 test('boot configures Hub Git credentials and copies the helper to OpenClaw', async (t) => {
   const envToken = 'hf_' + 'A'.repeat(34);
   const fileToken = 'hf_' + 'B'.repeat(34);
+  const pathToken = 'hf_' + 'C'.repeat(34);
   const sb = sandbox(t, { env: { HF_TOKEN: envToken } });
   const home = path.join(sb.env.AM_LOCAL, 'home');
   const openClawHome = path.join(sb.env.AM_LOCAL, 'oc-home');
   const hfHome = path.join(sb.data, 'cache/huggingface');
+  const tokenPath = path.join(sb.root, 'override-token');
+  const defaultTokenPath = path.join(home, '.cache/huggingface/token');
+  const credentialStore = path.join(home, '.git-credentials');
   const config = path.join(home, '.gitconfig');
   const key = 'credential.https://huggingface.co.helper';
   const options = {
@@ -122,53 +126,129 @@ test('boot configures Hub Git credentials and copies the helper to OpenClaw', as
   for (const [url, helper] of [
     ['https://github.com', '!gh auth git-credential'],
     ['https://example.com', 'cache'],
-    ['https://huggingface.co', '!exit 1'],
-    ['https://huggingface.co', 'store'],
   ]) {
     git(['config', '--global', '--add', `credential.${url}.helper`, helper]);
   }
-  // The HF CLI token file can end at EOF without a newline.
-  put(path.join(hfHome, 'token'), fileToken, 0o600);
+  const tokenFile = ` \t${fileToken} `;
+  const overrideFile = ` ${pathToken} \r\n`;
+  const staleCredential = 'https://hf_user:stale-synthetic-password@huggingface.co\n';
+  put(path.join(hfHome, 'token'), tokenFile, 0o600);
+  put(tokenPath, overrideFile, 0o600);
+  assert.equal((await boot(sb).done).code, 0);
+
+  // Git appends this generic helper after the Hub section on an existing home.
+  git(['config', '--global', '--add', 'credential.helper', 'store']);
+  put(credentialStore, staleCredential, 0o600);
+  const section = '[credential "https://huggingface.co"]';
+  const beforeReboot = fs.readFileSync(config, 'utf8');
+  assert.ok(beforeReboot.indexOf(section) < beforeReboot.lastIndexOf('helper = store'));
   assert.equal((await boot(sb).done).code, 0);
   const configured = fs.readFileSync(config, 'utf8');
+  assert.ok(configured.lastIndexOf('helper = store') < configured.indexOf(section));
   assert.equal((await boot(sb).done).code, 0);
   assert.equal(fs.readFileSync(config, 'utf8'), configured, 'repeated boots are idempotent');
   assert.equal(fs.readFileSync(path.join(openClawHome, '.gitconfig'), 'utf8'), configured);
-  assert.ok(!configured.includes(envToken) && !configured.includes(fileToken));
+  for (const token of [envToken, fileToken, pathToken]) assert.ok(!configured.includes(token));
+  assert.equal(git(['config', '--global', '--get-all', 'credential.helper']), 'store\n');
   assert.equal(git(['config', '--global', '--get-all', 'credential.https://github.com.helper']), '!gh auth git-credential\n');
   assert.equal(git(['config', '--global', '--get-all', 'credential.https://example.com.helper']), 'cache\n');
   const helpers = git(['config', '--global', '--null', '--get-all', key]).split('\0');
   const [, helper] = helpers;
   assert.match(helper, /^!/);
+  assert.doesNotMatch(helper, /[\r\n]/);
   assert.deepEqual(helpers, ['', helper, '']);
 
   const input = 'protocol=https\nhost=huggingface.co\n\n';
-  const fill = (env) => git(['credential', 'fill'], { env, input });
+  const fill = (env) => git(['credential', 'fill'], { env: { ...options.env, ...env }, input });
   const credential = (token) => `protocol=https\nhost=huggingface.co\nusername=hf_user\npassword=${token}\n`;
-  assert.equal(fill({ ...options.env, HF_HOME: hfHome }), credential(envToken));
-  assert.equal(fill({ ...options.env, HF_TOKEN: '', HF_HOME: hfHome, HOME: openClawHome }), credential(fileToken));
-  put(path.join(home, '.cache/huggingface/token'), fileToken + '\n', 0o600);
-  assert.equal(fill({ ...options.env, HF_TOKEN: '' }), credential(fileToken));
+  const aliases = { HUGGING_FACE_HUB_TOKEN: fileToken, HF_API_TOKEN: pathToken, HF_HOME: hfHome };
+  assert.equal(fill({ ...aliases, HF_TOKEN: ` \t${envToken}\r\n` }), credential(envToken));
+  assert.equal(fill({ ...aliases, HF_TOKEN: ' \t\r\n' }), credential(fileToken));
+  assert.equal(fill({ ...aliases, HF_TOKEN: '', HUGGING_FACE_HUB_TOKEN: ' ' }), credential(pathToken));
+  assert.equal(fill({ HF_TOKEN: '', HF_HOME: hfHome, HF_TOKEN_PATH: tokenPath }), credential(pathToken));
+  assert.equal(fill({ HF_TOKEN: ' \t', HF_HOME: hfHome, HOME: openClawHome }), credential(fileToken));
 
-  for (const operation of ['store', 'erase']) {
-    const output = execFileSync('sh', ['-c', `${helper.slice(1)} "$1"`, 'credential-helper', operation], {
-      ...options, input: credential(envToken) + '\n',
+  const emptyHome = path.join(sb.root, 'empty-hf-home');
+  for (const contents of [null, ' \t\r\n']) {
+    if (contents !== null) put(path.join(emptyHome, 'token'), contents, 0o600);
+    const empty = spawnSync('git', ['credential', 'fill'], {
+      ...options, input, env: { ...options.env, HF_TOKEN: '', HF_HOME: emptyHome },
     });
-    assert.equal(output, '');
+    assert.equal(empty.status, 128);
+    assert.equal(empty.stdout, '');
+    assert.match(empty.stderr, /terminal prompts disabled/);
   }
-  assert.equal(fs.readFileSync(path.join(hfHome, 'token'), 'utf8'), fileToken);
+
+  put(defaultTokenPath, fileToken + '\n', 0o600);
+  assert.equal(fill({ HF_TOKEN: '' }), credential(fileToken));
+  for (const operation of ['approve', 'reject']) {
+    assert.equal(git(['credential', operation], { input: credential(envToken) + '\n' }), '');
+    assert.equal(fs.readFileSync(credentialStore, 'utf8'), staleCredential);
+    assert.equal(fs.readFileSync(path.join(hfHome, 'token'), 'utf8'), tokenFile);
+    assert.equal(fs.readFileSync(tokenPath, 'utf8'), overrideFile);
+    assert.equal(fs.readFileSync(defaultTokenPath, 'utf8'), fileToken + '\n');
+  }
+});
+
+test('boot preserves a user-configured Hub Git helper in global Git config', async (t) => {
+  const custom = '[credential "https://huggingface.co"]\n\thelper = cache\n';
+  for (const [initial, extraConfig] of [
+    [custom, null],
+    ['[include]\n\tpath = hub.gitconfig\n', 'hub.gitconfig'],
+    ['[user]\n\tname = Sandbox\n', '.config/git/config'],
+  ]) {
+    const sb = sandbox(t);
+    const home = path.join(sb.env.AM_LOCAL, 'home');
+    const config = path.join(home, '.gitconfig');
+    put(config, initial);
+    if (extraConfig) put(path.join(home, extraConfig), custom);
+    assert.equal((await boot(sb).done).code, 0);
+    assert.equal(fs.readFileSync(config, 'utf8'), initial);
+    assert.equal(fs.readFileSync(path.join(sb.env.AM_LOCAL, 'oc-home/.gitconfig'), 'utf8'), initial);
+  }
+});
+
+test('boot appends the managed helper after other Hub credential settings', async (t) => {
+  const sb = sandbox(t);
+  const config = path.join(sb.env.AM_LOCAL, 'home/.gitconfig');
+  const initial = '[credential "https://huggingface.co"]\n\tusername = hf_user\n[credential]\n\thelper = store';
+  put(config, initial);
+  assert.equal((await boot(sb).done).code, 0);
+  const configured = fs.readFileSync(config, 'utf8');
+  assert.ok(configured.startsWith(initial + '\n[credential "https://huggingface.co"]\n'));
+  assert.equal((await boot(sb).done).code, 0);
+  assert.equal(fs.readFileSync(config, 'utf8'), configured);
 });
 
 test('boot continues when the Git config is locked', async (t) => {
   const sb = sandbox(t);
   const config = path.join(sb.env.AM_LOCAL, 'home/.gitconfig');
   const initial = '[credential "https://github.com"]\n\thelper = cache\n';
-  put(config, initial, 0o444);
-  // An existing lock makes Git refuse to replace even a read-only config.
+  put(config, initial);
   put(config + '.lock', '');
   const result = await boot(sb).done;
   assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
+  assert.ok(fs.existsSync(sb.started));
   assert.equal(fs.readFileSync(config, 'utf8'), initial);
+  assert.equal(fs.readFileSync(path.join(sb.env.AM_LOCAL, 'oc-home/.gitconfig'), 'utf8'), initial);
+});
+
+test('boot leaves the original Git config in place when adding the helper fails', async (t) => {
+  const sb = sandbox(t);
+  const home = path.join(sb.env.AM_LOCAL, 'home');
+  const config = path.join(home, '.gitconfig');
+  const initial = '[credential]\n\thelper = store\n';
+  const failed = path.join(sb.root, 'git-config-add-failed');
+  put(config, initial);
+  put(path.join(sb.root, 'bin/git'), `#!/bin/sh
+case "$4:$6" in --add:!*) : > "${failed}"; exit 1 ;; esac
+exec "${spawnPath('git')}" "$@"
+`, 0o755);
+  assert.equal((await boot(sb).done).code, 0);
+  assert.ok(fs.existsSync(sb.started));
+  assert.ok(fs.existsSync(failed));
+  assert.equal(fs.readFileSync(config, 'utf8'), initial);
+  assert.deepEqual(fs.readdirSync(home).filter((name) => name.startsWith('.gitconfig')), ['.gitconfig']);
 });
 
 // The only boot's directory, with every file in it parsed.

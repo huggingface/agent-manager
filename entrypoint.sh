@@ -377,28 +377,91 @@ fi
 AGENT_STATE_LOG_PREFIX='[boot] ' setsid -w sh "$AGENT_STATE_SCRIPT" prune &
 PRUNE_PID=$!
 
-# Configure the live HOME after restore so agents can authenticate to the Hub
-# without putting a token in Git arguments. Reset the helper list for this
-# HTTPS host only, including any helpers inherited from lower-priority config.
-if command -v git >/dev/null 2>&1; then
-  _hf_helper='!hf_credential() {
-    [ "$1" = get ] || return 0
-    token=${HF_TOKEN:-}
-    if [ -z "$token" ]; then
-      token_file=${HF_HOME:-$HOME/.cache/huggingface}/token
-      if [ -r "$token_file" ]; then
-        IFS= read -r token 2>/dev/null < "$token_file" || true
-      fi
+# Configure the restored live HOME before sharing its Git config with OpenClaw.
+configure_hf_git_helper() (
+  command -v git >/dev/null 2>&1 || exit 0
+  config=$HOME/.gitconfig
+  section=credential.https://huggingface.co
+  key=$section.helper
+  # Keep the Git config value on one line. read and printf run inside the helper
+  # shell, so the credential is never an argument to another process.
+  helper=$(paste -sd ' ' - <<'EOF'
+!hf_trim() {
+  token=$1;
+  token=${token#"${token%%[![:space:]]*}"};
+  token=${token%"${token##*[![:space:]]}"};
+  case "$token" in
+    *[[:space:]]*) token= ;;
+  esac;
+};
+hf_credential() {
+  [ "$1" = get ] || return 0;
+  for value in "${HF_TOKEN:-}" "${HUGGING_FACE_HUB_TOKEN:-}" "${HF_API_TOKEN:-}"; do
+    hf_trim "$value";
+    [ -z "$token" ] || break;
+  done;
+  if [ -z "$token" ]; then
+    token_file=${HF_TOKEN_PATH:-${HF_HOME:-$HOME/.cache/huggingface}/token};
+    if [ -r "$token_file" ]; then
+      IFS= read -r value 2>/dev/null < "$token_file" || true;
+      hf_trim "$value";
+    fi;
+  fi;
+  [ -z "$token" ] || printf "username=hf_user\npassword=%s\n" "$token";
+};
+hf_credential
+EOF
+  ) || exit 0
+
+  # Stage changes under Git's lock so a failed edit leaves the live config intact.
+  lock=$config.lock
+  [ ! -L "$config" ] && [ ! -e "$lock" ] && [ ! -L "$lock" ] || exit 0
+  umask 077
+  (set -C; : > "$lock") || exit 0
+  trap 'rm -f "$lock"' EXIT
+  if [ -e "$config" ]; then
+    cp -p "$config" "$lock" || exit 0
+  fi
+
+  # Preserve an explicit Hub helper in either global config or their includes.
+  xdg_config=${XDG_CONFIG_HOME:-$HOME/.config}/git/config
+  if [ -f "$xdg_config" ]; then
+    if git config --file "$xdg_config" --includes --get-all "$key" >/dev/null; then
+      exit 0
+    elif [ "$?" -ne 1 ]; then
+      exit 0
     fi
-    if [ -n "$token" ]; then
-      printf "username=hf_user\npassword=%s\n" "$token"
+  fi
+  if existing=$(git config --file "$lock" --includes --get-all "$key" && printf .); then
+    managed=$(printf '\n%s\n.' "$helper")
+    [ "$existing" = "$managed" ] &&
+      [ "$(git config --file "$lock" --get-all "$key" && printf .)" = "$managed" ] || exit 0
+    keys=$(git config --file "$lock" --name-only --get-regexp '^credential[.]https://huggingface[.]co[.]') || exit 0
+    if [ "$keys" = "$(printf '%s\n%s' "$key" "$key")" ]; then
+      git config --file "$lock" --remove-section "$section" || exit 0
+    else
+      git config --file "$lock" --unset-all "$key" || exit 0
     fi
-  }; hf_credential'
-  _hf_helper_key=credential.https://huggingface.co.helper
-  git config --file "$HOME/.gitconfig" --replace-all "$_hf_helper_key" '' 2>/dev/null &&
-    git config --file "$HOME/.gitconfig" --add "$_hf_helper_key" "$_hf_helper" 2>/dev/null || true
-  unset _hf_helper _hf_helper_key
-fi
+  elif [ "$?" -ne 1 ]; then
+    exit 0
+  fi
+
+  # Append after every generic helper, even when the user has other Hub settings
+  # earlier in the file. Git's empty helper value resets the accumulated list.
+  # A store helper configured after this reset (for example in a repo's config)
+  # can persist the Space token to disk.
+  fragment=$(mktemp "$config.hub.XXXXXX") || exit 0
+  trap 'rm -f "$lock" "$fragment"' EXIT
+  git config --file "$fragment" --add "$key" '' &&
+    git config --file "$fragment" --add "$key" "$helper" || exit 0
+  if [ -s "$lock" ] && [ -n "$(tail -c 1 "$lock")" ]; then
+    printf '\n' >> "$lock" || exit 0
+  fi
+  if cat "$fragment" >> "$lock" && mv -f "$lock" "$config"; then
+    trap 'rm -f "$fragment"' EXIT
+  fi
+)
+configure_hf_git_helper 2>/dev/null || true
 
 # Small comforts in OpenClaw's private HOME (harmless if missing).
 cp "$HOME/.gitconfig" "$OPENCLAW_HOME/.gitconfig" 2>/dev/null || true
