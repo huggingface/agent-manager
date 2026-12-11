@@ -1,0 +1,34 @@
+name: Sync public Agent Manager template
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-agent-manager-template
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'huggingface/agent-manager' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Check publisher
+        run: node --test server/test/update-deploy.test.mjs server/test/sync-template.test.mjs
+      - name: Check git and LFS
+        run: git lfs version
+      - name: Publish main and verify running template
+        env:
+          HF_TEMPLATE_DEPLOY_TOKEN: ${{ secrets.HF_TEMPLATE_DEPLOY_TOKEN }}
+        run: node scripts/sync-template.mjs

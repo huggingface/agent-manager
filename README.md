@@ -19,7 +19,7 @@ Run Claude Code, Codex, Antigravity CLI, opencode, pi, Hermes, OpenClaw and fx f
 your browser. Follow several tasks side by side, read the conversation or open
 the terminal, and pick up from another device while your Space stays running.
 
-[![Open in Hugging Face Spaces](https://huggingface.co/datasets/huggingface/badges/resolve/main/open-in-hf-spaces-sm.svg)](https://huggingface.co/spaces/lvwerra/agent-manager-template)
+[![Open in Hugging Face Spaces](https://huggingface.co/datasets/huggingface/badges/resolve/main/open-in-hf-spaces-sm.svg)](https://huggingface.co/spaces/huggingface/agent-manager-template)
 
 [Get started](#get-started)
 · [Development](docs/development.md)
@@ -58,7 +58,7 @@ You need a Hugging Face account and access to at least one supported coding agen
 The app runs in a Docker Space; a **private storage bucket mounted at `/data`**
 keeps your files, logins, and conversation history across restarts.
 
-1. Open the [Agent Manager template](https://huggingface.co/spaces/lvwerra/agent-manager-template)
+1. Open the [Agent Manager template](https://huggingface.co/spaces/huggingface/agent-manager-template)
    and choose **⋮ → Duplicate this Space**. Set visibility to **Private**.
 2. In your new Space's **Settings → Storage Buckets**, create or select a
    **private** bucket, mount it at **`/data`**, and use **read-write** access.
@@ -107,7 +107,7 @@ bucket_id = f"{username}/agent-manager-data"
 
 api.create_bucket(bucket_id, private=True, exist_ok=True)
 api.duplicate_repo(
-    from_id="lvwerra/agent-manager-template",
+    from_id="huggingface/agent-manager-template",
     to_id=space_id,
     repo_type="space",
     private=True,
