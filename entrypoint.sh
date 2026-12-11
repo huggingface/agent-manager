@@ -13,13 +13,123 @@ PHASE_T0=$BOOT_T0
 # Resolve a writable durable root. /data is the mounted bucket; fall back to a
 # local (non-persistent) dir so the Space still boots before a bucket is attached.
 DATA_DIR="${DATA_DIR:-/data}"
+LIFECYCLE_DURABLE=1
 if ! mkdir -p "$DATA_DIR/workspaces" 2>/dev/null; then
   echo "WARN: $DATA_DIR is not writable — running EPHEMERAL (sessions/logins reset on restart)."
   echo "      For durability, attach a private Storage Bucket mounted read-write at /data."
   DATA_DIR="$HOME/data"
   mkdir -p "$DATA_DIR/workspaces"
+  LIFECYCLE_DURABLE=0
 fi
 export DATA_DIR
+
+# Lifecycle ledger: one small closed JSON file per phase of this boot under
+# $DATA_DIR/state/lifecycle/<boot id>/, so the bucket shows how far each boot
+# got and how it ended:
+#   01-entrypoint-start.json  durable storage is mounted
+#   02-restore-done.json      agent-state restore finished (or 02-restore-failed.json)
+#   03-app-start.json         about to launch the server
+#   04-teardown.json          signal seen, app exit, final checkpoint, memory
+# A boot with only 01 died during migrations or restore; one without 04 was
+# killed without a graceful stop (OOM, SIGKILL, node loss). Each record carries
+# a best-effort cgroup v2 memory snapshot (peak at 02 is the pre-Node peak).
+# Strictly diagnostic: each write is one closed file renamed into place, runs
+# in the background under a short deadline, and never changes startup,
+# shutdown or an exit code. When the bucket is missing, read-only, full or
+# hung, the record is printed to stdout instead. Old boots are pruned in the
+# background, keeping the newest AM_LIFECYCLE_KEEP.
+LIFECYCLE_ROOT="$DATA_DIR/state/lifecycle"
+LIFECYCLE_CGROUP="${AM_LIFECYCLE_CGROUP_ROOT:-/sys/fs/cgroup}"
+# lc_uint <value> <default> <max>: a decimal integer in 1..max, else the
+# default. Leading zeros are dropped first: sh arithmetic reads "08" as bad
+# octal and an overlong number overflows, either of which would abort PID 1.
+lc_uint() {
+  _lc_v=$1
+  while [ "${_lc_v#0}" != "$_lc_v" ]; do _lc_v=${_lc_v#0}; done
+  case "$_lc_v" in ''|*[!0-9]*|???????*) echo "$2"; return ;; esac
+  if [ "$_lc_v" -le "$3" ]; then echo "$_lc_v"; else echo "$2"; fi
+}
+LIFECYCLE_IO_TIMEOUT=$(lc_uint "${AM_LIFECYCLE_IO_TIMEOUT:-}" 2 60)
+LIFECYCLE_KEEP=$(lc_uint "${AM_LIFECYCLE_KEEP:-}" 20 1000)
+_lc_rand=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+BOOT_ID="$(date -u +%Y%m%dT%H%M%SZ)-${_lc_rand:-$$}"
+LIFECYCLE_DIR="$LIFECYCLE_ROOT/$BOOT_ID"
+
+lc_ms() {
+  _lc_m=$(date +%s%3N 2>/dev/null)
+  case "$_lc_m" in ''|*[!0-9]*) _lc_m=$(( $(date +%s) * 1000 )) ;; esac
+  echo "$_lc_m"
+}
+lc_num() { case "$1" in ''|*[!0-9]*|0?*) printf null ;; *) printf '%s' "$1" ;; esac; }
+lc_str() {
+  if [ -z "$1" ]; then printf null; return; fi
+  printf '"%s"' "$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+}
+# "k":n members for the named keys of a flat-keyed cgroup file; null if absent.
+lc_keys() {
+  _lc_f=$1; shift
+  cat "$_lc_f" 2>/dev/null | awk -v want="$*" '
+    { v[$1] = $2 }
+    END {
+      n = split(want, w, " ")
+      for (i = 1; i <= n; i++) printf "%s\"%s\":%s", (i > 1 ? "," : ""), w[i], ((w[i] in v) && v[w[i]] ~ /^(0|[1-9][0-9]*)$/ ? v[w[i]] : "null")
+    }'
+}
+# Missing files (cgroup v1, older kernels, no /sys) read as null.
+lc_cgroup() {
+  _lc_max=$(cat "$LIFECYCLE_CGROUP/memory.max" 2>/dev/null)
+  if [ "$_lc_max" = max ]; then _lc_max='"max"'; else _lc_max=$(lc_num "$_lc_max"); fi
+  printf '{"memory_current":%s,"memory_peak":%s,"memory_max":%s,"stat":{%s},"events":{%s}}' \
+    "$(lc_num "$(cat "$LIFECYCLE_CGROUP/memory.current" 2>/dev/null)")" \
+    "$(lc_num "$(cat "$LIFECYCLE_CGROUP/memory.peak" 2>/dev/null)")" "$_lc_max" \
+    "$(lc_keys "$LIFECYCLE_CGROUP/memory.stat" anon file active_file inactive_file kernel)" \
+    "$(lc_keys "$LIFECYCLE_CGROUP/memory.events" max oom oom_kill oom_group_kill)"
+}
+# lc_record <file name> [extra JSON members]: never fails, never blocks past
+# the deadline. A writer stuck on the mount is killed and left behind.
+lc_record() {
+  _lc_doc=$(printf '{"boot_id":"%s","phase":"%s","ts":"%s","ts_ms":%s,"pid":%s,"commit_sha":%s,"space_id":%s%s,"cgroup":%s}' \
+    "$BOOT_ID" "${1%.json}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(lc_ms)" "$$" \
+    "$(lc_str "${COMMIT_SHA:-}")" "$(lc_str "${SPACE_ID:-}")" "${2:+,$2}" "$(lc_cgroup)")
+  if [ "$LIFECYCLE_DURABLE" != 1 ]; then
+    printf '[lifecycle] no durable storage: %s\n' "$_lc_doc"
+    return 0
+  fi
+  ( mkdir -p "$LIFECYCLE_DIR" && printf '%s\n' "$_lc_doc" > "$LIFECYCLE_DIR/.$1.tmp" \
+      && mv -f "$LIFECYCLE_DIR/.$1.tmp" "$LIFECYCLE_DIR/$1" ) >/dev/null 2>&1 &
+  _lc_w=$!
+  _lc_ticks=$(( LIFECYCLE_IO_TIMEOUT * 20 ))
+  while kill -0 "$_lc_w" 2>/dev/null && [ "$_lc_ticks" -gt 0 ]; do
+    sleep 0.05; _lc_ticks=$((_lc_ticks - 1))
+  done
+  if kill -0 "$_lc_w" 2>/dev/null; then
+    kill -KILL "$_lc_w" 2>/dev/null
+    printf '[lifecycle] write timed out after %ss: %s\n' "$LIFECYCLE_IO_TIMEOUT" "$_lc_doc"
+  elif ! wait "$_lc_w"; then
+    printf '[lifecycle] write failed: %s\n' "$_lc_doc"
+  fi
+  return 0
+}
+# Never through a symlink: a linked state/ or lifecycle/ (or a boot entry that
+# is a link) is left alone, so nothing outside the ledger can be deleted.
+lc_prune() {
+  [ -L "$DATA_DIR/state" ] || [ -L "$LIFECYCLE_ROOT" ] || [ ! -d "$LIFECYCLE_ROOT" ] && return 0
+  ls -1 "$LIFECYCLE_ROOT" 2>/dev/null | grep -E '^[0-9]{8}T[0-9]{6}Z-[0-9a-z]+$' | grep -vxF "$BOOT_ID" \
+    | sort -r | tail -n +"$LIFECYCLE_KEEP" | while read -r _lc_old; do
+      _lc_old="${LIFECYCLE_ROOT:?}/$_lc_old"
+      if [ ! -L "$_lc_old" ] && [ -d "$_lc_old" ]; then rm -rf "$_lc_old"; fi
+    done
+}
+# Every exit before the app starts (a failed migration or restore) still
+# records 04; the status is the shell's own and is kept.
+lc_preapp_exit() {
+  lc_record 04-teardown.json "\"signal\":null,\"app_started\":false,\"app_exit\":null,\"exit_code\":$(lc_num "$1"),\"final_checkpoint\":null,\"final_checkpoint_exit\":null"
+}
+trap 'lc_preapp_exit $?' EXIT
+
+boot "boot id $BOOT_ID"
+lc_record 01-entrypoint-start.json "\"data_dir\":$(lc_str "$DATA_DIR"),\"durable\":$([ "$LIFECYCLE_DURABLE" = 1 ] && echo true || echo false)"
+[ "$LIFECYCLE_DURABLE" = 1 ] && ( lc_prune ) >/dev/null 2>&1 &
 
 # NOTE: every var exported below must be listed in NON_SECRET (server/src/
 # index.js) — this script runs after the build-time env snapshot, so anything
@@ -195,10 +305,16 @@ boot "migrations done in $(boot_elapsed "$PHASE_T0")"
 # hot/dev restart, --update preserves newer local state.
 PHASE_T0=$(date +%s)
 boot "restoring agent state from $DATA_DIR/state…"
-if ! AGENT_STATE_FROM_ENTRYPOINT=1 sh "$AGENT_STATE_SCRIPT" restore; then
+RESTORE_T0_MS=$(lc_ms)
+AGENT_STATE_FROM_ENTRYPOINT=1 sh "$AGENT_STATE_SCRIPT" restore
+RESTORE_RC=$?
+RESTORE_FIELDS="\"restore_exit\":$RESTORE_RC,\"duration_ms\":$(( $(lc_ms) - RESTORE_T0_MS ))"
+if [ "$RESTORE_RC" -ne 0 ]; then
+  lc_record 02-restore-failed.json "$RESTORE_FIELDS"
   echo "ERROR: agent-state restore was incomplete; refusing to start agents against partial state" >&2
   exit 1
 fi
+lc_record 02-restore-done.json "$RESTORE_FIELDS"
 boot "agent state restored in $(boot_elapsed "$PHASE_T0")"
 
 # Repoint managed-skills ownership records from legacy durable HOME to live
@@ -323,6 +439,9 @@ fi
 echo "[install.sh finished $(date -u) exit=$INSTALL_CODE]" >> "$DATA_DIR/install.log"
 boot "install.sh finished in $(boot_elapsed "$PHASE_T0") (exit $INSTALL_CODE)"
 boot "starting the app — boot took $(boot_elapsed "$BOOT_T0")"
+# From here on, finish() records the teardown.
+trap - EXIT
+lc_record 03-app-start.json "\"install_exit\":$(lc_num "$INSTALL_CODE"),\"boot_s\":$(( $(date +%s) - BOOT_T0 )),\"dev_preview\":$([ "${AM_DEV_PREVIEW:-}" = 1 ] && echo true || echo false)"
 
 # Keep PID 1 as a tiny supervisor so normal Space/dev restarts receive a final
 # state checkpoint. The timer bounds loss on an ungraceful stop; the child is
@@ -496,27 +615,35 @@ stop_prune() {
   wait "$PRUNE_PID" 2>/dev/null
 }
 
-finish() {
+finish() {  # $1 = app exit status, $2 = signal that started the stop, if any
   code="${1:-0}"
+  _lc_teardown="\"signal\":$(lc_str "${2:-}"),\"app_started\":true,\"app_exit\":$(lc_num "$code"),\"exit_code\":$(lc_num "$code")"
+  # Written before and after the final checkpoint: a stop that is killed
+  # mid-checkpoint still shows that it was graceful and what it was doing.
+  lc_record 04-teardown.json "$_lc_teardown,\"final_checkpoint\":\"running\",\"final_checkpoint_exit\":null"
   kill "$CHECKPOINT_PID" 2>/dev/null || true
   wait "$CHECKPOINT_PID" 2>/dev/null || true
   stop_prune
   # A timer checkpoint may still be finishing after its loop shell is stopped.
   # checkpoint-final waits for that lock, then captures the quiet post-Node
   # state instead of silently treating a busy lock as success.
-  sh "$AGENT_STATE_SCRIPT" checkpoint-final \
-    || echo "WARN: final agent-state checkpoint failed"
+  sh "$AGENT_STATE_SCRIPT" checkpoint-final
+  _lc_final=$?
+  [ "$_lc_final" -eq 0 ] || echo "WARN: final agent-state checkpoint failed"
+  lc_record 04-teardown.json "$_lc_teardown,\"final_checkpoint\":\"$([ "$_lc_final" -eq 0 ] && echo ok || echo failed)\",\"final_checkpoint_exit\":$_lc_final"
   exit "$code"
 }
 
-shutdown() {
+shutdown() {  # $1 = the signal received
   trap - TERM INT HUP
   kill -TERM "$APP_PID" 2>/dev/null || true
   wait "$APP_PID" 2>/dev/null
   code=$?
-  finish "$code"
+  finish "$code" "$1"
 }
-trap shutdown TERM INT HUP
+trap 'shutdown TERM' TERM
+trap 'shutdown INT' INT
+trap 'shutdown HUP' HUP
 
 wait "$APP_PID"
 APP_CODE=$?

@@ -230,6 +230,51 @@ up to one second for the held PTYs to stop and flush their local files, and
 takes a final checkpoint. The final checkpoint waits for any in-flight timer
 checkpoint's lock before reading the quiet state.
 
+### Boot lifecycle records
+
+Each boot gets an id (`20261211T092104Z-1a2b3c4d`, printed as
+`[boot] boot id …`) and leaves one small closed JSON file per phase under
+`/data/state/lifecycle/<boot id>/`:
+
+| File | Written | Phase fields |
+| --- | --- | --- |
+| `01-entrypoint-start.json` | as soon as `$DATA_DIR` is usable | `data_dir`, `durable` |
+| `02-restore-done.json` / `02-restore-failed.json` | when restore returns | `restore_exit`, `duration_ms` |
+| `03-app-start.json` | just before the server is launched | `install_exit`, `boot_s`, `dev_preview` |
+| `04-teardown.json` | when PID 1 exits; on a graceful stop, before and again after the final checkpoint | `signal` (`TERM`/`INT`/`HUP` or null), `app_started`, `app_exit`, `exit_code`, `final_checkpoint` (`running`/`ok`/`failed`/null), `final_checkpoint_exit` |
+
+Every record also has `boot_id`, `phase`, `ts`, `ts_ms`, `pid`, `commit_sha`
+and `space_id` (from `COMMIT_SHA` and `SPACE_ID`), and a cgroup v2 memory
+snapshot: `memory_current`, `memory_peak`, `memory_max`, `stat` (`anon`,
+`file`, `active_file`, `inactive_file`, `kernel`) and `events` (`max`, `oom`,
+`oom_kill`, `oom_group_kill`). A file that is missing (cgroup v1, an older
+kernel) reads as null. `memory_peak` in `02` is the container's peak before
+Node started.
+
+Reading a boot directory:
+
+- only `01`: killed during migrations or restore (as PID 1 the shell has no
+  `SIGTERM` handler until the server starts, so this is a hard kill);
+- `02-restore-failed` and `04` with `app_started: false`: restore failed and
+  the entrypoint refused to start;
+- `03` and no `04`: killed while the server ran, without a graceful stop (OOM
+  kill, `SIGKILL`, lost node);
+- `04` with `final_checkpoint: "running"`: a graceful stop killed before the
+  final checkpoint ended.
+
+The records are diagnostic only. Each is renamed into place from a closed
+temporary by a background writer that PID 1 abandons after
+`AM_LIFECYCLE_IO_TIMEOUT` seconds (default 2). A missing, read-only, full or
+hung bucket never delays a boot beyond that or changes an exit code; the
+record is printed to stdout as `[lifecycle] <why>: {…}` instead, as it is
+whenever `$DATA_DIR` fell back to ephemeral disk. A background prune at boot
+keeps the newest `AM_LIFECYCLE_KEEP` boots (default 20, at most 1000) and
+never the current one. Names that are not boot ids are left alone, and nothing
+is removed through a symlink: a linked `state/`, `lifecycle/` or boot entry is
+skipped. `AM_LIFECYCLE_IO_TIMEOUT` accepts 1–60; any other value of either
+knob falls back to its default. `AM_LIFECYCLE_CGROUP_ROOT`
+(default `/sys/fs/cgroup`) exists for tests.
+
 ## Migration and rollback
 
 - Codex's old `$CODEX_HOME/sessions -> /data/state/codex/sessions` symlink is
