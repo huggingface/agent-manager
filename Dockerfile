@@ -36,7 +36,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN git config --system safe.directory '*' \
     && git config --system init.defaultBranch main \
     && git config --system user.name 'Agent Manager' \
-    && git config --system user.email 'agents@agent-manager.local'
+    # Noreply email of the hf-agent-manager[bot] GitHub App, so commits show its avatar on GitHub.
+    && git config --system user.email '367760288+hf-agent-manager[bot]@users.noreply.github.com'
 
 # GitHub CLI (auths from a GH_TOKEN Space secret automatically).
 RUN mkdir -p -m 755 /etc/apt/keyrings \
