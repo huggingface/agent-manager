@@ -377,6 +377,29 @@ fi
 AGENT_STATE_LOG_PREFIX='[boot] ' setsid -w sh "$AGENT_STATE_SCRIPT" prune &
 PRUNE_PID=$!
 
+# Configure the live HOME after restore so agents can authenticate to the Hub
+# without putting a token in Git arguments. Reset the helper list for this
+# HTTPS host only, including any helpers inherited from lower-priority config.
+if command -v git >/dev/null 2>&1; then
+  _hf_helper='!hf_credential() {
+    [ "$1" = get ] || return 0
+    token=${HF_TOKEN:-}
+    if [ -z "$token" ]; then
+      token_file=${HF_HOME:-$HOME/.cache/huggingface}/token
+      if [ -r "$token_file" ]; then
+        IFS= read -r token 2>/dev/null < "$token_file" || true
+      fi
+    fi
+    if [ -n "$token" ]; then
+      printf "username=hf_user\npassword=%s\n" "$token"
+    fi
+  }; hf_credential'
+  _hf_helper_key=credential.https://huggingface.co.helper
+  git config --file "$HOME/.gitconfig" --replace-all "$_hf_helper_key" '' 2>/dev/null &&
+    git config --file "$HOME/.gitconfig" --add "$_hf_helper_key" "$_hf_helper" 2>/dev/null || true
+  unset _hf_helper _hf_helper_key
+fi
+
 # Small comforts in OpenClaw's private HOME (harmless if missing).
 cp "$HOME/.gitconfig" "$OPENCLAW_HOME/.gitconfig" 2>/dev/null || true
 # Keep Hugging Face Hub model/dataset downloads off the container's ephemeral

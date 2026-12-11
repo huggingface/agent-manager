@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -102,6 +102,74 @@ function boot(sb) {
   });
   return { child, done };
 }
+
+test('boot configures Hub Git credentials and copies the helper to OpenClaw', async (t) => {
+  const envToken = 'hf_' + 'A'.repeat(34);
+  const fileToken = 'hf_' + 'B'.repeat(34);
+  const sb = sandbox(t, { env: { HF_TOKEN: envToken } });
+  const home = path.join(sb.env.AM_LOCAL, 'home');
+  const openClawHome = path.join(sb.env.AM_LOCAL, 'oc-home');
+  const hfHome = path.join(sb.data, 'cache/huggingface');
+  const config = path.join(home, '.gitconfig');
+  const key = 'credential.https://huggingface.co.helper';
+  const options = {
+    cwd: sb.root,
+    env: { ...sb.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' },
+    encoding: 'utf8',
+  };
+  const git = (args, overrides = {}) => execFileSync('git', args, { ...options, ...overrides });
+  fs.mkdirSync(home, { recursive: true });
+  for (const [url, helper] of [
+    ['https://github.com', '!gh auth git-credential'],
+    ['https://example.com', 'cache'],
+    ['https://huggingface.co', '!exit 1'],
+    ['https://huggingface.co', 'store'],
+  ]) {
+    git(['config', '--global', '--add', `credential.${url}.helper`, helper]);
+  }
+  // The HF CLI token file can end at EOF without a newline.
+  put(path.join(hfHome, 'token'), fileToken, 0o600);
+  assert.equal((await boot(sb).done).code, 0);
+  const configured = fs.readFileSync(config, 'utf8');
+  assert.equal((await boot(sb).done).code, 0);
+  assert.equal(fs.readFileSync(config, 'utf8'), configured, 'repeated boots are idempotent');
+  assert.equal(fs.readFileSync(path.join(openClawHome, '.gitconfig'), 'utf8'), configured);
+  assert.ok(!configured.includes(envToken) && !configured.includes(fileToken));
+  assert.equal(git(['config', '--global', '--get-all', 'credential.https://github.com.helper']), '!gh auth git-credential\n');
+  assert.equal(git(['config', '--global', '--get-all', 'credential.https://example.com.helper']), 'cache\n');
+  const helpers = git(['config', '--global', '--null', '--get-all', key]).split('\0');
+  const [, helper] = helpers;
+  assert.match(helper, /^!/);
+  assert.deepEqual(helpers, ['', helper, '']);
+
+  const input = 'protocol=https\nhost=huggingface.co\n\n';
+  const fill = (env) => git(['credential', 'fill'], { env, input });
+  const credential = (token) => `protocol=https\nhost=huggingface.co\nusername=hf_user\npassword=${token}\n`;
+  assert.equal(fill({ ...options.env, HF_HOME: hfHome }), credential(envToken));
+  assert.equal(fill({ ...options.env, HF_TOKEN: '', HF_HOME: hfHome, HOME: openClawHome }), credential(fileToken));
+  put(path.join(home, '.cache/huggingface/token'), fileToken + '\n', 0o600);
+  assert.equal(fill({ ...options.env, HF_TOKEN: '' }), credential(fileToken));
+
+  for (const operation of ['store', 'erase']) {
+    const output = execFileSync('sh', ['-c', `${helper.slice(1)} "$1"`, 'credential-helper', operation], {
+      ...options, input: credential(envToken) + '\n',
+    });
+    assert.equal(output, '');
+  }
+  assert.equal(fs.readFileSync(path.join(hfHome, 'token'), 'utf8'), fileToken);
+});
+
+test('boot continues when the Git config is locked', async (t) => {
+  const sb = sandbox(t);
+  const config = path.join(sb.env.AM_LOCAL, 'home/.gitconfig');
+  const initial = '[credential "https://github.com"]\n\thelper = cache\n';
+  put(config, initial, 0o444);
+  // An existing lock makes Git refuse to replace even a read-only config.
+  put(config + '.lock', '');
+  const result = await boot(sb).done;
+  assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
+  assert.equal(fs.readFileSync(config, 'utf8'), initial);
+});
 
 // The only boot's directory, with every file in it parsed.
 function onlyBoot(sb) {
