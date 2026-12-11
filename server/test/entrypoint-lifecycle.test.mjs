@@ -327,3 +327,93 @@ test('retention: old boots beyond the newest 20 are pruned, the current boot and
   assert.ok(fs.existsSync(path.join(sb.lifecycle, 'notes.txt')));
   assert.ok(fs.existsSync(path.join(sb.lifecycle, 'manual-keep')));
 });
+
+test('retention never follows a symlink: linked state/, linked lifecycle/ and linked boot entries survive', async (t) => {
+  const ids = Array.from({ length: 25 }, (_, i) => `202602${String(i + 1).padStart(2, '0')}T000000Z-${(0xb0 + i).toString(16)}`);
+  const outside = (sb) => {
+    const dir = path.join(sb.root, 'unrelated');
+    for (const id of ids) put(path.join(dir, id, 'precious.txt'), 'keep me\n');
+    return dir;
+  };
+  const allThere = (dir) => ids.every((id) => fs.existsSync(path.join(dir, id, 'precious.txt')));
+
+  // $DATA_DIR/state/lifecycle is a link to a tree that is not the ledger.
+  const a = sandbox(t);
+  const targetA = outside(a);
+  fs.mkdirSync(path.join(a.data, 'state'), { recursive: true });
+  fs.symlinkSync(targetA, a.lifecycle);
+  // $DATA_DIR/state itself is a link.
+  const b = sandbox(t);
+  const targetB = path.join(b.root, 'state-elsewhere');
+  for (const id of ids) put(path.join(targetB, 'lifecycle', id, 'precious.txt'), 'keep me\n');
+  fs.mkdirSync(b.data, { recursive: true });
+  fs.symlinkSync(targetB, path.join(b.data, 'state'));
+  for (const sb of [a, b]) {
+    const r = await boot(sb).done;
+    assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`);
+  }
+  await pause(1500); // longer than a prune of 25 local directories takes
+  assert.ok(allThere(targetA), 'nothing under a linked lifecycle/ was pruned');
+  assert.ok(allThere(path.join(targetB, 'lifecycle')), 'nothing under a linked state/ was pruned');
+
+  // A real ledger whose three oldest boot entries are links: the links and
+  // their targets stay, the real directories are pruned as usual.
+  const c = sandbox(t);
+  const targetC = outside(c);
+  ids.forEach((id, i) => {
+    if (i < 3) {
+      fs.mkdirSync(c.lifecycle, { recursive: true });
+      fs.symlinkSync(path.join(targetC, id), path.join(c.lifecycle, id));
+    } else put(path.join(c.lifecycle, id, '01-entrypoint-start.json'), '{}\n');
+  });
+  const r = await boot(c).done;
+  assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`);
+  // 25 old + this boot; the six oldest are candidates: 3 links kept, 3 dirs removed.
+  await until(() => c.boots().length === 23, 10_000, 'the background prune');
+  await pause(300);
+  assert.equal(c.boots().length, 23);
+  for (const id of ids.slice(0, 3)) assert.ok(fs.lstatSync(path.join(c.lifecycle, id)).isSymbolicLink(), id);
+  for (const id of ids.slice(3, 6)) assert.equal(fs.existsSync(path.join(c.lifecycle, id)), false, id);
+  assert.ok(allThere(targetC), 'link targets untouched');
+});
+
+test('AM_LIFECYCLE_IO_TIMEOUT / AM_LIFECYCLE_KEEP: leading zeros and oversized values never abort the boot', async (t) => {
+  for (const [timeout, keep, kept] of [
+    ['08', '08', 8], // decimal 8, not invalid octal
+    ['00', '00', 20], // zero falls back to the defaults
+    ['99999999999999999999999', '99999999999999999999999', 20], // overflow falls back
+  ]) {
+    const sb = sandbox(t, { env: { AM_LIFECYCLE_IO_TIMEOUT: timeout, AM_LIFECYCLE_KEEP: keep } });
+    for (let i = 0; i < 24; i++) put(path.join(sb.lifecycle, `202603${String(i + 1).padStart(2, '0')}T000000Z-c${i}`, 'x'), '');
+    const r = await boot(sb).done;
+    assert.equal(r.code, 0, `${timeout}/${keep}: ${r.stdout}\n${r.stderr}`);
+    assert.doesNotMatch(r.stderr, /Illegal number|arithmetic|syntax error/);
+    assert.doesNotMatch(r.stdout, /\[lifecycle\]/);
+    const current = sb.boots().find((d) => !d.startsWith('202603'));
+    assert.deepEqual(fs.readdirSync(path.join(sb.lifecycle, current)).sort(),
+      ['01-entrypoint-start.json', '02-restore-done.json', '03-app-start.json', '04-teardown.json']);
+    await until(() => sb.boots().length === kept, 10_000, `prune to ${kept} with KEEP=${keep}`);
+  }
+});
+
+test('backslashes in metadata survive the stdout fallback and the durable file as valid JSON', async (t) => {
+  const meta = { COMMIT_SHA: 'a\\q', SPACE_ID: 'a\\b"c' };
+  // Durable: the file itself.
+  const ok = sandbox(t, { env: meta });
+  assert.equal((await boot(ok).done).code, 0);
+  for (const rec of Object.values(onlyBoot(ok).rec)) {
+    assert.equal(rec.commit_sha, 'a\\q');
+    assert.equal(rec.space_id, 'a\\b"c');
+  }
+  // Fallback: the stdout line under /bin/sh, whose echo would rewrite `\q`/`\b`.
+  const sb = sandbox(t, { env: meta });
+  put(path.join(sb.data, 'state/lifecycle'), 'a file where the directory should be\n');
+  const r = await boot(sb).done;
+  assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`);
+  const lines = fallbacks(r.stdout);
+  assert.equal(lines.length, 5);
+  for (const { rec } of lines) {
+    assert.equal(rec.commit_sha, 'a\\q');
+    assert.equal(rec.space_id, 'a\\b"c');
+  }
+});

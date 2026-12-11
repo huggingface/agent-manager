@@ -268,8 +268,11 @@ temporary by a background writer that PID 1 abandons after
 hung bucket never delays a boot beyond that or changes an exit code; the
 record is printed to stdout as `[lifecycle] <why>: {…}` instead, as it is
 whenever `$DATA_DIR` fell back to ephemeral disk. A background prune at boot
-keeps the newest `AM_LIFECYCLE_KEEP` boots (default 20) and never the current
-one; names that are not boot ids are left alone. `AM_LIFECYCLE_CGROUP_ROOT`
+keeps the newest `AM_LIFECYCLE_KEEP` boots (default 20, at most 1000) and
+never the current one. Names that are not boot ids are left alone, and nothing
+is removed through a symlink: a linked `state/`, `lifecycle/` or boot entry is
+skipped. `AM_LIFECYCLE_IO_TIMEOUT` accepts 1–60; any other value of either
+knob falls back to its default. `AM_LIFECYCLE_CGROUP_ROOT`
 (default `/sys/fs/cgroup`) exists for tests.
 
 ## Migration and rollback

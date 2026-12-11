@@ -39,11 +39,18 @@ export DATA_DIR
 # hung, the record is printed to stdout instead. Old boots are pruned in the
 # background, keeping the newest AM_LIFECYCLE_KEEP.
 LIFECYCLE_ROOT="$DATA_DIR/state/lifecycle"
-LIFECYCLE_IO_TIMEOUT="${AM_LIFECYCLE_IO_TIMEOUT:-2}"
-LIFECYCLE_KEEP="${AM_LIFECYCLE_KEEP:-20}"
 LIFECYCLE_CGROUP="${AM_LIFECYCLE_CGROUP_ROOT:-/sys/fs/cgroup}"
-case "$LIFECYCLE_IO_TIMEOUT" in ''|*[!0-9]*|0) LIFECYCLE_IO_TIMEOUT=2 ;; esac
-case "$LIFECYCLE_KEEP" in ''|*[!0-9]*|0) LIFECYCLE_KEEP=20 ;; esac
+# lc_uint <value> <default> <max>: a decimal integer in 1..max, else the
+# default. Leading zeros are dropped first: sh arithmetic reads "08" as bad
+# octal and an overlong number overflows, either of which would abort PID 1.
+lc_uint() {
+  _lc_v=$1
+  while [ "${_lc_v#0}" != "$_lc_v" ]; do _lc_v=${_lc_v#0}; done
+  case "$_lc_v" in ''|*[!0-9]*|???????*) echo "$2"; return ;; esac
+  if [ "$_lc_v" -le "$3" ]; then echo "$_lc_v"; else echo "$2"; fi
+}
+LIFECYCLE_IO_TIMEOUT=$(lc_uint "${AM_LIFECYCLE_IO_TIMEOUT:-}" 2 60)
+LIFECYCLE_KEEP=$(lc_uint "${AM_LIFECYCLE_KEEP:-}" 20 1000)
 _lc_rand=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
 BOOT_ID="$(date -u +%Y%m%dT%H%M%SZ)-${_lc_rand:-$$}"
 LIFECYCLE_DIR="$LIFECYCLE_ROOT/$BOOT_ID"
@@ -53,7 +60,7 @@ lc_ms() {
   case "$_lc_m" in ''|*[!0-9]*) _lc_m=$(( $(date +%s) * 1000 )) ;; esac
   echo "$_lc_m"
 }
-lc_num() { case "$1" in ''|*[!0-9]*) printf null ;; *) printf '%s' "$1" ;; esac; }
+lc_num() { case "$1" in ''|*[!0-9]*|0?*) printf null ;; *) printf '%s' "$1" ;; esac; }
 lc_str() {
   if [ -z "$1" ]; then printf null; return; fi
   printf '"%s"' "$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')"
@@ -65,7 +72,7 @@ lc_keys() {
     { v[$1] = $2 }
     END {
       n = split(want, w, " ")
-      for (i = 1; i <= n; i++) printf "%s\"%s\":%s", (i > 1 ? "," : ""), w[i], ((w[i] in v) && v[w[i]] ~ /^[0-9]+$/ ? v[w[i]] : "null")
+      for (i = 1; i <= n; i++) printf "%s\"%s\":%s", (i > 1 ? "," : ""), w[i], ((w[i] in v) && v[w[i]] ~ /^(0|[1-9][0-9]*)$/ ? v[w[i]] : "null")
     }'
 }
 # Missing files (cgroup v1, older kernels, no /sys) read as null.
@@ -85,7 +92,7 @@ lc_record() {
     "$BOOT_ID" "${1%.json}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(lc_ms)" "$$" \
     "$(lc_str "${COMMIT_SHA:-}")" "$(lc_str "${SPACE_ID:-}")" "${2:+,$2}" "$(lc_cgroup)")
   if [ "$LIFECYCLE_DURABLE" != 1 ]; then
-    echo "[lifecycle] no durable storage: $_lc_doc"
+    printf '[lifecycle] no durable storage: %s\n' "$_lc_doc"
     return 0
   fi
   ( mkdir -p "$LIFECYCLE_DIR" && printf '%s\n' "$_lc_doc" > "$LIFECYCLE_DIR/.$1.tmp" \
@@ -97,15 +104,21 @@ lc_record() {
   done
   if kill -0 "$_lc_w" 2>/dev/null; then
     kill -KILL "$_lc_w" 2>/dev/null
-    echo "[lifecycle] write timed out after ${LIFECYCLE_IO_TIMEOUT}s: $_lc_doc"
+    printf '[lifecycle] write timed out after %ss: %s\n' "$LIFECYCLE_IO_TIMEOUT" "$_lc_doc"
   elif ! wait "$_lc_w"; then
-    echo "[lifecycle] write failed: $_lc_doc"
+    printf '[lifecycle] write failed: %s\n' "$_lc_doc"
   fi
   return 0
 }
+# Never through a symlink: a linked state/ or lifecycle/ (or a boot entry that
+# is a link) is left alone, so nothing outside the ledger can be deleted.
 lc_prune() {
+  [ -L "$DATA_DIR/state" ] || [ -L "$LIFECYCLE_ROOT" ] || [ ! -d "$LIFECYCLE_ROOT" ] && return 0
   ls -1 "$LIFECYCLE_ROOT" 2>/dev/null | grep -E '^[0-9]{8}T[0-9]{6}Z-[0-9a-z]+$' | grep -vxF "$BOOT_ID" \
-    | sort -r | tail -n +"$LIFECYCLE_KEEP" | while read -r _lc_old; do rm -rf "${LIFECYCLE_ROOT:?}/$_lc_old"; done
+    | sort -r | tail -n +"$LIFECYCLE_KEEP" | while read -r _lc_old; do
+      _lc_old="${LIFECYCLE_ROOT:?}/$_lc_old"
+      if [ ! -L "$_lc_old" ] && [ -d "$_lc_old" ]; then rm -rf "$_lc_old"; fi
+    done
 }
 # Every exit before the app starts (a failed migration or restore) still
 # records 04; the status is the shell's own and is kept.
