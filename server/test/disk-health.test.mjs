@@ -25,7 +25,6 @@ const {
   evaluateDiskHealth,
   probeDiskHealth,
 } = await import('../src/disk-health.js');
-const { DEFAULT_EXCLUDE } = await import('../src/backup.js');
 
 test('evaluateDiskHealth: healthy disks return null; statfs < 10 GiB warns', () => {
   assert.equal(DEFAULT_WARN_FREE_BYTES, 10 * GiB);
@@ -170,10 +169,9 @@ test('probeDiskHealth: measures real directories, deduplicates nested local HOME
   assert.ok(res.stateBytes >= 2.8 * MiB && res.stateBytes <= 3.5 * MiB, `stateBytes=${res.stateBytes}`);
 });
 
-test('entrypoint.sh sets HF_HOME on DATA_DIR, preserves legacy tokens, and stays in NON_SECRET & DEFAULT_EXCLUDE', () => {
+test('entrypoint.sh sets HF_HOME on DATA_DIR, preserves legacy tokens, and stays in NON_SECRET', () => {
   assert.equal(spawnSync('sh', ['-n', entrypoint], { encoding: 'utf8' }).status, 0);
   assert.equal(spawnSync('sh', ['-n', agentState], { encoding: 'utf8' }).status, 0);
-  assert.ok(DEFAULT_EXCLUDE.includes('cache/huggingface'), 'Hub cache on /data/cache/huggingface skipped by dataset backup');
 
   const idx = fs.readFileSync(path.join(repoRoot, 'server/src/index.js'), 'utf8');
   const ep = fs.readFileSync(entrypoint, 'utf8');

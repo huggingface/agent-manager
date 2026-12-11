@@ -31,7 +31,6 @@ export const runCron = (id) => { window.__cronCalls.push(['run', id]); return Pr
 export const deleteCron = (id) => { window.__cronCalls.push(['delete', id]); jobs = jobs.filter((job) => job.id !== id); return Promise.resolve({ ok: true }); };
 export const getConfig = () => Promise.resolve(null);
 export const getSecrets = () => Promise.resolve({ detected: [], notes: {} });
-export const backupStatus = () => Promise.resolve(null);
 export const checkUpdate = () => Promise.resolve({ ok: true });
 `);
 

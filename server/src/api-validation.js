@@ -127,12 +127,11 @@ export function createValidator({ cliExists, sessionExists, groupExists }) {
       return; // sender, availability, self-target and nonempty prompt checks remain in the route
     }
     if (route === '/api/config') {
-      for (const key of ['artifacts', 'jobs', 'archive', 'revive', 'backup']) optional(b, key, object);
+      for (const key of ['artifacts', 'jobs', 'archive', 'revive']) optional(b, key, object);
       if (b.artifacts) { optional(b.artifacts, 'enabled', boolean); optional(b.artifacts, 'space', text, { empty: true }); optional(b.artifacts, 'visibility', oneOf, ['public', 'private']); }
       if (b.jobs) optional(b.jobs, 'askAboveUsd', number, 0, Number.MAX_SAFE_INTEGER, false);
       if (b.archive) optional(b.archive, 'after', oneOf, ['week', 'month', 'never']);
       if (b.revive) { optional(b.revive, 'enabled', boolean); optional(b.revive, 'days', oneOf, [1, 3, 7]); }
-      if (b.backup) { optional(b.backup, 'every', oneOf, ['never', '1h', '3h', '24h']); optional(b.backup, 'dataset', text, { empty: true }); optional(b.backup, 'exclude', strings); }
     } else if (route === '/api/secrets') {
       optional(b, 'notes', object);
       for (const value of Object.values(b.notes || {})) text(value, 'notes entry', { empty: true });

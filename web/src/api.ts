@@ -114,14 +114,6 @@ export const deleteGroup = (id: string) =>
 export const move = (ref: string, to: MoveTarget) =>
   fetch('/api/move', { method: 'POST', headers: HEADERS, body: JSON.stringify({ ref, to }) }).then(json);
 
-// Present only when a backup is unwell; null the rest of the time, so the
-// dashboard shows nothing in the normal case.
-export interface BackupHealth {
-  failing: boolean; stale: boolean; failures: number;
-  at: number | null; jobId: string | null; stage: string | null;
-  message: string | null; reason: string | null;
-  lastSuccessAt: number | null; jobsUrl: string;
-}
 // Agent-state checkpoints that are not getting through; null when all are.
 // See server/src/checkpoint-health.js.
 export interface CheckpointHealth {
@@ -157,7 +149,6 @@ export interface Info {
   canRelaunch?: boolean;
   secrets?: string[];
   bucketUnverified?: boolean;
-  backup?: BackupHealth | null;
   checkpoint?: CheckpointHealth | null;
   disk?: DiskHealth | null;
   welcomeSeen?: boolean;
@@ -276,7 +267,6 @@ export interface AmConfig {
   revive: { enabled: boolean; days: 1 | 3 | 7; continue: boolean };
   // excludeVersion: how many groups of later-shipped defaults `exclude` has been
   // offered; sent back on save so a removed default stays removed.
-  backup: { every: BackupEvery; dataset: string; exclude: string[]; excludeVersion?: number };
   defaultArtifactsSpace?: string;
   /** Revision of the committed bytes. Send it back to replace them. */
   rev?: string | null;
@@ -367,43 +357,6 @@ export const runCron = (id: string): Promise<{ ok: boolean; agentCreated: boolea
   fetch(`/api/crons/${encodeURIComponent(id)}/run`, { method: 'POST' }).then(jsonOrError);
 export const deleteCron = (id: string): Promise<{ ok: boolean }> =>
   fetch(`/api/crons/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(jsonOrError);
-
-// ---- bucket backup: a Job on the Hub does the copying (docs/bucket-backup.md) ----
-export type BackupEvery = 'never' | '1h' | '3h' | '24h';
-export interface BackupStatus {
-  every: BackupEvery;
-  source: string | null;
-  staging: string;
-  dataset: string;
-  defaults: { dataset: string; staging: string };
-  hasToken: boolean;
-  canRunNow: boolean;
-  running: boolean;
-  unavailable: string | null;
-  // stage is null when the Hub did not answer — never guessed.
-  last: { at: number; jobId: string | null; stage: string | null } | null;
-  // One static URL lists every run by its `name=` label, so the row never
-  // needs a job id to link to them.
-  jobName: string;
-  jobsUrl: string;
-  // The tokens as stored, and the globs they expand to.
-  exclude: string[];
-  excludeDefaults: string[];
-  excludeIsDefault: boolean;
-  health: BackupHealth | null;
-  failures: number;
-  lastFailure: { at: number; jobId: string; stage: string; message: string | null; reason: string | null } | null;
-  lastSuccessAt: number | null;
-  gitFoldersSkipped: number | null;
-  nextDue: number | null;
-  datasetPrivate: boolean | null;
-  error: string | null;
-}
-export const backupStatus = (): Promise<BackupStatus> => fetch('/api/backup/status').then(json);
-// jsonOrError, not json: the refusals worth showing ("a backup is already
-// running") are in the body, and json() throws them away for a bare status.
-export const runBackup = (): Promise<{ job?: string }> =>
-  fetch('/api/backup/run', { method: 'POST' }).then(jsonOrError);
 
 export interface SecretsData {
   detected: string[];

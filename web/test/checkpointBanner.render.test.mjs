@@ -21,8 +21,8 @@ await build({
       import React from 'react';
       import { renderToStaticMarkup } from 'react-dom/server';
       import HealthBanners from './src/components/HealthBanners.tsx';
-      export const render = (checkpoint, backup = null, disk = null) =>
-        renderToStaticMarkup(<HealthBanners checkpoint={checkpoint} backup={backup} disk={disk} onOpenSettings={() => {}} />);
+      export const render = (checkpoint, disk = null) =>
+        renderToStaticMarkup(<HealthBanners checkpoint={checkpoint} disk={disk} />);
     `,
   },
   bundle: true, format: 'esm', platform: 'node', outfile: out, jsx: 'automatic', logLevel: 'silent',
@@ -80,14 +80,9 @@ test('one line per adapter, and one for a loop that stopped', () => {
   assert.match(html, /No checkpoint has finished since /);
 });
 
-test('the bucket-backup banner still renders beside it', () => {
-  const html = render(null, { failing: true, stale: false, failures: 2, at: 1, jobId: 'j', stage: 'ERROR', message: null, reason: 'boom', lastSuccessAt: null, jobsUrl: 'https://x' });
-  assert.match(html, /Bucket backup is failing\./);
-});
-
 test('the local-disk headroom banner renders both low-disk and boot-headroom states', () => {
   const GiB = 1024 ** 3;
-  const low = render(null, null, {
+  const low = render(null, {
     lowDisk: true, bootRisk: false,
     freeBytes: 6.4 * GiB, totalBytes: 50 * GiB, warnFreeBytes: 10 * GiB, usedBytes: 43.6 * GiB,
     stateBytes: 5 * GiB, bootPeakBytes: 8 * GiB, bootFreeBytes: 42 * GiB,
@@ -98,7 +93,7 @@ test('the local-disk headroom banner renders both low-disk and boot-headroom sta
   assert.match(low, /Below 10 GB, checkpoints can fail and this Space risks not being able to boot/);
   assert.match(low, /\$AM_LOCAL/);
 
-  const bootOnly = render(null, null, {
+  const bootOnly = render(null, {
     lowDisk: false, bootRisk: true,
     freeBytes: 18 * GiB, totalBytes: 50 * GiB, warnFreeBytes: 10 * GiB, usedBytes: 32 * GiB,
     stateBytes: 26 * GiB, bootPeakBytes: 44 * GiB, bootFreeBytes: 6 * GiB,
@@ -111,13 +106,6 @@ test('the local-disk headroom banner renders both low-disk and boot-headroom sta
 test('App loads the banners on demand, not in the entry', () => {
   const app = fs.readFileSync(path.join(WEB, 'src/App.tsx'), 'utf8');
   assert.match(app, /lazy\(\(\) => import\('\.\/components\/HealthBanners'\)/);
-  assert.doesNotMatch(app, /^import .*(BackupBanner|CheckpointBanner|DiskBanner|HealthBanners)/m);
-  assert.match(app, /\(info\?\.backup \|\| info\?\.checkpoint \|\| info\?\.disk\) && <Suspense>/);
-});
-
-test('backup failure shows the platform message if the controlled reason is unavailable', () => {
-  const health = { failing: true, failures: 1, reason: null, message: 'Job timeout', jobsUrl: 'https://example.test/jobs' };
-  assert.match(render(null, health), /Job timeout/);
-  assert.match(render(null, { ...health, reason: 'refusing to commit: paths=1 file' }), /refusing to commit: paths=1 file/);
-  assert.doesNotMatch(render(null, { ...health, reason: 'refusing to commit: paths=1 file' }), /Job timeout/);
+  assert.doesNotMatch(app, /^import .*(CheckpointBanner|DiskBanner|HealthBanners)/m);
+  assert.match(app, /\(info\?\.checkpoint \|\| info\?\.disk\) && <Suspense>/);
 });

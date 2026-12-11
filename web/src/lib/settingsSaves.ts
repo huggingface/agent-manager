@@ -50,7 +50,7 @@ const TIMEOUT_MS = 15_000;
 // Compare only the fields that are actually stored: a response carries derived
 // status, the default Space and a revision, none of which are the value.
 const configShape = (c: any) => JSON.stringify({
-  artifacts: c?.artifacts, jobs: c?.jobs, archive: c?.archive, revive: c?.revive, backup: c?.backup,
+  artifacts: c?.artifacts, jobs: c?.jobs, archive: c?.archive, revive: c?.revive,
 });
 // Key order is not content: the same descriptions rebuilt by a form and the
 // same descriptions read back from disk must compare equal.

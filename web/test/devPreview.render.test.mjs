@@ -48,7 +48,6 @@ export const rollbackDevPreview = () => { window.__calls.push(['rollback']); ret
 // What Settings → General asks for on load; nothing here is about the preview.
 export const getConfig = () => Promise.resolve(null);
 export const getSecrets = () => Promise.resolve({ detected: [], notes: {} });
-export const backupStatus = () => Promise.resolve(null);
 export const checkUpdate = () => Promise.resolve({ ok: true });
 export const getCliUpdate = () => Promise.resolve(null);
 export const getPushKey = () => Promise.resolve({ publicKey: '', devices: 0 });

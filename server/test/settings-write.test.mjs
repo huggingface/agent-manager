@@ -77,7 +77,6 @@ const CONFIG_A = {
   jobs: { askAboveUsd: 12 },
   archive: { after: 'week' },
   revive: { enabled: false, days: 7, continue: false },
-  backup: { every: 'never', dataset: '', exclude: [] },
 };
 
 try {
@@ -181,27 +180,13 @@ try {
     fs.readFileSync(CONFIG, 'utf8') === damaged);
   fs.writeFileSync(CONFIG, before);
 
-  // ---- a skip list saved before newer defaults shipped picks them up ----
-  const ADDED = ['cache/huggingface', '.local/share/uv'];
-  fs.writeFileSync(CONFIG, JSON.stringify({ ...CONFIG_A, backup: { every: 'never', dataset: '', exclude: ['node_modules', 'dist'] } }));
+  // ---- the removed bucket-backup setting: a saved one is ignored and dropped on the next save ----
+  fs.writeFileSync(CONFIG, JSON.stringify({ ...CONFIG_A, backup: { every: '1h', dataset: 'someone/backup', exclude: ['dist'] } }));
   const legacy = await api('/api/config');
-  check('a saved skip list without a version is read with the newer defaults appended',
-    JSON.stringify(legacy.body?.backup?.exclude) === JSON.stringify(['node_modules', 'dist', ...ADDED])
-      && Number.isInteger(legacy.body?.backup?.excludeVersion) && legacy.body.backup.excludeVersion >= 1,
-    JSON.stringify(legacy.body?.backup));
-  const removed = await putConfig({ ...legacy.body, backup: { ...legacy.body.backup, exclude: ['node_modules', 'dist', '.local/share/uv'] } }, legacy.body.rev);
-  const afterRemove = await api('/api/config');
-  check('an operator who then removes one keeps it removed',
-    removed.status === 200 && JSON.stringify(afterRemove.body?.backup?.exclude) === JSON.stringify(['node_modules', 'dist', '.local/share/uv'])
-      && JSON.parse(fs.readFileSync(CONFIG, 'utf8')).backup.excludeVersion === legacy.body.backup.excludeVersion,
-    JSON.stringify(afterRemove.body?.backup));
-  const unversioned = await putConfig({ ...CONFIG_A, backup: { every: 'never', dataset: '', exclude: ['dist'] } }, afterRemove.body.rev);
-  check('a list written without the version it was read at is given the newer defaults',
-    JSON.stringify(unversioned.body?.backup?.exclude) === JSON.stringify(['dist', ...ADDED]),
-    JSON.stringify(unversioned.body?.backup));
-  fs.writeFileSync(CONFIG, JSON.stringify({ ...CONFIG_A, backup: { every: 'never', dataset: '', exclude: [] } }));
-  check('an emptied list is not refilled by the migration',
-    JSON.stringify((await api('/api/config')).body?.backup?.exclude) === '[]');
+  check('a saved backup setting is not read back', legacy.status === 200 && legacy.body?.backup === undefined, JSON.stringify(legacy.body?.backup));
+  const resaved = await putConfig({ ...CONFIG_A, backup: { every: '1h' } }, legacy.body.rev);
+  check('…and a save (even one that still sends it) drops it from disk',
+    resaved.status === 200 && JSON.parse(fs.readFileSync(CONFIG, 'utf8')).backup === undefined, `status ${resaved.status}`);
   fs.writeFileSync(CONFIG, before);
 
   // ---- descriptions, and the skill derived from them ----

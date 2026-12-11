@@ -55,7 +55,6 @@ import { kindOfFile, listDirectory, mimeOf, readTextHead, TEXT_MAX } from './pre
 import { startWatchdog, startStallProfiler } from './watchdog.js';
 import { shareSession, shareNamespace, findTrace, shareAccess, grantAccess, revokeAccess,
          importBundle, listBundles, SHAREABLE_CLIS } from './share.js';
-import * as backup from './backup.js';
 import { checkpointHealth } from './checkpoint-health.js';
 import { diskHealth, startDiskHealthMonitor } from './disk-health.js';
 import {
@@ -1888,10 +1887,6 @@ api.get('/api/info', (_req, res) => res.json({
   // True when the Space is private but we couldn't verify its bucket is private
   // (no usable HF_TOKEN to discover the bucket). Non-blocking; the UI shows a warning.
   bucketUnverified: !isLocked() && !!lockState().bucketUnverified,
-  // Backup health, or null when there is nothing wrong. Read from state, never
-  // the Hub: every open tab polls this route every 15s. Withheld while locked
-  // for the same reason as `secrets` — it names the operator's repos.
-  backup: isLocked() ? null : backup.backupHealth(loadAmConfig()),
   // Agent-state checkpoints (scripts/agent-state.sh): null while every harness
   // is being saved, otherwise the adapters that are not and why. Read from
   // local status files. Withheld while locked: the reason names file paths.
@@ -2224,20 +2219,6 @@ function normalizeAmConfig(saved) {
       days: [1, 3, 7].includes(saved.revive?.days) ? saved.revive.days : 3,
       continue: saved.revive?.continue !== false,
     },
-    // How often the bucket is copied to private Hub storage. Off by default: it
-    // copies this machine's contents — saved logins included — into another Hub
-    // resource, which is the operator's call to make. docs/bucket-backup.md
-    backup: {
-      every: backup.INTERVALS.includes(saved.backup?.every) ? saved.backup.every : 'never',
-      dataset: (saved.backup?.dataset || '').trim(),
-      // Folder names to keep out of the history — the slow, regenerable kind.
-      // Prepopulated on a config that has never set one, so a fresh install is
-      // quick by default; an emptied list stays empty; a saved list picks up
-      // defaults shipped since it was saved. backup.js explains all three.
-      exclude: backup.excludeFromConfig(saved.backup?.exclude, saved.backup?.excludeVersion),
-      // The list above already holds every shipped default it was due.
-      excludeVersion: backup.EXCLUDE_VERSION,
-    },
   };
 }
 // The read carries what a writer needs to replace it safely: the revision of the
@@ -2274,17 +2255,6 @@ api.put('/api/config', async (req, res) => {
       enabled: !!(b.revive?.enabled ?? true),
       days: [1, 3, 7].includes(b.revive?.days) ? b.revive.days : 3,
       continue: !!(b.revive?.continue ?? true),
-    },
-    backup: {
-      every: backup.INTERVALS.includes(b.backup?.every) ? b.backup.every : 'never',
-      dataset: typeof b.backup?.dataset === 'string' ? b.backup.dataset.trim() : '',
-      // Normalized here, not trusted: these end up in a Job's argument list.
-      // Same undefined-vs-empty rule as the read path: a body that omits the key
-      // never asked and takes the default, `[]` is an emptied list and persists.
-      // A list sent without the excludeVersion it was read at predates it, and
-      // gets the newer defaults; once stamped, a removed default stays removed.
-      exclude: backup.excludeFromConfig(b.backup?.exclude, b.backup?.excludeVersion),
-      excludeVersion: backup.EXCLUDE_VERSION,
     },
   };
   // Whole-resource replacement, guarded by the revision being replaced: that is
@@ -2323,14 +2293,6 @@ api.put('/api/config', async (req, res) => {
 // sending the settings again — resubmitting a committed write to learn the fate
 // of the work it triggered is not a status check.
 api.get('/api/settings/derived', (_req, res) => res.json(envSkillReport()));
-
-// ---------- bucket backup: status + run-now (docs/bucket-backup.md) ----------
-api.get('/api/backup/status', async (_req, res) => {
-  res.json(await backup.backupStatus(loadAmConfig()));
-});
-api.post('/api/backup/run', async (_req, res) => {
-  res.json(await backup.runBackupNow(loadAmConfig()));
-});
 
 // The artifacts section teaches agents to publish rich HTML results to a
 // central static Space instead of dumping walls of text in the terminal.
@@ -2863,9 +2825,8 @@ What is different about them:
   objects behind them), and the mount has broken \`git commit\` outright by
   materializing a directory where git expected a hook file.
 - **That disk is not durable.** \`$AM_LOCAL\` dies with the container, without
-  warning. The hourly backup copies the \`/data\` bucket and nothing else, so
-  whatever exists only as a clone or an uncommitted diff there is one restart
-  from gone. (OpenClaw's \`$HOME\` is the single exception, and it is copied out
+  warning. Only the \`/data\` bucket survives a restart, so whatever exists
+  only as a clone or an uncommitted diff there is one restart from gone. (OpenClaw's \`$HOME\` is the single exception, and it is copied out
   by a job written for it alone.)
 - **So push before you stop.** Not once at the end of the task: at the end of
   every turn that produced work worth keeping. Commit it, push it, and let the
@@ -4519,10 +4480,6 @@ refreshEnvSkill();
 // (skeletons + stale-while-revalidate), so nothing is lost but the boot risk.
 setTimeout(() => { traceDigests().catch(() => {}); }, 4000);
 
-// Bucket backup: ask every few minutes whether one is due, and if so launch a
-// Job to do it on the Hub (docs/bucket-backup.md). Costs nothing when off or
-// when there is no HF_TOKEN — it reads the config and returns.
-backup.startBackupTimer(loadAmConfig);
 startDiskHealthMonitor();
 
 // Off-thread stall detector — must start early so it's watching before the

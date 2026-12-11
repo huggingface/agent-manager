@@ -114,8 +114,7 @@ The protected GET/HEAD inventory is centralized in `protectedRead()`:
 - `/api/remote/:name/messages` includes agent-mode contact/delivery. The whole endpoint
   is gated so query-parser changes cannot weaken it; browser display reads normally
   use `/api/sessions/:id/remote` instead.
-- `/api/update/check`, `/api/backup/status`, `/api/share/access` and
-  `/api/sessions/:id/share` can initiate external authenticated/status operations.
+- `/api/update/check`, `/api/share/access` and `/api/sessions/:id/share` can initiate external authenticated/status operations.
 
 HEAD is covered because Express can invoke a GET handler for HEAD. Case and trailing
 slash behavior match Express. Ordinary traces, tails, waits, local cached metadata,

@@ -1092,8 +1092,8 @@ MIRROR_ROOT="$AM_LOCAL/agent-state-mirror"
 MOUNT_LOCK="$AM_LOCAL/agent-state-mount-read.lock"
 
 # The bucket mounted at $DATA_DIR, from GET /api/spaces/$SPACE_ID — the same
-# source backup.js/visibility.js use. Prints the bucket id, or nothing when
-# there is no bucket at $DATA_DIR (local disk). Returns non-zero, with the
+# source visibility.js uses. Prints the bucket id, or nothing when there
+# is no bucket at $DATA_DIR (local disk). Returns non-zero, with the
 # reason on stderr, when it CANNOT TELL.
 bucket_id() {
   [ -n "${AGENT_STATE_BUCKET:-}" ] && { echo "$AGENT_STATE_BUCKET"; return 0; }

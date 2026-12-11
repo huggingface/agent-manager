@@ -115,7 +115,7 @@ export function protectedRead(pathname) {
   // HEAD too: Express falls back to GET handlers. Gate the whole messages route
   // so query-parser changes cannot turn a supposedly harmless read into contact.
   return /^\/api\/remote\/[^/]+\/(stream|messages)\/?$/i.test(pathname)
-    || /^\/api\/(update\/check|backup\/status|share\/access)\/?$/i.test(pathname)
+    || /^\/api\/(update\/check|share\/access)\/?$/i.test(pathname)
     || /^\/api\/sessions\/[^/]+\/share\/?$/i.test(pathname);
 }
 
