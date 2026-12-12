@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
+import { boardEmbedUrl, boardOrigin, normalizedBoardUrl, type PendingBoardSignIn } from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
 import { STATE_LABEL } from '../types';
+import BoardAgentDrawer from './BoardAgentDrawer';
 import StateLogo from './StateLogo';
 import { CloseGlyph, PlusGlyph, TerminalGlyph } from './icons';
 
@@ -11,17 +13,6 @@ function cleanTail(raw: string, maxLines = 12): string {
   const lines = raw.replace(ANSI_RE, '').replace(/\r/g, '').split('\n');
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   return lines.slice(-maxLines).join('\n');
-}
-
-function boardOrigin(b: BoardInfo): string | null {
-  if (b.personal) return window.location.origin;
-  try { return new URL(b.url).origin; } catch { return null; }
-}
-
-function boardEmbedSrc(b: BoardInfo): string {
-  const embed = encodeURIComponent(window.location.origin);
-  if (b.personal) return `/board/embed?embed=${embed}`;
-  return `${b.url.replace(/\/+$/, '')}/embed?embed=${embed}`;
 }
 
 export interface PendingOpenDm {
@@ -35,31 +26,41 @@ export default function BoardShell({
   boards,
   links,
   sessions,
+  clis,
   cliMap,
+  defaultPath,
   activeBoardId,
   onSelectBoard,
   onOpenAm,
   onOpenBoardSettings,
   onOpenSession,
   onUnreadTotal,
+  onRefreshTree,
   onBoardsChanged,
   pendingOpenDm,
   onPendingDmHandled,
+  pendingSignIn,
+  onPendingSignInHandled,
 }: {
   active: boolean;
   boards: BoardInfo[];
   links: BoardLink[];
   sessions: Session[];
+  clis: Cli[];
   cliMap: Record<string, Cli>;
+  defaultPath: string;
   activeBoardId: string;
   onSelectBoard: (id: string) => void;
   onOpenAm: () => void;
   onOpenBoardSettings: () => void;
   onOpenSession: (sessionId: string) => void;
   onUnreadTotal: (n: number) => void;
+  onRefreshTree: () => Promise<unknown>;
   onBoardsChanged: () => void;
   pendingOpenDm: PendingOpenDm | null;
   onPendingDmHandled: () => void;
+  pendingSignIn: PendingBoardSignIn | null;
+  onPendingSignInHandled: () => void;
 }) {
   const [personalSignedIn, setPersonalSignedIn] = useState(false);
   const [personalErr, setPersonalErr] = useState<string | null>(null);
@@ -72,6 +73,9 @@ export default function BoardShell({
   // Whenever the active frame is loading, errored, signed out, or older, AM shows a single fallback button.
   const [switchVisibleIds, setSwitchVisibleIds] = useState<Set<string>>(() => new Set());
 
+  // AM-owned + Agent drawer over the board stage (V1: zero Msgboard changes).
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
   // AM-owned terminal preview (rendered strictly on AM's own origin; terminal text never leaves AM).
   const [previewSessionId, setPreviewSessionId] = useState<string | null>(null);
   const [previewTail, setPreviewTail] = useState<string>('');
@@ -79,8 +83,11 @@ export default function BoardShell({
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const helloIdsRef = useRef<Set<string>>(new Set());
+  const loadedIdsRef = useRef<Set<string>>(new Set());
+  const prevBoardIdsRef = useRef<Set<string>>(new Set());
+  const consumedSignInSeqRef = useRef<number>(0);
 
-  // Fresh refs for the window message handler so we never tear down the listener.
+  // Fresh refs for the window message handler & one-shot sign-in so we never tear down listeners.
   const activeRef = useRef(active); activeRef.current = active;
   const activeBoardIdRef = useRef(activeBoardId); activeBoardIdRef.current = activeBoardId;
   const boardsRef = useRef(boards); boardsRef.current = boards;
@@ -88,6 +95,7 @@ export default function BoardShell({
   const sessionsRef = useRef(sessions); sessionsRef.current = sessions;
   const tabsHiddenRef = useRef(tabsHidden); tabsHiddenRef.current = tabsHidden;
   const pendingDmRef = useRef(pendingOpenDm); pendingDmRef.current = pendingOpenDm;
+  const pendingSignInRef = useRef(pendingSignIn); pendingSignInRef.current = pendingSignIn;
 
   const personalBoard = useMemo(() => boards.find((b) => b.personal) ?? null, [boards]);
   const activeBoard = useMemo(
@@ -103,6 +111,31 @@ export default function BoardShell({
       return next;
     });
   }, []);
+
+  // L1 browser-only one-shot sign-in: keep iframe `src` permanently clean and
+  // navigate once via `contentWindow.location.replace(...)` to the exact same board URL.
+  const tryRedeemSignIn = useCallback((board: BoardInfo, frame: HTMLIFrameElement): boolean => {
+    const p = pendingSignInRef.current;
+    if (!p || p.boardId !== board.id || p.seq === consumedSignInSeqRef.current) return false;
+    const expectedUrl = normalizedBoardUrl(board);
+    if (board.personal || !expectedUrl || expectedUrl !== p.cleanUrl) {
+      consumedSignInSeqRef.current = p.seq;
+      onPendingSignInHandled();
+      return false;
+    }
+    const win = frame.contentWindow;
+    if (!win) return false;
+    consumedSignInSeqRef.current = p.seq;
+    onPendingSignInHandled();
+    helloIdsRef.current.delete(board.id);
+    setFrameSwitchVisible(board.id, false);
+    try {
+      win.location.replace(boardEmbedUrl(board, p.code));
+      return true;
+    } catch {
+      return false;
+    }
+  }, [onPendingSignInHandled, setFrameSwitchVisible]);
 
   // Per-device sign-in for the personal board: reuse a valid browser token, or redeem a fresh one-time link.
   useEffect(() => {
@@ -155,6 +188,17 @@ export default function BoardShell({
     for (const id of [...helloIdsRef.current]) {
       if (!valid.has(id)) helloIdsRef.current.delete(id);
     }
+    for (const id of [...loadedIdsRef.current]) {
+      if (!valid.has(id)) loadedIdsRef.current.delete(id);
+    }
+    if (
+      pendingSignInRef.current
+      && prevBoardIdsRef.current.has(pendingSignInRef.current.boardId)
+      && !valid.has(pendingSignInRef.current.boardId)
+    ) {
+      onPendingSignInHandled();
+    }
+    prevBoardIdsRef.current = valid;
     setSwitchVisibleIds((prev) => {
       let changed = false;
       const next = new Set<string>();
@@ -171,12 +215,28 @@ export default function BoardShell({
       }
       return changed ? next : prev;
     });
-  }, [boards, activeBoard, personalBoard, personalSignedIn]);
+  }, [boards, activeBoard, personalBoard, personalSignedIn, onPendingSignInHandled]);
+
+  // Redeem pending L1 sign-in immediately if the target frame is already mounted and loaded.
+  useEffect(() => {
+    if (!pendingSignIn) return;
+    const b = boards.find((x) => x.id === pendingSignIn.boardId);
+    if (!b) return;
+    const frame = iframeRefs.current.get(b.id);
+    if (frame && loadedIdsRef.current.has(b.id)) {
+      tryRedeemSignIn(b, frame);
+    }
+  }, [pendingSignIn, boards, mountedIds, tryRedeemSignIn]);
 
   // Clear terminal preview whenever leaving board view or switching boards.
   useEffect(() => {
     setPreviewSessionId(null);
   }, [active, activeBoardId]);
+
+  // Close the + Agent drawer when leaving board view.
+  useEffect(() => {
+    if (!active) setDrawerOpen(false);
+  }, [active]);
 
   // Report aggregate unread count to AM sidebar badge.
   useEffect(() => {
@@ -263,6 +323,7 @@ export default function BoardShell({
 
       if (d.type === 'am:open') {
         setPreviewSessionId(null);
+        setDrawerOpen(false);
         onOpenAm();
         return;
       }
@@ -270,6 +331,7 @@ export default function BoardShell({
         const link = linksRef.current.find((l) => l.boardId === senderBoard!.id && l.principalId === d.principalId);
         if (link && sessionsRef.current.some((s) => s.id === link.sessionId)) {
           setPreviewSessionId(null);
+          setDrawerOpen(false);
           onOpenSession(link.sessionId);
         }
         return;
@@ -354,6 +416,20 @@ export default function BoardShell({
               <PlusGlyph className="board-tab-ico" />
             </button>
           </div>
+          {activeBoard && (
+            <div className="board-tabs-right">
+              <button
+                type="button"
+                className={`board-tab board-tab-action${drawerOpen ? ' on' : ''}`}
+                onClick={() => { setPreviewSessionId(null); setDrawerOpen((v) => !v); }}
+                title={`Create or link AM agents on ${activeBoard.name}`}
+                aria-expanded={drawerOpen}
+              >
+                <PlusGlyph className="board-tab-ico" />
+                <span>Agent</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -382,10 +458,13 @@ export default function BoardShell({
                 else iframeRefs.current.delete(b.id);
               }}
               className={`board-frame${isShown ? '' : ' hidden'}`}
-              src={boardEmbedSrc(b)}
+              src={boardEmbedUrl(b)}
               title={b.name}
               allow="clipboard-write"
               onLoad={(ev) => {
+                loadedIdsRef.current.add(b.id);
+                // If a one-time browser-only sign-in link is queued for this board, navigate once now.
+                if (tryRedeemSignIn(b, ev.currentTarget)) return;
                 // Re-handshake on every load so external board reloads during sign-in recover cleanly.
                 helloIdsRef.current.delete(b.id);
                 setFrameSwitchVisible(b.id, false);
@@ -395,6 +474,23 @@ export default function BoardShell({
             />
           );
         })}
+
+        {drawerOpen && activeBoard && (
+          <BoardAgentDrawer
+            activeBoard={activeBoard}
+            boards={boards}
+            links={links}
+            sessions={sessions}
+            clis={clis}
+            cliMap={cliMap}
+            defaultPath={defaultPath}
+            onClose={() => setDrawerOpen(false)}
+            onOpenSession={onOpenSession}
+            onOpenBoardSettings={onOpenBoardSettings}
+            onRefreshTree={onRefreshTree}
+            onBoardsChanged={onBoardsChanged}
+          />
+        )}
 
         {previewSession && (
           <div className="am-term-preview" role="region" aria-label={`Terminal preview for ${previewSession.name}`}>

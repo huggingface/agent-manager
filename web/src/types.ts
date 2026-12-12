@@ -247,6 +247,8 @@ export interface BoardInfo {
   personal: boolean;
   url: string;
   ready: boolean;
+  autoLink?: boolean;
+  hasInvite?: boolean;
 }
 
 export interface BoardLink {

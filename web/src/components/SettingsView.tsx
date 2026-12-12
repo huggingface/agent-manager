@@ -1,6 +1,7 @@
 import CodexSharedSessions from './CodexSharedSessions';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isPassive, isRemote, type BoardInfo, type BoardLink, type Cli, type Session } from '../types';
+import type { PendingBoardSignIn } from '../lib/boardLink';
 import * as api from '../api';
 import { appRootUrl } from '../lib/appUrl';
 import { useSaverState } from '../lib/saveQueue';
@@ -219,7 +220,7 @@ export function PushRow() {
 
 export default function SettingsView({
   page, onClose, theme, onToggleTheme, clis, onClisChanged, info, onShowWelcome, demoMode, onToggleDemo,
-  onOpenSharedTrace, boards = [], boardLinks = [], sessions = [], onBoardsChanged,
+  onOpenSharedTrace, boards = [], boardLinks = [], sessions = [], onBoardsChanged, onSignInBoard,
 }: {
   page: Page;
   /** Closing from inside a page (a shared trace opened). The shell owns the tabs. */
@@ -239,6 +240,7 @@ export default function SettingsView({
   boardLinks?: BoardLink[];
   sessions?: Session[];
   onBoardsChanged?: () => void;
+  onSignInBoard?: (req: Omit<PendingBoardSignIn, 'seq'>) => void;
 }) {
   const [relaunch, setRelaunch] = useState<{ busy?: boolean; msg?: string; confirm?: boolean }>({});
   const [sharedTrace, setSharedTrace] = useState('');
@@ -884,6 +886,7 @@ export default function SettingsView({
                 sessions={sessions}
                 cliMap={Object.fromEntries(clis.map((c) => [c.id, c]))}
                 onChanged={onBoardsChanged || (() => {})}
+                onSignInBoard={onSignInBoard || (() => {})}
               />
             )} />
           </div>

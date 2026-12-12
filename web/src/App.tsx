@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import Sidebar from './components/Sidebar';
 import type { QuickStartAttachmentOptions } from './components/Sidebar';
 import BoardShell, { type PendingOpenDm } from './components/BoardShell';
+import type { PendingBoardSignIn } from './lib/boardLink';
 import TerminalPane from './components/TerminalPane';
 import PaneFilePreview from './components/PaneFilePreview';
 import { retainFileViewer } from './lib/fileViewer';
@@ -552,8 +553,13 @@ export default function App() {
   const [boardUnread, setBoardUnread] = useState(0);
   const [pendingOpenDm, setPendingOpenDm] = useState<PendingOpenDm | null>(null);
   const dmSeqRef = useRef(0);
+  const [pendingBoardSignIn, setPendingBoardSignIn] = useState<PendingBoardSignIn | null>(null);
+  const signInSeqRef = useRef(0);
+  const boardsReqSeqRef = useRef(0);
   const refreshBoards = useCallback(() => {
+    const seq = ++boardsReqSeqRef.current;
     api.getBoards().then((res) => {
+      if (seq !== boardsReqSeqRef.current) return;
       setBoards(res.boards || []);
       setBoardLinks(res.links || []);
       setActiveBoardId((cur) => {
@@ -593,6 +599,13 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setViewMode('board');
   }, [boardLinkBySession]);
+  const startBoardSignIn = useCallback((req: Omit<PendingBoardSignIn, 'seq'>) => {
+    setPendingBoardSignIn({ ...req, seq: ++signInSeqRef.current });
+    setActiveBoardId(req.boardId);
+    setSettingsOpen(false);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setViewMode('board');
+  }, []);
   const treeRefresh = useRef<ReturnType<typeof createLatestRefresh<Tree>> | null>(null);
   // An agent the tree says has just finished, held on the spinner (rowMark's
   // `settling`) until a fresh meta read has answered for it. Without it the
@@ -1013,6 +1026,8 @@ export default function App() {
       const s = await api.createSession(name, cli, groupId, path, launch);
       rememberPath(s.path);
       await refresh();
+      refreshBoards();
+      window.setTimeout(refreshBoards, 1200);
       if (groupId) { setActiveRef(`g:${groupId}`); setFocusedId(s.id); }
       else setActiveRef(`s:${s.id}`);
     } catch (e) { showErr('Couldn’t create the agent')(e); }
@@ -1068,6 +1083,8 @@ export default function App() {
       }
       rememberPath(sessionPath);
       await refresh();
+      refreshBoards();
+      window.setTimeout(refreshBoards, 1200);
       setActiveRef(`s:${sessionId}`);
     } catch (e) {
       // Quickstart owns a persistent inline recovery state (including the
@@ -1146,7 +1163,7 @@ export default function App() {
   // so in words worth passing on — a generic toast here would leave the reader
   // guessing at a rule the UI is meant to be teaching.
   const deleteSession = (id: string) => api.deleteSession(id)
-    .then(() => { if (activeRef === `s:${id}`) setActiveRef(null); refresh(); })
+    .then(() => { if (activeRef === `s:${id}`) setActiveRef(null); refresh(); refreshBoards(); })
     .catch((e: unknown) => showErr(e instanceof Error && e.message ? e.message : 'Couldn’t delete the agent')(e));
   const shareTrace = async (id: string) => {
     const pane = sessById[id];
@@ -1483,6 +1500,7 @@ export default function App() {
             boardLinks={boardLinks}
             sessions={tree.sessions}
             onBoardsChanged={refreshBoards}
+            onSignInBoard={startBoardSignIn}
           />
         )} />
       </SettingsShell>
@@ -1497,7 +1515,9 @@ export default function App() {
         boards={boards}
         links={boardLinks}
         sessions={tree.sessions}
+        clis={clis}
         cliMap={cliMap}
+        defaultPath={lastPath}
         activeBoardId={activeBoardId}
         onSelectBoard={setActiveBoardId}
         onOpenAm={() => setViewMode('am')}
@@ -1508,9 +1528,12 @@ export default function App() {
           openSession(sid, g?.id);
         }}
         onUnreadTotal={setBoardUnread}
+        onRefreshTree={refresh}
         onBoardsChanged={refreshBoards}
         pendingOpenDm={pendingOpenDm}
         onPendingDmHandled={() => setPendingOpenDm(null)}
+        pendingSignIn={pendingBoardSignIn}
+        onPendingSignInHandled={() => setPendingBoardSignIn(null)}
       />
     )}
     <div className={`app${settingsOpen ? ' app-suspended' : ''}${isMobile ? (mobileStage ? ' m-stage' : ' m-home') : ''}`}>

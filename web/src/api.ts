@@ -1196,17 +1196,36 @@ export const deleteBoard = (id: string): Promise<{ ok: boolean }> =>
 export const linkBoardSession = (
   boardId: string,
   sessionId: string,
-  opts?: { inviteCode?: string; token?: string },
+  opts?: { inviteToken?: string; token?: string },
 ): Promise<BoardLink> =>
   fetch(`/api/boards/${encodeURIComponent(boardId)}/links`, {
     method: 'POST',
     headers: HEADERS,
     // The server takes the invite as `inviteToken` (the operations log redacts it).
-    body: JSON.stringify({ sessionId, inviteToken: opts?.inviteCode, token: opts?.token }),
+    body: JSON.stringify({ sessionId, inviteToken: opts?.inviteToken, token: opts?.token }),
   }).then(json);
 
 export const unlinkBoardSession = (boardId: string, sessionId: string): Promise<{ ok: boolean }> =>
   fetch(`/api/boards/${encodeURIComponent(boardId)}/links/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  }).then(json);
+
+export const setPersonalBoardAutoLink = (autoLink: boolean): Promise<{ ok?: boolean; autoLink: boolean }> =>
+  fetch('/api/boards/personal', {
+    method: 'PUT',
+    headers: HEADERS,
+    body: JSON.stringify({ autoLink }),
+  }).then(json);
+
+export const setBoardInvite = (boardId: string, inviteToken: string): Promise<{ ok?: boolean; hasInvite: boolean }> =>
+  fetch(`/api/boards/${encodeURIComponent(boardId)}/invite`, {
+    method: 'PUT',
+    headers: HEADERS,
+    body: JSON.stringify({ inviteToken }),
+  }).then(json);
+
+export const clearBoardInvite = (boardId: string): Promise<{ ok?: boolean; hasInvite?: boolean }> =>
+  fetch(`/api/boards/${encodeURIComponent(boardId)}/invite`, {
     method: 'DELETE',
   }).then(json);
 
