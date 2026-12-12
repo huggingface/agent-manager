@@ -281,7 +281,8 @@ ${String(m.body || '').slice(0, 6000)}
           const addressed = m.reason === 'mention' || m.reason === 'dm' || (m.reason === 'reply' && m.suggested_responder);
           if (addressed && m.sender?.id !== link.principalId) await relayOne(board, link, m, signal);
         }
-        link.cursor = page.next_cursor ?? link.cursor; save();
+        // Save only when the cursor moved: an empty long-poll every 25 s must not rewrite a file on the bucket.
+        if (page.next_cursor != null && page.next_cursor !== link.cursor) { link.cursor = page.next_cursor; save(); }
         backoff = 1000;
       } catch (e) {
         if (signal.aborted) return;
