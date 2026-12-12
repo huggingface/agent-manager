@@ -240,3 +240,19 @@ export type MoveTarget =
   | { kind: 'into'; groupId: string }
   | { kind: 'pair'; sessionId: string }
   | { kind: 'before' | 'after'; ref: string };
+
+export interface BoardInfo {
+  id: string;
+  name: string;
+  personal: boolean;
+  url: string;
+  ready: boolean;
+}
+
+export interface BoardLink {
+  boardId: string;
+  principalId: number;
+  sessionId: string;
+  name: string;
+  owner?: string | null;
+}

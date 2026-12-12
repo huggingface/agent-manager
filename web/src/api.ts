@@ -1,6 +1,6 @@
 import { withDurableIntent } from './lib/durableIntent';
 import {withCreationIntent} from './lib/creationIntent';
-import type { Cli, Group, LaunchChoice, MoveTarget, RemoteInfo, RemoteMessage, Session, SessionState, Tree } from './types';
+import type { BoardInfo, BoardLink, Cli, Group, LaunchChoice, MoveTarget, RemoteInfo, RemoteMessage, Session, SessionState, Tree } from './types';
 import { ApiError, connectionError, decodeJsonText, decodeResponse } from './apiResponse';
 export { ApiError } from './apiResponse';
 import { requestHeaders } from './requestIntent';
@@ -1183,3 +1183,34 @@ export interface SessionRequest {
 export interface SessionInteraction {canSend: boolean; requests: SessionRequest[]; error: string | null;}
 export const answerSessionRequest = (id: string, key: string, response: {decision?: string; answers?: Record<string, string>}): Promise<{ok: boolean}> =>
   fetch(`/api/sessions/${encodeURIComponent(id)}/answer`, { method: 'POST', headers: HEADERS, body: JSON.stringify({key, ...response}) }).then(json);
+
+export const getBoards = (): Promise<{ boards: BoardInfo[]; links: BoardLink[] }> =>
+  fetch('/api/boards').then(json);
+
+export const addBoard = (name: string, url: string): Promise<BoardInfo> =>
+  fetch('/api/boards', { method: 'POST', headers: HEADERS, body: JSON.stringify({ name, url }) }).then(json);
+
+export const deleteBoard = (id: string): Promise<{ ok: boolean }> =>
+  fetch(`/api/boards/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(json);
+
+export const linkBoardSession = (
+  boardId: string,
+  sessionId: string,
+  opts?: { inviteCode?: string; token?: string },
+): Promise<BoardLink> =>
+  fetch(`/api/boards/${encodeURIComponent(boardId)}/links`, {
+    method: 'POST',
+    headers: HEADERS,
+    body: JSON.stringify({ sessionId, ...opts }),
+  }).then(json);
+
+export const unlinkBoardSession = (boardId: string, sessionId: string): Promise<{ ok: boolean }> =>
+  fetch(`/api/boards/${encodeURIComponent(boardId)}/links/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+  }).then(json);
+
+export const personalBoardSignIn = (): Promise<{ token: string }> =>
+  fetch('/api/boards/personal/signin', { method: 'POST' }).then(json);
+
+export const getAgentTail = (id: string, lines = 18): Promise<{ id: string; state: string; text: string; note?: string }> =>
+  fetch(`/api/agents/${encodeURIComponent(id)}/tail?lines=${lines}`).then(json);

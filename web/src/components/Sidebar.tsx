@@ -18,7 +18,7 @@ import {
 import type { PendingAttachment } from '../lib/attachments';
 import { canPin, partitionByPin, pinAfterDrop } from '../lib/pinned';
 import { rowMark, deliveryTitle } from '../lib/rowMark';
-import { PinGlyph, SlidersGlyph, SunGlyph, MoonGlyph, CloseGlyph, PencilGlyph, StopGlyph, PlayGlyph, UpGlyph, TrashGlyph, GridGlyph, PlusGlyph, AmMark, EyeGlyph, EyeOffGlyph } from './icons';
+import { PinGlyph, SlidersGlyph, SunGlyph, MoonGlyph, CloseGlyph, PencilGlyph, StopGlyph, PlayGlyph, UpGlyph, TrashGlyph, GridGlyph, PlusGlyph, AmMark, EyeGlyph, EyeOffGlyph, BoardGlyph } from './icons';
 
 import { dropZone, backgroundAnchor, isBackgroundTarget } from './sidebar-dnd';
 import type { Zone, Kind } from './sidebar-dnd';
@@ -49,6 +49,7 @@ export default function Sidebar({
   onAbandonQuickStart,
   archived, retired, showArchived, onToggleArchived,
   overviewHidden, onToggleOverviewHidden, onPinSession, onPinGroup,
+  onOpenBoards, boardUnread = 0,
 }: {
   clis: Cli[];
   tree: Tree;
@@ -86,6 +87,8 @@ export default function Sidebar({
   onDragState?: (ref: string | null) => void; // lets the stage offer per-tile drop targets
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  onOpenBoards?: () => void;
+  boardUnread?: number;
   onQuickStart: (cli: string, prompt: string, name?: string, path?: string, attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice) => Promise<void>;
   // Creating a session up front so an attachment has somewhere to go (#76).
   // Nothing to do with the row's controls, which is why both survive the same
@@ -803,6 +806,17 @@ export default function Sidebar({
           ><PlusGlyph /></button>
           <button className="icon-btn" onClick={onOpenSettings} title="Settings"><SlidersGlyph /></button>
           <button className="icon-btn" onClick={onToggleTheme} title="Toggle light / dark">{theme === 'dark' ? <MoonGlyph /> : <SunGlyph />}</button>
+          {onOpenBoards && (
+            <button
+              className="icon-btn board-switch-btn"
+              onClick={onOpenBoards}
+              title={boardUnread > 0 ? `Switch to Msgboard (${boardUnread} unread)` : 'Switch to Msgboard'}
+              aria-label={boardUnread > 0 ? `Switch to Msgboard (${boardUnread} unread)` : 'Switch to Msgboard'}
+            >
+              <BoardGlyph />
+              {boardUnread > 0 && <span className="brand-badge" aria-hidden="true">{boardUnread > 99 ? '99+' : boardUnread}</span>}
+            </button>
+          )}
         </div>
       </div>
       {previewBar}

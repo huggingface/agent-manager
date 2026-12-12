@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Sidebar from './components/Sidebar';
 import type { QuickStartAttachmentOptions } from './components/Sidebar';
+import BoardShell, { type PendingOpenDm } from './components/BoardShell';
 import TerminalPane from './components/TerminalPane';
 import PaneFilePreview from './components/PaneFilePreview';
 import { retainFileViewer } from './lib/fileViewer';
@@ -29,13 +30,13 @@ import { leftWorking } from './lib/rowMark';
 import { applyAck, furtherMark, isUnread, retireLocal, unreadIds, type ReadMark } from './lib/unread';
 // Matches the server's per-request cap; the client splits rather than being cut.
 const ACK_CHUNK = 100;
-import type { Cli, GridSpec, LaunchChoice, MoveTarget, OverviewChip, OverviewSort, Session, Tree } from './types';
+import type { BoardInfo, BoardLink, Cli, GridSpec, LaunchChoice, MoveTarget, OverviewChip, OverviewSort, Session, Tree } from './types';
 import { onPaneMode, readPaneMode, writePaneMode } from './lib/paneMode';
 import { OPEN_SESSION_EVENT } from './lib/openSession';
 import { hiddenSessionIds } from './lib/overviewHidden';
 import { paneOwnsBack } from './lib/mobileBack';
 import { isPassive, isRemote, isShareable } from './types';
-import { EyeGlyph, EyeOffGlyph, GridGlyph, ListGlyph, SortGlyph } from './components/icons';
+import { BoardGlyph, EyeGlyph, EyeOffGlyph, GridGlyph, ListGlyph, SortGlyph } from './components/icons';
 import { createLatestRefresh, observeAppReturns } from './lib/appRefresh';
 import { serverReach } from './lib/serverReach';
 import { needsBucket } from './lib/storageGate';
@@ -542,6 +543,60 @@ export default function App() {
   // treeLoaded gates the selection check below: until the first tree actually
   // arrives, "your agent isn't in this tree" only means the tree is still empty.
   const [treeLoaded, setTreeLoaded] = useState(false);
+
+  // Embedded personal + external Msgboard shell state (kept mounted alongside AM for 0ms switching).
+  const [boards, setBoards] = useState<BoardInfo[]>([]);
+  const [boardLinks, setBoardLinks] = useState<BoardLink[]>([]);
+  const [viewMode, setViewMode] = useState<'am' | 'board'>('am');
+  const [activeBoardId, setActiveBoardId] = useState<string>('personal');
+  const [boardUnread, setBoardUnread] = useState(0);
+  const [pendingOpenDm, setPendingOpenDm] = useState<PendingOpenDm | null>(null);
+  const dmSeqRef = useRef(0);
+  const refreshBoards = useCallback(() => {
+    api.getBoards().then((res) => {
+      setBoards(res.boards || []);
+      setBoardLinks(res.links || []);
+      setActiveBoardId((cur) => {
+        if (res.boards?.some((b) => b.id === cur)) return cur;
+        return res.boards?.[0]?.id || 'personal';
+      });
+    }).catch(() => {});
+  }, []);
+  useEffect(() => {
+    refreshBoards();
+    const t = window.setInterval(refreshBoards, 15000);
+    return () => window.clearInterval(t);
+  }, [refreshBoards]);
+  // Poll faster while the embedded personal board sidecar is still booting.
+  const personalStarting = boards.some((b) => b.personal && !b.ready);
+  useEffect(() => {
+    if (!personalStarting) return;
+    const t = window.setInterval(refreshBoards, 2500);
+    return () => window.clearInterval(t);
+  }, [personalStarting, refreshBoards]);
+  const openBoardsView = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setViewMode('board');
+  }, []);
+  const boardLinkBySession = useMemo(() => {
+    const map: Record<string, BoardLink> = {};
+    for (const l of boardLinks) {
+      if (!map[l.sessionId] || l.boardId === 'personal') map[l.sessionId] = l;
+    }
+    return map;
+  }, [boardLinks]);
+  const openAgentInBoard = useCallback((sessionId: string) => {
+    const link = boardLinkBySession[sessionId];
+    if (!link) return;
+    setActiveBoardId(link.boardId);
+    setPendingOpenDm({ boardId: link.boardId, principalId: link.principalId, seq: ++dmSeqRef.current });
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setViewMode('board');
+  }, [boardLinkBySession]);
+  const workingCount = useMemo(
+    () => tree.sessions.filter((s) => s.state === 'working' && !s.archivedAt).length,
+    [tree.sessions],
+  );
   const treeRefresh = useRef<ReturnType<typeof createLatestRefresh<Tree>> | null>(null);
   // An agent the tree says has just finished, held on the spinner (rowMark's
   // `settling`) until a fresh meta read has answered for it. Without it the
@@ -1308,6 +1363,7 @@ export default function App() {
               <TerminalPane
                 session={s}
                 onShare={isShareable(s.cli) ? () => setShareId(s.id) : undefined}
+                onOpenBoard={boardLinkBySession[s.id] ? () => openAgentInBoard(s.id) : undefined}
                 cli={cliMap[s.cli]}
                 cliRemoved={clis.length > 0 && !cliMap[s.cli]}
                 theme={theme}
@@ -1435,6 +1491,28 @@ export default function App() {
         immune — it is fixed too, so a displaced fixed subtree would carry it
         along — but the history it keeps still shows the displacement happening. */}
     {VV_DEBUG && <Suspense fallback={null}><ViewportDebug /></Suspense>}
+    {boards.length > 0 && (
+      <BoardShell
+        active={viewMode === 'board' && !settingsOpen}
+        boards={boards}
+        links={boardLinks}
+        sessions={tree.sessions}
+        cliMap={cliMap}
+        workingCount={workingCount}
+        activeBoardId={activeBoardId}
+        onSelectBoard={setActiveBoardId}
+        onOpenAm={() => setViewMode('am')}
+        onOpenSession={(sid) => {
+          setViewMode('am');
+          const g = tree.groups.find((x) => x.sessionIds.includes(sid));
+          openSession(sid, g?.id);
+        }}
+        onUnreadTotal={setBoardUnread}
+        onBoardsChanged={refreshBoards}
+        pendingOpenDm={pendingOpenDm}
+        onPendingDmHandled={() => setPendingOpenDm(null)}
+      />
+    )}
     <div className={`app${settingsOpen ? ' app-suspended' : ''}${isMobile ? (mobileStage ? ' m-stage' : ' m-home') : ''}`}>
       {showBucket ? (
         <BucketPrompt waiting={bucketWaiting} onAttached={() => setBucketWaiting(true)} onSkip={skipBucket} />
@@ -1531,6 +1609,8 @@ export default function App() {
         onPinSession={pinSession}
         onPinGroup={pinGroup}
         onToggleOverviewHidden={toggleOverviewHidden}
+        onOpenBoards={boards.length > 0 ? openBoardsView : undefined}
+        boardUnread={boardUnread}
       />
 
       <div className="main">
@@ -1547,6 +1627,18 @@ export default function App() {
               </div>
             ) : (
               <span className="mtitle mono">{activeRef === 'overview' ? 'Overview' : activeSingle?.name}</span>
+            )}
+            {boards.length > 0 && (
+              <button
+                className="icon-btn board-switch-btn"
+                style={{ marginLeft: 'auto' }}
+                onClick={openBoardsView}
+                title="Switch to Msgboard"
+                aria-label="Switch to Msgboard"
+              >
+                <BoardGlyph />
+                {boardUnread > 0 && <span className="brand-badge" aria-hidden="true">{boardUnread > 99 ? '99+' : boardUnread}</span>}
+              </button>
             )}
           </div>
         )}

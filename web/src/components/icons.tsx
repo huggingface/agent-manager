@@ -350,3 +350,17 @@ export const SendGlyph = ({ className }: { className?: string }) => (
     <path d="M4.1 7.4 8 3.4l3.9 4" />
   </svg>
 );
+
+export const BoardGlyph = ({ className }: { className?: string }) => (
+  <G className={className}>
+    <path d="M2.2 3.2h11.6a1 1 0 0 1 1 1v6.8a1 1 0 0 1-1 1H6.6l-2.9 2.4V12H2.2a1 1 0 0 1-1-1V4.2a1 1 0 0 1 1-1z" />
+    <path d="M4.8 6.5h6.4M4.8 9h4.2" />
+  </G>
+);
+
+export const TerminalGlyph = ({ className }: { className?: string }) => (
+  <G className={className}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.6" />
+    <path d="M4.6 6.2 7 8 4.6 9.8M8.4 9.8h3" />
+  </G>
+);
