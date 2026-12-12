@@ -12,6 +12,7 @@ export const MIN_KNOWN_CREDENTIAL_LENGTH = 8;
 const SENSITIVE_EXACT = new Set([
   'authorization', 'credential', 'credentials', 'password', 'passwd', 'secret', 'secrets',
   'token', 'tokens', 'subscription', 'endpoint', 'privatekey', 'apikey', 'accesskey', 'secretkey',
+  'invitecode',
 ]);
 const SENSITIVE_SUFFIXES = [
   'credential', 'password', 'passwd', 'secret', 'token', 'privatekey', 'apikey', 'accesskey', 'secretkey', 'endpoint',

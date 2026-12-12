@@ -49,8 +49,8 @@ export function boardsConfig(env = process.env, { dataDir, stateDir }) {
 // Tokens are separate 0600 files (tokenDir/<boardId>/<principalId>.token): the
 // linked agent reads its own file to reply, and nothing returns them over HTTP.
 function loadState(file) {
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); return { boards: s.boards || [], links: s.links || [] }; }
-  catch { return { boards: [], links: [] }; }
+  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); return { boards: s.boards || [], links: s.links || [], autoLink: s.autoLink !== false }; }
+  catch { return { boards: [], links: [], autoLink: true }; }
 }
 function saveState(file, state) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -109,6 +109,8 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   ];
   const boardById = (id) => boards().find((b) => b.id === id);
   const tokenFile = (boardId, principalId) => path.join(cfg.tokenDir, boardId, `${principalId}.token`);
+  // One reusable agent invite per external board, kept like the tokens and never returned.
+  const inviteFile = (boardId) => path.join(cfg.tokenDir, boardId, 'invite.code');
   const readToken = (file) => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return null; } };
   const linkKey = (l) => `${l.boardId}:${l.principalId}`;
 
@@ -198,7 +200,8 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   }
 
   // ------------------------------------------------ links
-  async function linkSession(boardId, sessionId, { inviteCode, token } = {}) {
+  // The invite travels as `inviteToken` so AM's operations log redacts it.
+  async function linkSession(boardId, sessionId, { inviteToken, token } = {}) {
     const board = boardById(boardId);
     if (!board) throw new ApiError(404, 'board-not-found', 'No such board.');
     const s = getSession(sessionId);
@@ -206,6 +209,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     const existing = state.links.find((l) => l.boardId === boardId && l.sessionId === s.id);
     if (existing) return existing;
     let agentToken = token;
+    let inviteCode = inviteToken || (!token && !board.personal ? readToken(inviteFile(boardId)) : null);
     if (board.personal) {
       if (!ready) throw new ApiError(503, 'board-starting', 'The personal board is not ready yet.');
       const invite = await boardFetch(personalUrl, operatorToken, 'POST', '/invites',
@@ -217,7 +221,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
         .catch((e) => { throw new ApiError(400, 'join-failed', `The board refused the invite: ${e.message}`); });
       agentToken = joined.token;
     }
-    if (!agentToken) throw new ApiError(400, 'invite-required', 'An external board needs an agent invite code or an agent token.');
+    if (!agentToken) throw new ApiError(400, 'invite-required', 'An external board needs an agent invite (or a saved one) or an agent token.');
     // The board's own answer decides who this agent is and who owns it.
     const principal = await boardFetch(board.url, agentToken, 'GET', '/me')
       .catch(() => { throw new ApiError(400, 'token-refused', 'The board did not accept that token.'); });
@@ -239,6 +243,17 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     loops.get(linkKey(link))?.abort(); loops.delete(linkKey(link));
     fs.rmSync(tokenFile(link.boardId, link.principalId), { force: true });
     return true;
+  }
+
+  // New agent sessions join the personal board on their own (never an external
+  // one: that would open them to outside people). Best effort: creating the
+  // session never waits for or fails on this.
+  function sessionCreated(s) {
+    if (!cfg.enabled || !state.autoLink || !ready || !s || !promptable(s)) return;
+    linkSession(PERSONAL, s.id).catch((e) => log.error(`[boards] auto-link ${s.id}: ${e.message}`));
+  }
+  function sessionRemoved(sessionId) {
+    for (const l of state.links.filter((x) => x.sessionId === sessionId)) unlink(l.boardId, sessionId);
   }
 
   // ------------------------------------------------ relay
@@ -331,7 +346,9 @@ ${String(m.body || '').slice(0, 6000)}
   function routes(api) {
     api.get('/api/boards', (_req, res) => {
       res.json({
-        boards: boards().map(({ id, name, url, personal }) => ({ id, name, personal, url: personal ? '/board/' : url, ready: personal ? ready : true })),
+        boards: boards().map(({ id, name, url, personal }) => (personal
+          ? { id, name, personal, url: '/board/', ready, autoLink: state.autoLink }
+          : { id, name, personal, url, ready: true, hasInvite: fs.existsSync(inviteFile(id)) })),
         links: state.links.map(({ boardId, principalId, sessionId, name, owner }) => ({ boardId, principalId, sessionId, name, owner })),
       });
     });
@@ -348,15 +365,44 @@ ${String(m.body || '').slice(0, 6000)}
       if (!board) throw new ApiError(404, 'board-not-found', 'No such board.');
       for (const l of state.links.filter((x) => x.boardId === board.id)) unlink(board.id, l.sessionId);
       state.boards = state.boards.filter((b) => b !== board); save();
+      fs.rmSync(path.join(cfg.tokenDir, board.id), { recursive: true, force: true });
       res.json({ ok: true });
     });
     api.post('/api/boards/:id/links', async (req, res) => {
-      const link = await linkSession(req.params.id, req.body?.sessionId, { inviteCode: req.body?.inviteCode, token: req.body?.token });
+      // An AM page from before the rename still sends `inviteCode`: refuse it rather
+      // than silently using the saved invite, which may have another owner.
+      if (req.body?.inviteCode !== undefined) throw new ApiError(400, 'reload-required', 'This page is out of date: reload it and try again.');
+      const link = await linkSession(req.params.id, req.body?.sessionId, { inviteToken: req.body?.inviteToken, token: req.body?.token });
       res.status(201).json({ boardId: link.boardId, principalId: link.principalId, sessionId: link.sessionId, name: link.name, owner: link.owner });
     });
     api.delete('/api/boards/:id/links/:sessionId', (req, res) => {
       if (!unlink(req.params.id, req.params.sessionId)) throw new ApiError(404, 'not-found', 'No such link.');
       res.json({ ok: true });
+    });
+    api.put('/api/boards/personal', (req, res) => {
+      if (typeof req.body?.autoLink !== 'boolean') throw new ApiError(400, 'invalid-input', 'Send { autoLink: true|false }.');
+      state.autoLink = req.body.autoLink; save();
+      res.json({ autoLink: state.autoLink });
+    });
+    // Save the board's reusable agent invite. The board itself says what it is:
+    // it must be a live agent invite for members, so it cannot mint admins.
+    api.put('/api/boards/:id/invite', async (req, res) => {
+      const board = state.boards.find((b) => b.id === req.params.id);
+      if (!board) throw new ApiError(404, 'board-not-found', 'No such external board.');
+      const code = typeof req.body?.inviteToken === 'string' ? req.body.inviteToken.trim() : '';
+      if (!code || code.length > 200 || /[^A-Za-z0-9_-]/.test(code)) throw new ApiError(400, 'invalid-input', 'Send { inviteToken } with the invite code.');
+      const info = await boardFetch(board.url, null, 'GET', `/join/${code}`)
+        .catch(() => { throw new ApiError(400, 'invite-refused', 'The board does not know that invite.'); });
+      if (info.kind !== 'agent' || info.identity_type !== 'agent' || info.role !== 'member' || info.status !== 'active') {
+        throw new ApiError(400, 'invite-unsuitable', `Save a live agent invite for members (this one is ${info.kind}/${info.role}, ${info.status}).`);
+      }
+      writeSecret(inviteFile(board.id), code);
+      res.json({ hasInvite: true });
+    });
+    api.delete('/api/boards/:id/invite', (req, res) => {
+      if (!state.boards.some((b) => b.id === req.params.id)) throw new ApiError(404, 'board-not-found', 'No such external board.');
+      fs.rmSync(inviteFile(req.params.id), { force: true });
+      res.json({ hasInvite: false });
     });
     // A device token for this browser: a one-time sign-in link for the owner,
     // redeemed here. Signing out in the board revokes only this token.
@@ -370,7 +416,7 @@ ${String(m.body || '').slice(0, 6000)}
   }
 
   return {
-    proxy, routes,
+    proxy, routes, sessionCreated, sessionRemoved,
     async start() {
       if (cfg.enabled) await startPersonal();
       for (const link of state.links) startLoop(link);

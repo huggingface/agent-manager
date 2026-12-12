@@ -3585,6 +3585,7 @@ function createSession({ name, cli, groupId, path: reqPath, prompt, model, effor
       })();
     }
   }
+  boards.sessionCreated(s);
   return s;
 }
 
@@ -4194,6 +4195,7 @@ api.delete('/api/sessions/:id', async (req, res) => {
   if (isRemote(s.cli) && s.remote?.name) remote.forget(s.remote.name);
   groups.detachSession(s.id);
   order.drop(`s:${s.id}`);
+  boards.sessionRemoved(s.id);
   store.remove(s.id);
   terminalAttachmentInsertions.delete(s.id);
   try { await removeSessionAttachments(s.id); } catch (e) { console.error('[attachments.remove]', e && e.message); }

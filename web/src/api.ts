@@ -1201,7 +1201,8 @@ export const linkBoardSession = (
   fetch(`/api/boards/${encodeURIComponent(boardId)}/links`, {
     method: 'POST',
     headers: HEADERS,
-    body: JSON.stringify({ sessionId, ...opts }),
+    // The server takes the invite as `inviteToken` (the operations log redacts it).
+    body: JSON.stringify({ sessionId, inviteToken: opts?.inviteCode, token: opts?.token }),
   }).then(json);
 
 export const unlinkBoardSession = (boardId: string, sessionId: string): Promise<{ ok: boolean }> =>

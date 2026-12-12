@@ -9,6 +9,7 @@ import path from 'node:path';
 import express from 'express';
 import { boardsConfig, createBoards, boardUrl } from '../src/boards.js';
 import { createRequestPolicy, admissionFailure } from '../src/request-admission.js';
+import { summarizePayload } from '../src/operations.js';
 
 const bin = process.env.AM_MSGBOARD_BIN || 'msgboard';
 let installed = true;
@@ -46,7 +47,7 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   app.use('/board', (req, res) => boards.proxy(req, res));
   app.use(express.json());
   const wrap = (h) => (req, res, next) => Promise.resolve(h(req, res, next)).catch((e) => res.status(e.statusCode || 500).json({ code: e.code, error: e.message }));
-  boards.routes(Object.fromEntries(['get', 'post', 'delete'].map((m) => [m, (r, h) => app[m](r, wrap(h))])));
+  boards.routes(Object.fromEntries(['get', 'post', 'put', 'delete'].map((m) => [m, (r, h) => app[m](r, wrap(h))])));
   const server = app.listen(7999, '127.0.0.1');
   t.after(async () => { server.close(); await boards.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
   await boards.start();
@@ -98,4 +99,39 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   const after = (await B('POST', `/channels/${dm.id}/messages`, { body: 'owner again' }, owner)).body;
   await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${after.id}`));
   assert.ok(!delivered.some((d) => d.requestId === `board:personal:${held.id}`));
+
+  // New agent sessions join the personal board on their own, unless turned off.
+  assert.equal(listed.boards.find((b) => b.personal).autoLink, true);
+  sessions.set('agent-3', { id: 'agent-3', name: 'fresh', cli: 'claude', state: 'waiting' });
+  boards.sessionCreated(sessions.get('agent-3'));
+  await waitFor(() => boards._state.links.some((l) => l.sessionId === 'agent-3' && l.boardId === 'personal'));
+  boards.sessionRemoved('agent-3');
+  assert.ok(!boards._state.links.some((l) => l.sessionId === 'agent-3'));
+  assert.equal((await json('PUT', '/api/boards/personal', { autoLink: false })).body.autoLink, false);
+  sessions.set('agent-4', { id: 'agent-4', name: 'manual', cli: 'claude', state: 'waiting' });
+  boards.sessionCreated(sessions.get('agent-4'));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!boards._state.links.some((l) => l.sessionId === 'agent-4'));
+
+  // A saved reusable invite for an external board. (The test stands the local board
+  // in for a team board; real ones must be https.)
+  boards._state.boards.push({ id: 'b-team', name: 'Team', url: cfg.port && `http://127.0.0.1:${cfg.port}` });
+  const human = (await B('POST', '/invites', { kind: 'human', role: 'member' }, owner)).body;
+  assert.equal((await json('PUT', '/api/boards/b-team/invite', { inviteToken: human.code })).status, 400);
+  const reusable = (await B('POST', '/invites', { kind: 'agent', max_uses: null }, owner)).body;
+  assert.equal((await json('PUT', '/api/boards/b-team/invite', { inviteToken: reusable.code })).body.hasInvite, true);
+  const teamListed = (await json('GET', '/api/boards')).body;
+  assert.equal(teamListed.boards.find((b) => b.id === 'b-team').hasInvite, true);
+  assert.ok(!JSON.stringify(teamListed).includes(reusable.code), 'the invite is never returned');
+  const teamLink = (await json('POST', '/api/boards/b-team/links', { sessionId: 'agent-4' })).body;
+  assert.equal(teamLink.owner, me.body.external_id);
+  // An out-of-date page's old field is refused, never replaced by the saved invite.
+  sessions.set('agent-5', { id: 'agent-5', name: 'old-tab', cli: 'claude', state: 'waiting' });
+  assert.equal((await json('POST', '/api/boards/b-team/links', { sessionId: 'agent-5', inviteCode: 'x' })).body.code, 'reload-required');
+  assert.equal(summarizePayload({ inviteCode: 'abcdefghij' }).inviteCode, '[redacted]');
+  // The field name is what makes the operations log hide the invite.
+  assert.equal(summarizePayload({ inviteToken: reusable.code }).inviteToken, '[redacted]');
+  assert.equal(summarizePayload({ sessionId: 'agent-4', inviteToken: reusable.code }).inviteToken, '[redacted]');
+  assert.equal((await json('DELETE', '/api/boards/b-team/invite')).body.hasInvite, false);
+  assert.equal((await json('POST', '/api/boards/b-team/links', { sessionId: 'agent-1' })).status, 400);
 });
