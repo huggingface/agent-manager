@@ -153,6 +153,9 @@ export default function BoardShell({
       }
       return next.length === prev.length && next.every((v, i) => v === prev[i]) ? prev : next;
     });
+    for (const id of [...helloIdsRef.current]) {
+      if (!valid.has(id)) helloIdsRef.current.delete(id);
+    }
     setUnreadMap((prev) => {
       let changed = false;
       const next: Record<string, number> = {};
@@ -367,7 +370,6 @@ export default function BoardShell({
           >
             <TerminalGlyph className="board-tab-ico" />
             <span>AM</span>
-            {workingCount > 0 && <span className="board-tab-badge">{workingCount}</span>}
           </button>
           <div className="board-tabs-list">
             {boards.map((b) => {
@@ -446,7 +448,7 @@ export default function BoardShell({
               key={b.id}
               ref={(el) => {
                 if (el) iframeRefs.current.set(b.id, el);
-                else { iframeRefs.current.delete(b.id); helloIdsRef.current.delete(b.id); }
+                else iframeRefs.current.delete(b.id);
               }}
               className={`board-frame${isShown ? '' : ' hidden'}`}
               src={boardEmbedSrc(b)}

@@ -2458,6 +2458,10 @@ a.btn-ghost { text-decoration: none; }
 .deprecated-banner { display: block; position: relative; z-index: 6; flex: none; padding: 5px 11px; font-size: 12px; line-height: 1.4; background: color-mix(in srgb, var(--warn, #c9972f) 10%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--warn, #c9972f) 35%, var(--border)); }
 
 /* ---------- Msgboard fusion host shell ---------- */
+.brand:has(.board-switch-btn) { gap: 6px; padding-left: 12px; padding-right: 12px; }
+.brand:has(.board-switch-btn) .logo { gap: 7px; }
+.brand:has(.board-switch-btn) .brand-actions { gap: 3px; }
+.brand:has(.board-switch-btn) .icon-btn { width: 27px; height: 28px; }
 .board-switch-btn { position: relative; }
 .brand-badge { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font: 600 9.5px/14px var(--font-mono); text-align: center; pointer-events: none; }
 
