@@ -39,6 +39,8 @@ export function boardsConfig(env = process.env, { dataDir, stateDir }) {
     stateFile: path.join(stateDir, 'boards.json'),
     tokenDir: path.join(stateDir, 'board-tokens'),
     owner: env.AM_USER || env.SPACE_AUTHOR_NAME || 'owner',
+    // Pauses between delivery tries of one message; the trailing null means no further try.
+    retryWaits: (env.AM_BOARD_RETRY_WAITS || '20000,60000').split(',').map(Number).concat(null),
   };
 }
 
@@ -242,10 +244,10 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   // ------------------------------------------------ relay
   // One long-poll per linked agent. Without `channels` the board returns only
   // what is addressed to the agent (mentions, DMs, thread replies) after its
-  // own trust rules. The cursor moves on after each page, so a message is
-  // delivered at most once: one that fails, or is held back because a non-owner
-  // wrote to a stopped session, stays only on the board. deliver() also
-  // de-duplicates on the message id.
+  // own trust rules. The cursor moves on after each page; a failed delivery is
+  // tried again (relayOne) before that, and deliver() drops duplicates by message
+  // id. A message held back because a non-owner wrote to a stopped session, or
+  // one that failed every try, stays only on the board.
   // The sender picks their display name and the body, so neither may decide trust:
   // the sender is named by handle, the trust line comes before the body, and the
   // body sits between marker lines with a random value it cannot guess.
@@ -300,9 +302,21 @@ ${String(m.body || '').slice(0, 6000)}
     // Others reach it while it is running; otherwise they wait for it on the board.
     const fromOwner = link.ownerId != null && m.sender?.id === link.ownerId;
     if (!fromOwner && sessionState(s) === 'stopped') { log.log(`[boards] held message ${m.id} for stopped ${s.name}`); return; }
-    const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId));
-    await deliver(s, { text }, `board: ${board.name}`, { signal, requestId: `board:${board.id}:${m.id}` })
-      .catch((e) => log.warn(`[boards] delivery of ${m.id} to ${s.name} failed: ${e.message}`));
+    // A busy agent can miss a prompt (AM can't confirm it was typed). Try again a
+    // little later, a few times, before moving on: one bad message must not block
+    // the rest. The cursor has not moved yet, so an AM restart meanwhile retries too.
+    for (const [i, wait] of cfg.retryWaits.entries()) {
+      if (signal.aborted) return;
+      try {
+        const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId));
+        await deliver(s, { text }, `board: ${board.name}`, { signal, requestId: `board:${board.id}:${m.id}` });
+        return;
+      } catch (e) {
+        log.warn(`[boards] delivery of ${m.id} to ${s.name} failed (try ${i + 1}/${cfg.retryWaits.length}): ${e.message}`);
+        if (wait != null) await sleep(wait);
+      }
+    }
+    log.warn(`[boards] gave up on message ${m.id} for ${s.name}; it stays on the board`);
   }
 
   function startLoop(link) {

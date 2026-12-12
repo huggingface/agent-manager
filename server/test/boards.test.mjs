@@ -28,15 +28,18 @@ test('external board addresses are https only', () => {
 
 test('personal board: device sign-in, proxy checks, relay delivery', { skip: !installed && 'msgboard not installed' }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-boards-'));
-  const env = { AM_MSGBOARD_BIN: bin, AM_LOCAL: dir, AM_BOARD_PORT: String(18000 + Math.floor(Math.random() * 1000)), AM_USER: 'owner' };
+  const env = { AM_MSGBOARD_BIN: bin, AM_LOCAL: dir, AM_BOARD_PORT: String(18000 + Math.floor(Math.random() * 1000)), AM_USER: 'owner', AM_BOARD_RETRY_WAITS: '100' };
   const cfg = boardsConfig(env, { dataDir: path.join(dir, 'data'), stateDir: path.join(dir, 'state') });
   const sessions = new Map([['agent-1', { id: 'agent-1', name: 'helper', cli: 'claude', state: 'waiting' }],
                             ['shell-1', { id: 'shell-1', name: 'sh', cli: 'shell', state: 'idle' }]]);
-  const delivered = [];
+  const delivered = [], failedOnce = new Set();
   const policy = createRequestPolicy({ PORT: '7999' }, '127.0.0.1');
   const boards = createBoards(cfg, {
     getSession: (id) => sessions.get(id), promptable: (s) => s.cli !== 'shell', sessionState: (s) => s.state,
-    deliver: async (s, { text }, from, { requestId }) => { delivered.push({ id: s.id, text, requestId }); return true; },
+    deliver: async (s, { text }, from, { requestId }) => {
+      if (text.includes('busy now') && !failedOnce.has(requestId)) { failedOnce.add(requestId); throw new Error('input-not-ready'); }
+      delivered.push({ id: s.id, text, requestId }); return true;
+    },
     isLocked: () => false, admissionFailure, policy, admitClient: () => () => {}, log: { log() {}, warn() {}, error() {} },
   });
   const app = express();
@@ -80,6 +83,11 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   assert.equal(got.id, 'agent-1');
   assert.match(got.text, /hello agent/);
   assert.match(got.text, /is your owner\./);
+
+  // A busy agent that misses a prompt gets it again on the next try.
+  const busy = (await B('POST', `/channels/${dm.id}/messages`, { body: 'busy now' }, owner)).body;
+  await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${busy.id}`));
+  assert.ok(failedOnce.has(`board:personal:${busy.id}`));
 
   // Someone else may not wake a stopped agent.
   const invite = (await B('POST', '/invites', { kind: 'human', role: 'member' }, owner)).body;
