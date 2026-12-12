@@ -2497,12 +2497,15 @@ a.btn-ghost { text-decoration: none; }
 .am-term-preview-close:hover { color: var(--text); background: var(--panel); }
 .am-term-preview-body { margin: 0; padding: 9px 10px; max-height: 180px; overflow: auto; background: var(--term-bg); color: var(--text); font-size: 11px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; cursor: pointer; }
 
-.board-modal { width: min(460px, calc(100vw - 28px)); }
-.board-form { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-.board-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
-.board-form input { padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); font: inherit; }
+.boards-settings { display: flex; flex-direction: column; gap: 16px; max-width: 760px; margin-top: 12px; }
+.board-settings-card { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.board-settings-card h3 { margin: 0; font-size: 14px; }
+.board-settings-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.board-add-inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.board-add-inline input { padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; }
+.board-add-inline input[type='url'] { flex: 1 1 260px; }
 .board-err { color: var(--danger); font-size: 12px; margin: 4px 0; }
-.board-links-list { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow: auto; margin: 10px 0 14px; }
+.board-links-list { display: flex; flex-direction: column; gap: 8px; }
 .board-link-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2); font-size: 12.5px; flex-wrap: wrap; }
 .board-link-name { font-weight: 500; color: var(--text); margin-right: auto; min-width: 80px; }
 .board-link-handle { font-size: 11.5px; color: var(--muted); }

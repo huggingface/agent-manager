@@ -1,6 +1,6 @@
 import CodexSharedSessions from './CodexSharedSessions';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { isPassive, isRemote, type Cli } from '../types';
+import { isPassive, isRemote, type BoardInfo, type BoardLink, type Cli, type Session } from '../types';
 import * as api from '../api';
 import { appRootUrl } from '../lib/appUrl';
 import { useSaverState } from '../lib/saveQueue';
@@ -20,6 +20,7 @@ const loadUsage = () => import('./UsagePanel');
 const loadApiLog = () => import('./ApiLog');
 const loadSkills = () => import('./SkillsEditor');
 const loadCron = () => import('./CronSettings');
+const loadBoards = () => import('./BoardsSettings');
 const loadPreview = () => import('./DevPreviewPanel');
 
 // 'already the latest' and 'updated' must not read the same: a run where
@@ -218,7 +219,7 @@ export function PushRow() {
 
 export default function SettingsView({
   page, onClose, theme, onToggleTheme, clis, onClisChanged, info, onShowWelcome, demoMode, onToggleDemo,
-  onOpenSharedTrace,
+  onOpenSharedTrace, boards = [], boardLinks = [], sessions = [], onBoardsChanged,
 }: {
   page: Page;
   /** Closing from inside a page (a shared trace opened). The shell owns the tabs. */
@@ -234,6 +235,10 @@ export default function SettingsView({
   onOpenSharedTrace?: (repo: string) => Promise<void>;
   demoMode?: boolean;
   onToggleDemo?: () => void;
+  boards?: BoardInfo[];
+  boardLinks?: BoardLink[];
+  sessions?: Session[];
+  onBoardsChanged?: () => void;
 }) {
   const [relaunch, setRelaunch] = useState<{ busy?: boolean; msg?: string; confirm?: boolean }>({});
   const [sharedTrace, setSharedTrace] = useState('');
@@ -865,6 +870,22 @@ export default function SettingsView({
               <div><span>terminal</span><b>{info?.ghostty ? 'libghostty' : 'unavailable'}</b></div>
             </div>
 
+          </div>
+        )}
+
+        {page === 'boards' && (
+          <div className="settings-page wide">
+            <h2>Boards</h2>
+            <p className="s-help">Manage your embedded personal board, external Msgboard tabs, and which agent sessions are linked to each board.</p>
+            <LazyPanel load={loadBoards} what="the boards page" render={(m) => (
+              <m.default
+                boards={boards}
+                links={boardLinks}
+                sessions={sessions}
+                cliMap={Object.fromEntries(clis.map((c) => [c.id, c]))}
+                onChanged={onBoardsChanged || (() => {})}
+              />
+            )} />
           </div>
         )}
 

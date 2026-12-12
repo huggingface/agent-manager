@@ -593,10 +593,6 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setViewMode('board');
   }, [boardLinkBySession]);
-  const workingCount = useMemo(
-    () => tree.sessions.filter((s) => s.state === 'working' && !s.archivedAt).length,
-    [tree.sessions],
-  );
   const treeRefresh = useRef<ReturnType<typeof createLatestRefresh<Tree>> | null>(null);
   // An agent the tree says has just finished, held on the spinner (rowMark's
   // `settling`) until a fresh meta read has answered for it. Without it the
@@ -1483,6 +1479,10 @@ export default function App() {
             onOpenSharedTrace={openSharedTrace}
             demoMode={!!info?.demoMode}
             onToggleDemo={toggleDemo}
+            boards={boards}
+            boardLinks={boardLinks}
+            sessions={tree.sessions}
+            onBoardsChanged={refreshBoards}
           />
         )} />
       </SettingsShell>
@@ -1498,10 +1498,10 @@ export default function App() {
         links={boardLinks}
         sessions={tree.sessions}
         cliMap={cliMap}
-        workingCount={workingCount}
         activeBoardId={activeBoardId}
         onSelectBoard={setActiveBoardId}
         onOpenAm={() => setViewMode('am')}
+        onOpenBoardSettings={() => { setSettingsPage('boards'); setSettingsOpen(true); }}
         onOpenSession={(sid) => {
           setViewMode('am');
           const g = tree.groups.find((x) => x.sessionIds.includes(sid));

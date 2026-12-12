@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
-import { STATE_LABEL, isPassive, isRemote } from '../types';
+import { STATE_LABEL } from '../types';
 import StateLogo from './StateLogo';
 import { CloseGlyph, PlusGlyph, TerminalGlyph } from './icons';
 
@@ -36,10 +36,10 @@ export default function BoardShell({
   links,
   sessions,
   cliMap,
-  workingCount,
   activeBoardId,
   onSelectBoard,
   onOpenAm,
+  onOpenBoardSettings,
   onOpenSession,
   onUnreadTotal,
   onBoardsChanged,
@@ -51,10 +51,10 @@ export default function BoardShell({
   links: BoardLink[];
   sessions: Session[];
   cliMap: Record<string, Cli>;
-  workingCount: number;
   activeBoardId: string;
   onSelectBoard: (id: string) => void;
   onOpenAm: () => void;
+  onOpenBoardSettings: () => void;
   onOpenSession: (sessionId: string) => void;
   onUnreadTotal: (n: number) => void;
   onBoardsChanged: () => void;
@@ -68,23 +68,14 @@ export default function BoardShell({
   const [mountedIds, setMountedIds] = useState<string[]>([]);
   const [unreadMap, setUnreadMap] = useState<Record<string, number>>({});
   const [tabsHidden, setTabsHidden] = useState(false);
+  // Tracks frames whose own in-board >_ switch button is currently visible (#app shown).
+  // Whenever the active frame is loading, errored, signed out, or older, AM shows a single fallback button.
+  const [switchVisibleIds, setSwitchVisibleIds] = useState<Set<string>>(() => new Set());
 
   // AM-owned terminal preview (rendered strictly on AM's own origin; terminal text never leaves AM).
   const [previewSessionId, setPreviewSessionId] = useState<string | null>(null);
   const [previewTail, setPreviewTail] = useState<string>('');
   const [previewNote, setPreviewNote] = useState<string | null>(null);
-
-  // Small modals for adding an external board or linking sessions.
-  const [addOpen, setAddOpen] = useState(false);
-  const [addName, setAddName] = useState('');
-  const [addUrl, setAddUrl] = useState('');
-  const [addErr, setAddErr] = useState<string | null>(null);
-  const [addBusy, setAddBusy] = useState(false);
-
-  const [linksOpen, setLinksOpen] = useState(false);
-  const [linkInvite, setLinkInvite] = useState<Record<string, string>>({});
-  const [linkBusy, setLinkBusy] = useState<string | null>(null);
-  const [linkErr, setLinkErr] = useState<string | null>(null);
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const helloIdsRef = useRef<Set<string>>(new Set());
@@ -95,7 +86,6 @@ export default function BoardShell({
   const boardsRef = useRef(boards); boardsRef.current = boards;
   const linksRef = useRef(links); linksRef.current = links;
   const sessionsRef = useRef(sessions); sessionsRef.current = sessions;
-  const workingCountRef = useRef(workingCount); workingCountRef.current = workingCount;
   const tabsHiddenRef = useRef(tabsHidden); tabsHiddenRef.current = tabsHidden;
   const pendingDmRef = useRef(pendingOpenDm); pendingDmRef.current = pendingOpenDm;
 
@@ -104,6 +94,15 @@ export default function BoardShell({
     () => boards.find((b) => b.id === activeBoardId) ?? boards[0] ?? null,
     [boards, activeBoardId],
   );
+
+  const setFrameSwitchVisible = useCallback((boardId: string, visible: boolean) => {
+    setSwitchVisibleIds((prev) => {
+      if (prev.has(boardId) === visible) return prev;
+      const next = new Set(prev);
+      if (visible) next.add(boardId); else next.delete(boardId);
+      return next;
+    });
+  }, []);
 
   // Per-device sign-in for the personal board: reuse a valid browser token, or redeem a fresh one-time link.
   useEffect(() => {
@@ -156,6 +155,14 @@ export default function BoardShell({
     for (const id of [...helloIdsRef.current]) {
       if (!valid.has(id)) helloIdsRef.current.delete(id);
     }
+    setSwitchVisibleIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id); else changed = true;
+      }
+      return changed ? next : prev;
+    });
     setUnreadMap((prev) => {
       let changed = false;
       const next: Record<string, number> = {};
@@ -185,19 +192,17 @@ export default function BoardShell({
     const linkedIds = linksRef.current.filter((l) => l.boardId === b.id).map((l) => l.principalId);
     frame.contentWindow.postMessage({ type: 'msgboard:active', active: isVisible }, origin);
     frame.contentWindow.postMessage({ type: 'msgboard:tabs', hidden: tabsHiddenRef.current }, origin);
-    // Only send workingCount to the personal board so zero AM busyness leaves for external boards.
     frame.contentWindow.postMessage({
       type: 'am:host',
       agents: linkedIds,
-      workingCount: b.personal ? workingCountRef.current : 0,
       label: 'AM',
     }, origin);
   }, []);
 
-  // Re-sync active/host/tabs state whenever view visibility, active tab, links, or workingCount changes.
+  // Re-sync active/host/tabs state whenever view visibility, active tab, or links change.
   useEffect(() => {
     for (const b of boards) sendStateToBoard(b);
-  }, [active, activeBoardId, boards, links, workingCount, tabsHidden, sendStateToBoard]);
+  }, [active, activeBoardId, boards, links, tabsHidden, sendStateToBoard]);
 
   // Flush pending read-only DM/profile navigation into the target board frame once ready.
   useEffect(() => {
@@ -240,6 +245,10 @@ export default function BoardShell({
         }
         return;
       }
+      if (d.type === 'am:switch-visible' && typeof d.visible === 'boolean') {
+        setFrameSwitchVisible(senderBoard.id, d.visible);
+        return;
+      }
       if (d.type === 'msgboard:unread' && Number.isInteger(d.count) && d.count >= 0) {
         setUnreadMap((prev) => (prev[senderBoard!.id] === d.count ? prev : { ...prev, [senderBoard!.id]: d.count }));
         return;
@@ -275,7 +284,7 @@ export default function BoardShell({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [onOpenAm, onOpenSession, onPendingDmHandled, sendStateToBoard]);
+  }, [onOpenAm, onOpenSession, onPendingDmHandled, sendStateToBoard, setFrameSwitchVisible]);
 
   // Poll live terminal tail directly from AM while a linked agent's preview card is open.
   const previewSession = useMemo(
@@ -297,81 +306,25 @@ export default function BoardShell({
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [previewSession]);
 
-  const promptableSessions = useMemo(
-    () => sessions.filter((s) => !isPassive(s.cli) && s.cli !== 'shell' && !isRemote(s.cli) && !s.archivedAt),
-    [sessions],
-  );
-  const activeBoardLinks = useMemo(
-    () => (activeBoard ? links.filter((l) => l.boardId === activeBoard.id) : []),
-    [links, activeBoard],
-  );
-
-  const submitAddBoard = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddErr(null);
-    setAddBusy(true);
-    try {
-      const created = await api.addBoard(addName.trim(), addUrl.trim());
-      setAddName(''); setAddUrl(''); setAddOpen(false);
-      onBoardsChanged();
-      onSelectBoard(created.id);
-    } catch (err) {
-      setAddErr((err as Error).message || 'Could not add board');
-    } finally {
-      setAddBusy(false);
-    }
-  };
-
-  const handleLink = async (sessionId: string) => {
-    if (!activeBoard) return;
-    setLinkErr(null); setLinkBusy(sessionId);
-    try {
-      const code = (linkInvite[sessionId] || '').trim();
-      await api.linkBoardSession(activeBoard.id, sessionId, activeBoard.personal ? undefined : { inviteCode: code });
-      setLinkInvite((prev) => ({ ...prev, [sessionId]: '' }));
-      onBoardsChanged();
-    } catch (err) {
-      setLinkErr((err as Error).message || 'Could not link agent');
-    } finally {
-      setLinkBusy(null);
-    }
-  };
-
-  const handleUnlink = async (sessionId: string) => {
-    if (!activeBoard) return;
-    setLinkErr(null); setLinkBusy(sessionId);
-    try {
-      await api.unlinkBoardSession(activeBoard.id, sessionId);
-      onBoardsChanged();
-    } catch (err) {
-      setLinkErr((err as Error).message || 'Could not unlink agent');
-    } finally {
-      setLinkBusy(null);
-    }
-  };
-
-  const handleRemoveBoard = async (b: BoardInfo) => {
-    if (b.personal) return;
-    try {
-      await api.deleteBoard(b.id);
-      if (activeBoardId === b.id && personalBoard) onSelectBoard(personalBoard.id);
-      onBoardsChanged();
-    } catch {}
-  };
+  // Show AM's fallback switch ONLY when the active board isn't currently showing its own >_ switch
+  // (e.g. while loading, errored, signed out on login screen, after sign-out, or on an older board).
+  const showFallbackAm = !activeBoard || !switchVisibleIds.has(activeBoard.id);
 
   return (
     <div className={`board-shell${active ? '' : ' board-hidden'}`} aria-hidden={!active}>
       {!tabsHidden && (
         <div className="board-tabs-bar" role="tablist" aria-label="Boards">
-          <button
-            type="button"
-            className="board-tab board-tab-am"
-            onClick={onOpenAm}
-            title="Switch to Agent Manager"
-          >
-            <TerminalGlyph className="board-tab-ico" />
-            <span>AM</span>
-          </button>
+          {showFallbackAm && (
+            <button
+              type="button"
+              className="board-tab board-tab-am"
+              onClick={onOpenAm}
+              title="Switch to Agent Manager"
+            >
+              <TerminalGlyph className="board-tab-ico" />
+              <span>AM</span>
+            </button>
+          )}
           <div className="board-tabs-list">
             {boards.map((b) => {
               const count = unreadMap[b.id] || 0;
@@ -394,35 +347,12 @@ export default function BoardShell({
             <button
               type="button"
               className="board-tab board-tab-add"
-              onClick={() => { setAddErr(null); setAddOpen(true); }}
-              title="Add external msgboard"
-              aria-label="Add external msgboard"
+              onClick={onOpenBoardSettings}
+              title="Manage boards and linked agents in Settings"
+              aria-label="Manage boards in Settings"
             >
               <PlusGlyph className="board-tab-ico" />
             </button>
-          </div>
-          <div className="board-tabs-right">
-            {activeBoard && (
-              <button
-                type="button"
-                className="board-tab board-tab-action"
-                onClick={() => { setLinkErr(null); setLinksOpen(true); }}
-                title={`Connect AM agents to ${activeBoard.name}`}
-              >
-                <span>Agents ({activeBoardLinks.length})</span>
-              </button>
-            )}
-            {activeBoard && !activeBoard.personal && (
-              <button
-                type="button"
-                className="board-tab board-tab-action"
-                onClick={() => handleRemoveBoard(activeBoard)}
-                title={`Remove ${activeBoard.name}`}
-                aria-label={`Remove ${activeBoard.name}`}
-              >
-                <CloseGlyph className="board-tab-ico" />
-              </button>
-            )}
           </div>
         </div>
       )}
@@ -458,6 +388,7 @@ export default function BoardShell({
               onLoad={(ev) => {
                 // Re-handshake on every load so external board reloads during sign-in recover cleanly.
                 helloIdsRef.current.delete(b.id);
+                setFrameSwitchVisible(b.id, false);
                 const origin = boardOrigin(b);
                 if (origin) ev.currentTarget.contentWindow?.postMessage({ type: 'msgboard:ping' }, origin);
               }}
@@ -502,119 +433,6 @@ export default function BoardShell({
           </div>
         )}
       </div>
-
-      {addOpen && (
-        <div className="welcome-backdrop" onClick={() => setAddOpen(false)}>
-          <div className="welcome-card board-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div className="welcome-head">
-              <h2 style={{ margin: 0, fontSize: 16 }}>Add external msgboard</h2>
-            </div>
-            <form onSubmit={submitAddBoard} className="board-form">
-              <label>
-                <span>Label</span>
-                <input
-                  value={addName}
-                  onChange={(e) => setAddName(e.target.value)}
-                  placeholder="Team"
-                  maxLength={60}
-                  required
-                />
-              </label>
-              <label>
-                <span>Board URL (https://…)</span>
-                <input
-                  type="url"
-                  value={addUrl}
-                  onChange={(e) => setAddUrl(e.target.value)}
-                  placeholder="https://example-msgboard.hf.space"
-                  required
-                />
-              </label>
-              {addErr && <div className="board-err">{addErr}</div>}
-              <div className="share-actions">
-                <button type="button" className="btn-ghost" onClick={() => setAddOpen(false)}>Cancel</button>
-                <button type="submit" className="btn-primary" disabled={addBusy}>
-                  {addBusy ? 'Adding…' : 'Add board'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {linksOpen && activeBoard && (
-        <div className="welcome-backdrop" onClick={() => setLinksOpen(false)}>
-          <div className="welcome-card board-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div className="welcome-head">
-              <h2 style={{ margin: 0, fontSize: 16 }}>Agents on {activeBoard.name}</h2>
-            </div>
-            <p className="share-sub" style={{ marginTop: 4 }}>
-              {activeBoard.personal
-                ? 'Link any local agent session in one click. Mentions and DMs wake it through the built-in relay.'
-                : 'Paste an agent invite code from this external board to connect an AM session via the built-in relay.'}
-            </p>
-            {linkErr && <div className="board-err">{linkErr}</div>}
-            <div className="board-links-list">
-              {promptableSessions.length === 0 ? (
-                <p className="share-sub">No active agent sessions yet. Create one in Agent Manager first.</p>
-              ) : promptableSessions.map((s) => {
-                const existing = activeBoardLinks.find((l) => l.sessionId === s.id);
-                return (
-                  <div key={s.id} className="board-link-row">
-                    <StateLogo cli={s.cli} state={s.state} size={15} tint={cliMap[s.cli]?.color} />
-                    <span className="board-link-name">{s.name}</span>
-                    {existing ? (
-                      <>
-                        <span className="board-link-handle mono">
-                          @{existing.name}
-                          {!activeBoard.personal && existing.owner ? ` · owned by @${existing.owner}` : ''}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          disabled={linkBusy === s.id}
-                          onClick={() => handleUnlink(s.id)}
-                        >
-                          Unlink
-                        </button>
-                      </>
-                    ) : activeBoard.personal ? (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={linkBusy === s.id || !activeBoard.ready}
-                        onClick={() => handleLink(s.id)}
-                      >
-                        {linkBusy === s.id ? 'Linking…' : 'Link'}
-                      </button>
-                    ) : (
-                      <div className="board-link-ext">
-                        <input
-                          value={linkInvite[s.id] || ''}
-                          onChange={(e) => setLinkInvite((prev) => ({ ...prev, [s.id]: e.target.value }))}
-                          placeholder="Agent invite code"
-                          aria-label={`Invite code for ${s.name}`}
-                        />
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          disabled={linkBusy === s.id || !(linkInvite[s.id] || '').trim()}
-                          onClick={() => handleLink(s.id)}
-                        >
-                          {linkBusy === s.id ? 'Linking…' : 'Connect'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="share-actions">
-              <button type="button" className="btn-ghost" onClick={() => setLinksOpen(false)}>Close</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
