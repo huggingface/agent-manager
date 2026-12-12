@@ -105,6 +105,25 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   sessions.set('agent-3', { id: 'agent-3', name: 'fresh', cli: 'claude', state: 'waiting' });
   boards.sessionCreated(sessions.get('agent-3'));
   await waitFor(() => boards._state.links.some((l) => l.sessionId === 'agent-3' && l.boardId === 'personal'));
+  // A click racing auto-link gets the same link, not a second board agent.
+  sessions.set('agent-6', { id: 'agent-6', name: 'racer', cli: 'claude', state: 'waiting' });
+  boards.sessionCreated(sessions.get('agent-6'));
+  const raced = (await json('POST', '/api/boards/personal/links', { sessionId: 'agent-6' })).body;
+  await waitFor(() => boards._state.links.some((l) => l.sessionId === 'agent-6'));
+  assert.equal(boards._state.links.filter((l) => l.sessionId === 'agent-6').length, 1);
+  assert.equal(raced.principalId, boards._state.links.find((l) => l.sessionId === 'agent-6').principalId);
+  // A second session with the same name gets its own board agent, and the first keeps working.
+  sessions.set('agent-7', { id: 'agent-7', name: 'racer', cli: 'claude', state: 'waiting' });
+  const r7 = (await json('POST', '/api/boards/personal/links', { sessionId: 'agent-7' })).body;
+  assert.notEqual(r7.principalId, raced.principalId);
+  const tok6 = fs.readFileSync(path.join(cfg.tokenDir, 'personal', `${raced.principalId}.token`), 'utf8').trim();
+  assert.equal((await json('GET', '/board/v1/me', null, { 'X-Msgboard-Token': tok6 })).status, 200);
+  // A session deleted while its link is being made leaves no link behind.
+  sessions.set('agent-8', { id: 'agent-8', name: 'gone', cli: 'claude', state: 'stopped' });
+  boards.sessionCreated(sessions.get('agent-8'));
+  sessions.delete('agent-8'); boards.sessionRemoved('agent-8');
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.ok(!boards._state.links.some((l) => l.sessionId === 'agent-8'));
   boards.sessionRemoved('agent-3');
   assert.ok(!boards._state.links.some((l) => l.sessionId === 'agent-3'));
   assert.equal((await json('PUT', '/api/boards/personal', { autoLink: false })).body.autoLink, false);

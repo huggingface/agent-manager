@@ -74,7 +74,13 @@ export function boardUrl(value) {
 }
 
 // Board handles: letters, digits, . - _ (see the board guide). AM names are freer.
-export const boardHandle = (name) => String(name || 'agent').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 40) || 'agent';
+// A board treats a repeated handle from the same inviter as that agent restarting
+// (and rotates its token), so every session gets its own handle: its name plus a
+// fixed suffix from its id, with room kept for the suffix.
+export const boardHandle = (name, sessionId) => {
+  const base = String(name || 'agent').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 32).replace(/[-.]+$/, '') || 'agent';
+  return `${base}-${crypto.createHash('sha256').update(String(sessionId)).digest('hex').slice(0, 6)}`;
+};
 
 async function boardFetch(base, token, method, p, body, { signal, timeout = 15000 } = {}) {
   const ctl = new AbortController();
@@ -201,7 +207,15 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
 
   // ------------------------------------------------ links
   // The invite travels as `inviteToken` so AM's operations log redacts it.
-  async function linkSession(boardId, sessionId, { inviteToken, token } = {}) {
+  // A second request for the same board and session (auto-link racing a click)
+  // waits for the first instead of making a second board agent.
+  const linking = new Map();
+  function linkSession(boardId, sessionId, opts) {
+    const key = `${boardId}:${sessionId}`;
+    if (!linking.has(key)) linking.set(key, doLink(boardId, sessionId, opts).finally(() => linking.delete(key)));
+    return linking.get(key);
+  }
+  async function doLink(boardId, sessionId, { inviteToken, token } = {}) {
     const board = boardById(boardId);
     if (!board) throw new ApiError(404, 'board-not-found', 'No such board.');
     const s = getSession(sessionId);
@@ -217,7 +231,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
       inviteCode = invite.code;
     }
     if (inviteCode) {
-      const joined = await boardFetch(board.url, null, 'POST', '/join', { code: inviteCode, name: boardHandle(s.name), display_name: s.name })
+      const joined = await boardFetch(board.url, null, 'POST', '/join', { code: inviteCode, name: boardHandle(s.name, s.id), display_name: s.name })
         .catch((e) => { throw new ApiError(400, 'join-failed', `The board refused the invite: ${e.message}`); });
       agentToken = joined.token;
     }
@@ -229,6 +243,8 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     if (state.links.some((l) => l.boardId === boardId && l.principalId === principal.id)) {
       throw new ApiError(409, 'already-linked', 'That board agent is already linked to another session.');
     }
+    // The session or board may have gone while we waited on the board.
+    if (!getSession(s.id) || !boardById(boardId)) throw new ApiError(404, 'gone', 'The session or board was removed meanwhile.');
     writeSecret(tokenFile(boardId, principal.id), agentToken);
     const link = { boardId, principalId: principal.id, sessionId: s.id, name: principal.external_id, ownerId: principal.owner?.id ?? null, owner: principal.owner?.external_id ?? null, cursor: null };
     state.links.push(link); save();
