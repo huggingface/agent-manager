@@ -190,6 +190,7 @@ export default function BoardShell({
       type: 'am:host',
       agents: linkedIds,
       workingCount: b.personal ? workingCountRef.current : 0,
+      label: 'AM',
     }, origin);
   }, []);
 
