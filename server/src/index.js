@@ -16,7 +16,8 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import express from 'express';
 import { WebSocketServer } from 'ws';
-import { createRequestPolicy, requestAdmission, terminalUpgrade, REQUEST_HEADERS } from './request-admission.js';
+import { createRequestPolicy, requestAdmission, terminalUpgrade, REQUEST_HEADERS, admissionFailure } from './request-admission.js';
+import { boardsConfig, createBoards } from './boards.js';
 import { frameAncestors, frameAncestorOrigins } from './framing.js';
 import {
   PORT, BIND_HOST, INTERNAL_HOST, PUBLIC_DIR, DATA_DIR, WORKSPACES_DIR, SKILLS_DIR, STATE_DIR,
@@ -247,7 +248,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, async () => {
     if (shutdownStarted) return;
     shutdownStarted = true;
-    try { await stopAll(); } catch {}
+    try { await Promise.all([stopAll(), boards.stop()]); } catch {}
     process.exit(0);
   });
 }
@@ -258,6 +259,18 @@ process.on('uncaughtException', (e) => console.error('[uncaughtException]', e));
 const app = express();
 // Framing policy first: every response, refusals and errors included, says who may embed the app.
 app.use(frameAncestors(FRAME_ANCESTORS));
+// The personal msgboard, proxied before admission: see boards.js for why the
+// X-AM-Request marker is the one check skipped there.
+const boards = createBoards(boardsConfig(process.env, { dataDir: DATA_DIR, stateDir: STATE_DIR }), {
+  getSession: (id) => store.get(id),
+  promptable: (s) => promptable(s),
+  sessionState: (s) => deriveState(s, agentInfo().get(s.id)),
+  deliver: (...args) => deliver(...args),
+  isLocked: () => isLocked(),
+  admissionFailure, policy: requestPolicy,
+  admitClient: (revoke) => admitClient(revoke),
+});
+app.use('/board', (req, res) => boards.proxy(req, res));
 // Admission precedes body parsing, upload streaming and operations capture.
 app.use(requestAdmission(requestPolicy));
 const api = apiRoutes(app, createValidator({ cliExists: cliById, sessionExists: store.get, groupExists: groups.get }));
@@ -1335,6 +1348,8 @@ api.get('/api/agents/:id', async (req, res) => {
 
 // A peer's screen (plus scrollback) — watch progress without spending a turn on
 // either side. This is the cheap way to answer "how far has it got?".
+boards.routes(api);
+
 api.get('/api/agents/:id/tail', async (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
@@ -4511,6 +4526,7 @@ setTimeout(() => {
 }, 8000);
 
 server.listen(PORT, BIND_HOST, () => {
+  boards.start().catch((e) => console.error('[boards] start failed', e));
   console.log(`Agent Manager ${BIND_HOST}:${PORT}  engine=libghostty${ghosttyReady() ? '' : ' (UNAVAILABLE)'}  data=${DATA_DIR}`);
   console.log('⚠  No authentication: this app trusts whoever can reach it.');
   console.log('   Keep this Space PRIVATE — a public instance gives anyone a shell + your logged-in agents.');
