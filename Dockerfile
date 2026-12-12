@@ -173,6 +173,15 @@ RUN PW="$(node -p 'require("/tmp/web-package.json").devDependencies.playwright.r
       && ls /opt/pw-browsers \
       || echo "playwright chromium install failed"
 
+# The personal msgboard AM runs on 127.0.0.1 and serves at /board/ (server/src/boards.js).
+# Its own venv, so agents' Python environments can't break it. MSGBOARD_REF picks the version.
+ARG MSGBOARD_REF=fusion
+RUN uv venv /opt/msgboard --python /usr/bin/python3 \
+      && uv pip install --python /opt/msgboard/bin/python "msgboard @ git+https://github.com/huggingface/msgboard@${MSGBOARD_REF}" \
+      && chmod -R a+rX /opt/msgboard \
+      || echo "msgboard install failed: AM runs without the personal board"
+ENV AM_MSGBOARD_BIN=/opt/msgboard/bin/msgboard
+
 # Batteries-included default python: a dedicated venv first on PATH (system
 # python stays apt-owned/PEP-668 clean). One-off scripts get the data stack
 # without setup; real projects still build their own uv env on $AM_LOCAL.
