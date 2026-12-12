@@ -477,6 +477,7 @@ export default function BoardShell({
 
         {drawerOpen && activeBoard && (
           <BoardAgentDrawer
+            key={activeBoard.id}
             activeBoard={activeBoard}
             boards={boards}
             links={links}
