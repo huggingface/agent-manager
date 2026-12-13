@@ -38,7 +38,7 @@ function writeIfUnchanged(file, text, unchanged, { mode, defaultMode }) {
   try {
     fs.writeFileSync(tmp, text, { mode: mode ?? defaultMode, flag: 'wx' });
     // Creation applies the umask. Restore any masked bits of an existing mode.
-    if (mode !== undefined && (mode & process.umask()) !== 0) fs.chmodSync(tmp, mode);
+    if (mode !== undefined) fs.chmodSync(tmp, mode);
     if (!unchanged()) return false;
     fs.renameSync(tmp, file);
     tmp = null;
