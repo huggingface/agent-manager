@@ -7,15 +7,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import pty from 'node-pty';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-retention-'));
 const amLocal = path.join(root, 'am-local');
 const binDir = path.join(amLocal, 'bin');
 process.env.DATA_DIR = path.join(root, 'data');
+process.env.AM_WORKSPACES_DIR = path.join(process.env.DATA_DIR, 'workspaces');
 process.env.AM_LOCAL = amLocal;
 process.env.CLAUDE_CONFIG_DIR = path.join(root, 'local-claude');
 process.env.CLAUDE_DURABLE = path.join(process.env.DATA_DIR, 'state', 'claude');
-fs.mkdirSync(path.join(process.env.DATA_DIR, 'workspaces'), { recursive: true });
+fs.mkdirSync(process.env.AM_WORKSPACES_DIR, { recursive: true });
 fs.mkdirSync(binDir, { recursive: true });
 fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
 fs.mkdirSync(process.env.CLAUDE_DURABLE, { recursive: true });
@@ -24,6 +26,28 @@ const runner = await import('../src/runner.js');
 const { createTerminalHistoryCheckpoint, loadTerminalHistory } = await import('../src/history-store.js');
 
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+test('Claude panes trust their cwd before spawning on first launch and resume', (t) => {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
+  const session = {
+    id: 'trust-launch', name: 'Trust launch', cli: 'claude', path: 'trust-launch',
+    sessionUuid: '536ba362-de25-4a19-b27a-e770c525f128',
+  };
+  const workdir = path.join(process.env.AM_WORKSPACES_DIR, session.path);
+  const stopAtSpawn = new Error('stop at PTY spawn');
+  const spawn = t.mock.method(pty, 'spawn', (_shell, _args, { cwd }) => {
+    assert.equal(cwd, workdir);
+    const project = JSON.parse(fs.readFileSync(file, 'utf8')).projects[fs.realpathSync(cwd)];
+    assert.equal(project.hasTrustDialogAccepted, true);
+    throw stopAtSpawn;
+  });
+
+  fs.writeFileSync(file, '{}');
+  assert.throws(() => runner.ensureRunning(session), stopAtSpawn);
+  fs.writeFileSync(file, JSON.stringify({ projects: { [fs.realpathSync(workdir)]: { hasTrustDialogAccepted: false } } }));
+  assert.throws(() => runner.ensureRunning({ ...session, everStarted: true }), stopAtSpawn);
+  assert.equal(spawn.mock.callCount(), 2);
+});
 
 test('recoverClaudeTranscript restores a GC-deleted local transcript from CLAUDE_DURABLE before resume', () => {
   const uuid = '536ba362-de25-4a19-b27a-e770c525f128';

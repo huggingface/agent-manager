@@ -1,30 +1,11 @@
 // Pre-answering the dialogs a new agent session would otherwise stop at, and
 // keeping Claude Code from aging out restored transcripts.
 //
-// Everything here is measured against the installed CLIs rather than read off
-// their docs; docs/first-run-dialogs.md records the runs. Four facts shape the
-// design, and each one narrows what has to be written at runtime:
-//
-//   1. Claude Code 2.1.232 INHERITS folder trust from a parent. Trusting the
-//      workspaces root once therefore covers every session under it, so nothing
-//      has to be written when a session starts.
-//   2. Codex 0.149.0 does NOT inherit, and it reads trust from config.toml
-//      itself — a `-c` override does not reach the check. So its answer has to
-//      be written, but it is APPENDED: a few bytes at the end, never a rewrite
-//      of anybody else's, which is the difference that matters below.
-//   3. Antigravity (agy) does not inherit either, and keeps an exact-path list
-//      in a JSON settings file it also writes — so its answer is a checked
-//      rewrite, the narrowest one JSON allows (see trustAgyWorkspace).
-//   4. Codex's blocking "Update available!" screen is driven by its own
-//      `version.json` cache and is suppressed by that file's `dismissed_version`
-//      — the same field its "Skip until next version" option writes.
-//
-// Why that matters: an earlier version of this file read all of `.claude.json`,
-// changed one entry and renamed the result over the live file on every new
-// session. Rename prevents a torn file; it is not a lock. A review reproduced a
-// lost concurrent write deterministically, and the loss is silent because
-// nothing ends up malformed. The rule now is: never rewrite CLI-owned state on
-// the session path, and when boot has to write, write once and only if needed.
+// Claude's explicit project entry can override inherited folder trust. Claude
+// and Antigravity store trust in JSON, so replace the file only when trust
+// changes and the snapshot is still current. Codex allows an append to its
+// TOML config, and records update prompt dismissals in its version cache.
+// See docs/first-run-dialogs.md.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -49,53 +30,119 @@ function writeAtomic(file, text) {
   fs.renameSync(tmp, file);
 }
 
-/** Read JSON, or null when it is absent or not an object we understand. */
-function readObject(file) {
-  let raw;
+// The final check narrows the read/rename race with a CLI that does not lock
+// with us. A concurrent save can still land between the check and rename.
+function writeIfUnchanged(file, text, mode, unchanged) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let tmp = path.join(path.dirname(file), `.${path.basename(file)}.am-${process.pid}-${crypto.randomUUID()}`);
   try {
-    raw = fs.readFileSync(file, 'utf8');
-  } catch (e) {
-    if (e.code === 'ENOENT') return {};
-    throw e;
+    fs.writeFileSync(tmp, text, { mode, flag: 'wx' });
+    if (!unchanged()) return false;
+    fs.renameSync(tmp, file);
+    tmp = null;
+    return true;
+  } finally {
+    if (tmp) try { fs.unlinkSync(tmp); } catch { /* already gone */ }
   }
-  const parsed = JSON.parse(raw);
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
-  return parsed;
 }
 
-/**
- * Trust the workspaces ROOT for Claude, once.
- *
- * Claude inherits trust downwards, so this answers the folder question for
- * every session that will ever run under it — which is the whole reason this
- * can be a boot-time write rather than a per-session one. Called before the app
- * spawns anything, and it rewrites nothing when the root is already trusted, so
- * in practice it writes once in the life of a config.
- *
- * Returns 'already' | 'written' | 'skipped' so the caller can log honestly.
- */
-export function trustWorkspacesRoot(dir = WORKSPACES_DIR) {
+function readText(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Read JSON, using an empty object for a missing file. */
+function readObject(file) {
+  const parsed = JSON.parse(readText(file) ?? '{}');
+  return isObject(parsed) ? parsed : null;
+}
+
+function withinRoot(dir, root) {
+  const relative = path.relative(root, dir);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+// Claude retains project entries for deleted folders. Resolve the existing
+// prefix of those paths too, and reject a dangling symlink anywhere in it.
+function realProjectPath(dir) {
+  try {
+    return fs.realpathSync.native(dir);
+  } catch (e) {
+    const parent = path.dirname(dir);
+    if (e.code !== 'ENOENT' || parent === dir || fs.lstatSync(dir, { throwIfNoEntry: false })) throw e;
+    return path.join(realProjectPath(parent), path.basename(dir));
+  }
+}
+
+function isWorkspaceProject(dir, root, realRoot) {
+  if (!path.isAbsolute(dir) || (!withinRoot(dir, root) && !withinRoot(dir, realRoot))) return false;
+  try {
+    const resolved = realProjectPath(dir);
+    return resolved !== realRoot && withinRoot(resolved, realRoot);
+  } catch {
+    return false;
+  }
+}
+
+/** Returns 'already' | 'written' | 'skipped'. */
+function updateClaudeTrust(dir, root, includeProjects) {
+  if (typeof dir !== 'string' || typeof root !== 'string' || !path.isAbsolute(dir) || !path.isAbsolute(root)) return 'skipped';
   const file = claudeStateFile();
   try {
-    const cfg = readObject(file);
-    if (cfg === null) { console.warn(`[first-run] ${file} is not an object; leaving it alone`); return 'skipped'; }
-    if (cfg.projects !== undefined
-      && (typeof cfg.projects !== 'object' || cfg.projects === null || Array.isArray(cfg.projects))) {
-      console.warn(`[first-run] ${file} has a projects field that is not an object; leaving it alone`);
-      return 'skipped';
+    const realRoot = realProjectPath(root);
+    if (!withinRoot(dir, root) && !withinRoot(dir, realRoot)) return 'skipped';
+    const realDir = includeProjects ? realRoot : fs.realpathSync.native(dir);
+    if (!withinRoot(realDir, realRoot)) return 'skipped';
+
+    // Retry once on a concurrent save, applying trust to the latest config.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = readText(file);
+      const cfg = JSON.parse(before ?? '{}');
+      if (!isObject(cfg)) throw new Error(`${file} is not an object`);
+      if (cfg.projects !== undefined && !isObject(cfg.projects)) {
+        throw new Error(`${file} has a projects field that is not an object`);
+      }
+      const projects = cfg.projects ?? {};
+      const targets = includeProjects ? new Set([dir, realDir]) : new Set([realDir]);
+      if (includeProjects) {
+        for (const [key, project] of Object.entries(projects)) {
+          if (project?.hasTrustDialogAccepted !== true && isWorkspaceProject(key, root, realRoot)) targets.add(key);
+        }
+      }
+
+      let changed = false;
+      for (const key of targets) {
+        const project = projects[key];
+        if (project?.hasTrustDialogAccepted === true) continue;
+        projects[key] = { ...(isObject(project) ? project : {}), hasTrustDialogAccepted: true };
+        changed = true;
+      }
+      if (!changed) return 'already';
+      cfg.projects = projects;
+      const text = `${JSON.stringify(cfg, null, 2)}\n`;
+      if (writeIfUnchanged(file, text, 0o600, () => readText(file) === before)) return 'written';
     }
-    const projects = cfg.projects || {};
-    if (projects[dir] && projects[dir].hasTrustDialogAccepted === true) return 'already';
-    cfg.projects = {
-      ...projects,
-      [dir]: { ...(typeof projects[dir] === 'object' && projects[dir] ? projects[dir] : {}), hasTrustDialogAccepted: true },
-    };
-    writeAtomic(file, `${JSON.stringify(cfg, null, 2)}\n`);
-    return 'written';
+    throw new Error(`${file} kept changing during the update`);
   } catch (e) {
     console.warn(`[first-run] could not trust ${dir} for claude: ${e && e.message}`);
     return 'skipped';
   }
+}
+
+/** Trust the root and repair existing workspace entries before sessions start. */
+export function trustWorkspacesRoot(dir = WORKSPACES_DIR) {
+  return updateClaudeTrust(dir, dir, true);
+}
+
+/** Trust the exact, resolved working directory before Claude starts. */
+export function trustWorkspaceDir(dir, root = WORKSPACES_DIR) {
+  return updateClaudeTrust(dir, root, false);
 }
 
 // Claude Code's built-in default `cleanupPeriodDays` is 30: at startup it
@@ -291,7 +338,6 @@ export function trustAgyWorkspace(dir) {
   const same = (a, b) => (a === null || b === null)
     ? a === b
     : a.text === b.text && a.size === b.size && a.mtimeMs === b.mtimeMs;
-  let tmp = null;
   try {
     const before = snapshot();
     let cfg = {};
@@ -316,20 +362,13 @@ export function trustAgyWorkspace(dir) {
     const newline = before === null || before.text.endsWith('\n') ? '\n' : '';
     const text = `${JSON.stringify(cfg, null, 2)}${newline}`;
 
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    tmp = path.join(path.dirname(file), `.${path.basename(file)}.am-${process.pid}-${crypto.randomUUID()}`);
-    fs.writeFileSync(tmp, text, { mode: before ? before.mode : 0o644, flag: 'wx' });
-    if (!same(before, snapshot())) {
+    if (!writeIfUnchanged(file, text, before ? before.mode : 0o644, () => same(before, snapshot()))) {
       console.warn(`[first-run] ${file} changed while trusting ${dir}; leaving agy's write standing (it may ask once)`);
       return false;
     }
-    fs.renameSync(tmp, file);
-    tmp = null;
     return true;
   } catch (e) {
     console.warn(`[first-run] could not trust ${dir} for agy: ${e && e.message}`);
     return false;
-  } finally {
-    if (tmp) try { fs.unlinkSync(tmp); } catch { /* already gone */ }
   }
 }
