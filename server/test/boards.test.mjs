@@ -90,6 +90,22 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${busy.id}`));
   assert.ok(failedOnce.has(`board:personal:${busy.id}`));
 
+  // Joining set the CLI's pattern. Adding a brief and a channel to an existing link:
+  // the agent joins a public channel (not a DM), and the brief rides on the next message only.
+  const tok1 = fs.readFileSync(path.join(cfg.tokenDir, 'personal', `${link.principalId}.token`), 'utf8').trim();
+  assert.equal(typeof (await json('GET', '/board/v1/me', null, { 'X-Msgboard-Token': tok1 })).body.pattern, 'number');
+  const ch = (await B('POST', '/channels', { name: 'plans' }, owner)).body;
+  const extra = (await json('POST', '/api/boards/personal/links', { sessionId: 'agent-1', channelId: ch.id, brief: '  watch the plans  ' })).body;
+  assert.equal(extra.channelJoined, true);
+  assert.equal((await json('POST', '/api/boards/personal/links', { sessionId: 'agent-1', channelId: dm.id })).body.channelJoined, false);
+  assert.equal((await json('POST', '/api/boards/personal/links', { sessionId: 'agent-1', channelId: 1.5 })).status, 400);
+  const m1 = (await B('POST', `/channels/${dm.id}/messages`, { body: 'first' }, owner)).body;
+  const m2 = (await B('POST', `/channels/${dm.id}/messages`, { body: 'second' }, owner)).body;
+  const d1 = await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${m1.id}`));
+  const d2 = await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${m2.id}`));
+  assert.match(d1.text, /^Brief from your AM operator: watch the plans\n\[board message/);
+  assert.ok(!d2.text.includes('Brief'));
+
   // Someone else may not wake a stopped agent.
   const invite = (await B('POST', '/invites', { kind: 'human', role: 'member' }, owner)).body;
   const guest = (await json('POST', '/board/v1/join', { code: invite.code, name: 'guest' }, { Origin: A })).body.token;
