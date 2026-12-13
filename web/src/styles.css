@@ -908,6 +908,19 @@ body {
 /* first-run welcome card */
 .welcome-backdrop { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 20px; background: color-mix(in srgb, #000 55%, transparent); backdrop-filter: blur(3px); animation: rise-in 0.16s ease-out; }
 .welcome-card { width: 100%; max-width: 560px; max-height: 88vh; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-xl); padding: 22px; box-shadow: 0 24px 60px rgb(0 0 0 / 0.35); }
+.am-create-modal { max-width: 500px; gap: 14px; padding: 18px 20px 20px; }
+.am-create-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.am-create-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.am-create-body { display: flex; flex-direction: column; gap: 10px; }
+.am-create-body .widget { background: transparent; border: 0; padding: 0; gap: 10px; }
+.am-create-body .widget.quick.image-drop { padding: 8px; border: 1px dashed var(--accent); border-radius: var(--r-md); }
+.am-create-body .quick-clis { gap: 6px; }
+.am-create-body .quick-cli { height: 34px; }
+.am-create-body .quick-prompt { min-height: 54px; }
+.am-create-body .launch-pick select { flex: 1 1 0; min-width: 0; width: auto; }
+.am-create-body .launch-pick select[aria-label="Model"] { flex-grow: 2; }
+.am-create-body .quick-prompt:disabled, .am-create-body .quick-name:disabled { background: var(--panel-2); }
+.am-create-body .quick-prompt:disabled::placeholder { font-style: italic; }
 
 /* how-it-connects diagram (hidden on narrow screens where labels get too small) */
 .welcome-diagram { width: 100%; margin: 2px 0; }

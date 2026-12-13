@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import type { Cli, LaunchChoice, MoveTarget, Group, Session, Tree } from '../types';
 import { creatable, isPassive, isRemote } from '../types';
@@ -317,6 +318,14 @@ export default function Sidebar({
   };
   const closePanel = () => finishPanel(false);
   const completePanel = () => finishPanel(true);
+  useEffect(() => {
+    if (panel === 'none') return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !quickSending) closePanel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [panel, quickSending]);
   const openCreate = (target: string | null = null) => {
     setCreateTarget(target);
     setPanel('create');
@@ -821,179 +830,194 @@ export default function Sidebar({
       </div>
       {previewBar}
 
-      {panel === 'quick' && (
-        <div className="controls">
-          <div
-            className={`widget quick${quickDrop ? ' image-drop' : ''}`}
-            onDragEnter={(event) => {
-              if (!quickSending && quickMode === 'agent' && quickCli && !isRemote(quickCli) && transferMayContainFile(event.dataTransfer)) {
-                event.preventDefault(); setQuickDrop(true);
-              }
-            }}
-            onDragOver={(event) => {
-              if (!quickSending && quickMode === 'agent' && quickCli && !isRemote(quickCli) && transferMayContainFile(event.dataTransfer)) {
-                event.preventDefault(); event.dataTransfer.dropEffect = 'copy';
-              }
-            }}
-            onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setQuickDrop(false); }}
-            onDrop={(event) => {
-              if (quickSending || quickMode !== 'agent' || !quickCli || isRemote(quickCli) || !transferMayContainFile(event.dataTransfer)) return;
-              event.preventDefault(); event.stopPropagation(); setQuickDrop(false);
-              addQuickImages(filesFromTransfer(event.dataTransfer));
-            }}
-          >
-            <div className="quick-clis">
-              {quickRowOne.map(quickCliButton)}
+      {panel === 'quick' && createPortal(
+        <div
+          className="welcome-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={quickMode === 'group' ? 'New group' : 'New agent'}
+          onClick={(e) => { if (e.target === e.currentTarget && !quickSending) closePanel(); }}
+        >
+          <div className="welcome-card am-create-modal">
+            <div className="am-create-head">
+              <h2>{quickMode === 'group' ? 'New group' : 'New agent'}</h2>
+              <button className="icon-btn" onClick={closePanel} disabled={quickSending} aria-label="Close" title="Close"><CloseGlyph /></button>
             </div>
-            <div className="quick-clis quick-clis-2">
-              {quickWrapped.map(quickCliButton)}
-              {quickWrapped.length > 0 && <span className="quick-gap" aria-hidden="true" />}
-              <button
-                className={`quick-cli quick-grp${quickMode === 'group' ? ' on' : ''}`}
-                title="Group — several agents created together, sharing a folder"
-                disabled={quickSending || quickImages.length > 0}
-                onClick={() => { resetQuickTarget(); setQuickMode('group'); }}
+            <div className="am-create-body">
+              <div
+                className={`widget quick${quickDrop ? ' image-drop' : ''}`}
+                onDragEnter={(event) => {
+                  if (!quickSending && quickMode === 'agent' && quickCli && !isRemote(quickCli) && transferMayContainFile(event.dataTransfer)) {
+                    event.preventDefault(); setQuickDrop(true);
+                  }
+                }}
+                onDragOver={(event) => {
+                  if (!quickSending && quickMode === 'agent' && quickCli && !isRemote(quickCli) && transferMayContainFile(event.dataTransfer)) {
+                    event.preventDefault(); event.dataTransfer.dropEffect = 'copy';
+                  }
+                }}
+                onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setQuickDrop(false); }}
+                onDrop={(event) => {
+                  if (quickSending || quickMode !== 'agent' || !quickCli || isRemote(quickCli) || !transferMayContainFile(event.dataTransfer)) return;
+                  event.preventDefault(); event.stopPropagation(); setQuickDrop(false);
+                  addQuickImages(filesFromTransfer(event.dataTransfer));
+                }}
               >
-                <span className="grp-mini">
-                  <Logo cli="claude" size={8} />
-                  <Logo cli="codex" size={8} />
-                  <Logo cli="hermes" size={8} />
-                  <Logo cli="openclaw" size={8} />
-                </span>
-              </button>
-              {remoteCli && (
-                <button
-                  className={`quick-cli${quickMode === 'agent' && quickCli === 'remote' ? ' on' : ''}`}
-                  title={cliTitle(remoteCli)}
-                  disabled={quickSending || quickImages.length > 0}
-                  style={quickMode === 'agent' && quickCli === 'remote' ? { borderColor: remoteCli.color } : undefined}
-                  onClick={() => {
-                    resetQuickTarget(); setQuickMode('agent'); setQuickCli('remote'); setQuickError(null);
-                  }}
-                ><Logo cli="remote" size={14} /></button>
-              )}
-              {[shellCli, filesCli].filter(Boolean).map((c) => (
-                <button
-                  key={c!.id}
-                  className={`quick-cli${quickMode === 'agent' && quickCli === c!.id ? ' on' : ''}${c!.available ? '' : ' off'}`}
-                  title={cliTitle(c!)}
-                  disabled={!c!.available || quickSending || quickImages.length > 0}
-                  style={quickMode === 'agent' && quickCli === c!.id ? { borderColor: c!.color } : undefined}
-                  onClick={() => { setQuickMode('agent'); if (quickCli !== c!.id) resetQuickTarget(); setQuickCli(c!.id); }}
-                ><Logo cli={c!.id} size={14} /></button>
-              ))}
-            </div>
+                <div className="quick-clis">
+                  {quickRowOne.map(quickCliButton)}
+                </div>
+                <div className="quick-clis quick-clis-2">
+                  {quickWrapped.map(quickCliButton)}
+                  {quickWrapped.length > 0 && <span className="quick-gap" aria-hidden="true" />}
+                  <button
+                    className={`quick-cli quick-grp${quickMode === 'group' ? ' on' : ''}`}
+                    title="Group — several agents created together, sharing a folder"
+                    disabled={quickSending || quickImages.length > 0}
+                    onClick={() => { resetQuickTarget(); setQuickMode('group'); }}
+                  >
+                    <span className="grp-mini">
+                      <Logo cli="claude" size={8} />
+                      <Logo cli="codex" size={8} />
+                      <Logo cli="hermes" size={8} />
+                      <Logo cli="openclaw" size={8} />
+                    </span>
+                  </button>
+                  {remoteCli && (
+                    <button
+                      className={`quick-cli${quickMode === 'agent' && quickCli === 'remote' ? ' on' : ''}`}
+                      title={cliTitle(remoteCli)}
+                      disabled={quickSending || quickImages.length > 0}
+                      style={quickMode === 'agent' && quickCli === 'remote' ? { borderColor: remoteCli.color } : undefined}
+                      onClick={() => {
+                        resetQuickTarget(); setQuickMode('agent'); setQuickCli('remote'); setQuickError(null);
+                      }}
+                    ><Logo cli="remote" size={14} /></button>
+                  )}
+                  {[shellCli, filesCli].filter(Boolean).map((c) => (
+                    <button
+                      key={c!.id}
+                      className={`quick-cli${quickMode === 'agent' && quickCli === c!.id ? ' on' : ''}${c!.available ? '' : ' off'}`}
+                      title={cliTitle(c!)}
+                      disabled={!c!.available || quickSending || quickImages.length > 0}
+                      style={quickMode === 'agent' && quickCli === c!.id ? { borderColor: c!.color } : undefined}
+                      onClick={() => { setQuickMode('agent'); if (quickCli !== c!.id) resetQuickTarget(); setQuickCli(c!.id); }}
+                    ><Logo cli={c!.id} size={14} /></button>
+                  ))}
+                </div>
 
-            {quickMode === 'agent' ? (
-              <>
-                {quickError && <div className="open-trace-err" role="alert">{quickError}</div>}
-                {quickError && quickSessionId && (
-                  <div className="quick-recovery mono">
-                    The agent was created. Retry will reuse it; delete it from the agent row if you want to start over.
-                  </div>
-                )}
-                {!quickError && quickSessionId && quickImages.length > 0 && (
-                  <div className="quick-recovery mono">
-                    {quickImages.every((image) => !!image.attachment)
-                      ? 'Files are uploaded to this stopped agent; launch will reuse them.'
-                      : quickImages.some((image) => image.status === 'error')
-                        ? 'A file needs attention before this stopped agent can launch.'
-                        : 'Files are uploading to this stopped agent now; launch waits until they are ready.'}
-                  </div>
-                )}
-                <input
-                  className="quick-name"
-                  placeholder={nameHint || 'Name'}
-                  title={nameHint ? `Leave it as it is and the agent is named ${nameHint}` : undefined}
-                  value={quickName}
-                  disabled={quickSending || quickImages.length > 0}
-                  onChange={(e) => { resetQuickTarget(); setQuickName(e.target.value); }}
-                  onKeyDown={(e) => { if (e.key === 'Enter') submitQuick(); if (e.key === 'Escape') closePanel(); }}
-                />
-                <FolderPicker
-                  disabled={quickSending || quickImages.length > 0 || rule.folder !== 'ok'}
-                  placeholder={rule.folder !== 'ok' ? rule.folder : undefined}
-                  value={quickLoc}
-                  onChange={(value) => { resetQuickTarget(); setQuickLoc(value); }}
-                />
-                {/* Like the name and folder: a change starts a fresh target, so a
-                    session prepared for attachments is not reused with the old choice. */}
-                <LaunchField
-                  cli={quickCli ? clis.find((c) => c.id === quickCli) : undefined}
-                  value={quickLaunch}
-                  onChange={(next) => { resetQuickTarget(); setQuickLaunch(next); }}
-                  disabled={quickSending}
-                />
-                <textarea
-                  autoFocus
-                  rows={1}
-                  className="quick-prompt"
-                  placeholder={rule.prompt
-                    || rule.promptLabel
-                    || (quickCli ? `prompt for ${clis.find((c) => c.id === quickCli)?.label ?? quickCli}…` : 'prompt…')}
-                  title={rule.prompt || undefined}
-                  value={rule.prompt ? '' : quickPrompt}
-                  disabled={quickSending || !!rule.prompt}
-                  onPaste={(event) => {
-                    if (quickSending || !quickCli || rule.attach) return;
-                    const files = filesFromTransfer(event.clipboardData);
-                    if (!files.length) return;
-                    event.preventDefault(); addQuickImages(files);
-                  }}
-                  onChange={(e) => { setQuickPrompt(e.target.value); e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`; }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitQuick(); }
-                    if (e.key === 'Escape') closePanel();
-                  }}
-                />
-                <Attachments
-                  attachments={quickImages}
-                  disabled={quickSending || !quickCli || !!rule.attach}
-                  showPicker={false}
-                  onFiles={addQuickImages}
-                  onRemove={removeQuickImage}
-                  onRetry={retryQuickImage}
-                />
-                <div className="widget-actions">
-                  <button className="btn-primary" onClick={submitQuick} disabled={quickSending || quickFilesBlocked}>{quickSending ? 'Starting…' : `Create${quickPrompt.trim() || quickImages.length ? ' & send' : ''}`}</button>
-                  <button className="btn-ghost" onClick={closePanel} disabled={quickSending}>Cancel</button>
-                </div>
-              </>
-            ) : (
-              <>
-                <input autoFocus className="quick-name" placeholder="Group name" value={groupName}
-                  onChange={(e) => setGroupName(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') submitGroup(); if (e.key === 'Escape') closePanel(); }} />
-                <FolderPicker value={groupLoc} onChange={setGroupLoc} />
-                <div className="cart">
-                  {/* every agent harness is offered; uninstalled ones are inert */}
-                  {/* Shell and Files stay on offer — a group may legitimately want
-                      one. Trace does not: a trace pane with no source shows nothing,
-                      so it's only ever created from a session's Trace button. */}
-                  {creatable(clis).filter((c) => (c.available || (c.id !== 'shell' && c.id !== 'files')) && c.id !== 'trace').map((c) => {
-                    const n = cart[c.id] || 0;
-                    return (
-                      <div key={c.id} className={`cart-row${n > 0 ? ' has' : ''}${c.available ? '' : ' off'}`} title={c.available ? c.label : `${c.label} (not installed)`}>
-                        <div className="stepper">
-                          <button onClick={() => bump(c.id, -1)} disabled={n === 0} aria-label="Fewer">−</button>
-                          <span className="stepper-n">{n}</span>
-                          <button onClick={() => bump(c.id, 1)} disabled={!c.available} aria-label="More">+</button>
-                        </div>
-                        <Logo cli={c.id} size={13} />
-                        <span className="cart-name">{c.label}</span>
+                {quickMode === 'agent' ? (
+                  <>
+                    {quickError && <div className="open-trace-err" role="alert">{quickError}</div>}
+                    {quickError && quickSessionId && (
+                      <div className="quick-recovery mono">
+                        The agent was created. Retry will reuse it; delete it from the agent row if you want to start over.
                       </div>
-                    );
-                  })}
-                </div>
-                <div className="widget-actions">
-                  <button className="btn-primary" onClick={submitGroup} disabled={quickSending}>{quickSending ? 'Creating…' : 'Create group'}</button>
-                  <button className="btn-ghost" onClick={() => { setCart({}); closePanel(); }} disabled={quickSending}>Cancel</button>
-                </div>
-                {quickError && <div className="open-trace-err" role="alert">{quickError}</div>}
-              </>
-            )}
+                    )}
+                    {!quickError && quickSessionId && quickImages.length > 0 && (
+                      <div className="quick-recovery mono">
+                        {quickImages.every((image) => !!image.attachment)
+                          ? 'Files are uploaded to this stopped agent; launch will reuse them.'
+                          : quickImages.some((image) => image.status === 'error')
+                            ? 'A file needs attention before this stopped agent can launch.'
+                            : 'Files are uploading to this stopped agent now; launch waits until they are ready.'}
+                      </div>
+                    )}
+                    <input
+                      className="quick-name"
+                      placeholder={nameHint || 'Name'}
+                      title={nameHint ? `Leave it as it is and the agent is named ${nameHint}` : undefined}
+                      value={quickName}
+                      disabled={quickSending || quickImages.length > 0}
+                      onChange={(e) => { resetQuickTarget(); setQuickName(e.target.value); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') submitQuick(); if (e.key === 'Escape') closePanel(); }}
+                    />
+                    <FolderPicker
+                      disabled={quickSending || quickImages.length > 0 || rule.folder !== 'ok'}
+                      placeholder={rule.folder !== 'ok' ? rule.folder : undefined}
+                      value={quickLoc}
+                      onChange={(value) => { resetQuickTarget(); setQuickLoc(value); }}
+                    />
+                    {/* Like the name and folder: a change starts a fresh target, so a
+                        session prepared for attachments is not reused with the old choice. */}
+                    <LaunchField
+                      cli={quickCli ? clis.find((c) => c.id === quickCli) : undefined}
+                      value={quickLaunch}
+                      onChange={(next) => { resetQuickTarget(); setQuickLaunch(next); }}
+                      disabled={quickSending}
+                    />
+                    <textarea
+                      autoFocus
+                      rows={2}
+                      className="quick-prompt"
+                      placeholder={rule.prompt
+                        || rule.promptLabel
+                        || (quickCli ? `prompt for ${clis.find((c) => c.id === quickCli)?.label ?? quickCli}…` : 'prompt…')}
+                      title={rule.prompt || undefined}
+                      value={rule.prompt ? '' : quickPrompt}
+                      disabled={quickSending || !!rule.prompt}
+                      onPaste={(event) => {
+                        if (quickSending || !quickCli || rule.attach) return;
+                        const files = filesFromTransfer(event.clipboardData);
+                        if (!files.length) return;
+                        event.preventDefault(); addQuickImages(files);
+                      }}
+                      onChange={(e) => { setQuickPrompt(e.target.value); e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`; }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitQuick(); }
+                        if (e.key === 'Escape') closePanel();
+                      }}
+                    />
+                    <Attachments
+                      attachments={quickImages}
+                      disabled={quickSending || !quickCli || !!rule.attach}
+                      showPicker={false}
+                      onFiles={addQuickImages}
+                      onRemove={removeQuickImage}
+                      onRetry={retryQuickImage}
+                    />
+                    <div className="widget-actions">
+                      <button className="btn-primary" onClick={submitQuick} disabled={quickSending || quickFilesBlocked}>{quickSending ? 'Starting…' : `Create${quickPrompt.trim() || quickImages.length ? ' & send' : ''}`}</button>
+                      <button className="btn-ghost" onClick={closePanel} disabled={quickSending}>Cancel</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <input autoFocus className="quick-name" placeholder="Group name" value={groupName}
+                      onChange={(e) => setGroupName(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') submitGroup(); if (e.key === 'Escape') closePanel(); }} />
+                    <FolderPicker value={groupLoc} onChange={setGroupLoc} />
+                    <div className="cart">
+                      {/* every agent harness is offered; uninstalled ones are inert */}
+                      {/* Shell and Files stay on offer — a group may legitimately want
+                          one. Trace does not: a trace pane with no source shows nothing,
+                          so it's only ever created from a session's Trace button. */}
+                      {creatable(clis).filter((c) => (c.available || (c.id !== 'shell' && c.id !== 'files')) && c.id !== 'trace').map((c) => {
+                        const n = cart[c.id] || 0;
+                        return (
+                          <div key={c.id} className={`cart-row${n > 0 ? ' has' : ''}${c.available ? '' : ' off'}`} title={c.available ? c.label : `${c.label} (not installed)`}>
+                            <div className="stepper">
+                              <button onClick={() => bump(c.id, -1)} disabled={n === 0} aria-label="Fewer">−</button>
+                              <span className="stepper-n">{n}</span>
+                              <button onClick={() => bump(c.id, 1)} disabled={!c.available} aria-label="More">+</button>
+                            </div>
+                            <Logo cli={c.id} size={13} />
+                            <span className="cart-name">{c.label}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="widget-actions">
+                      <button className="btn-primary" onClick={submitGroup} disabled={quickSending}>{quickSending ? 'Creating…' : 'Create group'}</button>
+                      <button className="btn-ghost" onClick={() => { setCart({}); closePanel(); }} disabled={quickSending}>Cancel</button>
+                    </div>
+                    {quickError && <div className="open-trace-err" role="alert">{quickError}</div>}
+                  </>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* contextual creation into a specific group (a group row's + button) */}
@@ -1004,18 +1028,32 @@ export default function Sidebar({
             ? (tg.path || '.')
             : (tg.sessionIds.map((id) => sessById[id]).find((s) => s && !isPassive(s.cli) && s.path)?.path || defaultPath))
           : defaultPath;
-        return (
-          <div className="controls">
-            {tg && <div className="create-hint mono">into {tg.name}</div>}
-            <NewSession
-              key={createTarget || 'loose'}
-              clis={clis}
-              sessions={tree.sessions}
-              defaultPath={targetPath}
-              onCreate={(n, c, p, l) => { onNewSession(n, c, p, createTarget ?? undefined, l); closePanel(); }}
-              onCancel={closePanel}
-            />
-          </div>
+        return createPortal(
+          <div
+            className="welcome-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={tg ? `New agent in ${tg.name}` : 'New agent'}
+            onClick={(e) => { if (e.target === e.currentTarget) closePanel(); }}
+          >
+            <div className="welcome-card am-create-modal">
+              <div className="am-create-head">
+                <h2>{tg ? `New agent in ${tg.name}` : 'New agent'}</h2>
+                <button className="icon-btn" onClick={closePanel} aria-label="Close" title="Close"><CloseGlyph /></button>
+              </div>
+              <div className="am-create-body">
+                <NewSession
+                  key={createTarget || 'loose'}
+                  clis={clis}
+                  sessions={tree.sessions}
+                  defaultPath={targetPath}
+                  onCreate={(n, c, p, l) => { onNewSession(n, c, p, createTarget ?? undefined, l); closePanel(); }}
+                  onCancel={closePanel}
+                />
+              </div>
+            </div>
+          </div>,
+          document.body,
         );
       })()}
 
