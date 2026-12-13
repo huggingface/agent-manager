@@ -5,8 +5,8 @@ task it was launched with. Nobody is watching a pane the manager or another
 agent just opened, and a freshly booted CLI reports `idle`, so a coordinator
 polling the session saw "finished" while the work had not started.
 
-Everything below was measured by launching the installed CLIs — Claude Code
-2.1.232, Codex 0.149.0 — against copied credentials in brand-new folders.
+The dialog checks used Claude Code 2.1.232 and Codex 0.149.0. The Git workspace
+trust and config lock behavior below was measured on Claude Code 2.1.341.
 
 ## What a new session hits
 
@@ -19,16 +19,14 @@ Everything below was measured by launching the installed CLIs — Claude Code
 
 ### Trust inheritance differs per CLI — do not generalise
 
-- **Claude Code 2.1.232 inherits.** With only `<root>` marked
-  `hasTrustDialogAccepted: true`, a brand-new `<root>/child` ran its launch task
-  with no dialog. That is why its answer can be one boot-time entry on the
-  workspaces root instead of a write per session.
+- **Claude Code 2.1.341 inherits trust in plain folders.** A `false` entry for a
+  plain child leaves the ancestor's trust in effect. In a Git repository,
+  Claude records and checks trust at the Git root. A linked worktree uses the
+  main checkout's root, which can be outside `WORKSPACES_DIR`. A `false` entry
+  there can trigger the dialog even for a new workspace. A `true` entry for the
+  exact, resolved working directory takes precedence.
 - **Codex 0.149.0 does not.** The same shape — parent trusted, child new —
   showed the trust dialog. Codex needs the exact path.
-
-An earlier version of this document said neither inherits. That was wrong, and
-it was wrong in the expensive direction: it justified writing CLI state on every
-session start when Claude needed no runtime write at all.
 
 ### The Codex update screen is real, and an earlier version of this document ruled it out
 
@@ -65,43 +63,45 @@ So the answer has to be that the question was already answered.
 
 ## The fix, and why each part is where it is
 
-Two rules, both learned from a review that reproduced a silent data loss in the
-first attempt: **never rewrite CLI-owned state on the session path**, and when
-boot has to write, write once and only when the answer is missing.
+Every Claude launch checks the exact working directory and writes `.claude.json`
+when that entry needs trust. This replaces boot-only writes because a worktree's
+main checkout can be outside the scope of the boot repair.
 
 | what | where | why there |
 |---|---|---|
-| Claude folder trust | **boot**, one entry on the workspaces root | it inherits, so this covers every session; boot runs before the app spawns anything |
+| Claude folder trust | **boot** and **per launch** | boot trusts the root and repairs restored entries within it. Every launch checks trust for its exact, resolved working directory |
 | Claude bypass warning | **boot**, `settings.json` | that file is already written by the app's hooks installer, so it is not CLI-owned state |
 | Codex folder trust | **per launch**, appended to `config.toml` | Codex neither inherits nor honours a `-c` override for trust, so the answer must be in the file — but it is **appended**, never rewritten, and an existing entry is found by parsing the TOML rather than matching text |
-| a session whose path escapes the root | **refused at launch** | `path` is only checked lexically when recorded, so a symlink under a workspace can point out of the tree. Claude applies inherited trust to the RESOLVED directory, so an escaping link lands outside the one trusted root and stops on the dialog. Refusing keeps the boundary the recorded path already implies |
+| a session whose path escapes the root | **refused at launch** | a symlink can pass the lexical check when recorded. Resolve the session directory and enforce the workspace boundary before trusting it or spawning a PTY |
 | Codex update prompt | **per launch**, `dismissed_version` | the cache is refreshed in the background hours after boot, so once at boot is not enough |
 
-### Why append instead of rewrite
+### Appends and checked rewrites
 
-The first attempt read all of `.claude.json`, changed one entry, and renamed the
-result over the live file on every new session. A rename prevents a *torn* file;
-it is not a lock. A review reproduced the loss deterministically — a concurrent
-CLI write vanished, and because nothing ends up malformed, nothing downstream
-ever notices.
+An append preserves the current contents of `config.toml`. A later Codex rewrite
+can still discard the new entry, in which case the dialog may appear again.
 
-An append cannot do that: it never writes another process's bytes. The worst
-case is that our own few bytes are lost if Codex rewrites the file at the same
-instant, and the only consequence is the dialog appearing once more.
+Agent Manager and Claude Code use the same `.claude.json.lock` directory. Agent
+Manager holds it from the config read through the atomic rename at boot and
+launch, and releases it even on error. It waits up to 250 ms for a busy lock,
+can reclaim an empty lock older than 10 seconds, and skips the update when the
+lock stays busy.
 
-**One place still rewrites a whole file, and it is stated rather than hidden.**
-Setting a field in `version.json` means writing the JSON object back, and that
-write can lose a refresh Codex performs in the same instant — measured, not
-theoretical: with a review's repro the interceptor fires, our rename lands after
-it, and the newer `latest_version` is gone. A compare-and-set after the rename
-does not help, because by then the file holds our own snapshot.
+Claude Code 2.1.341 can fall back to an unlocked save after about 1.5 seconds.
+Agent Manager rechecks the live text before renaming and retries once from fresh
+contents if it changed. A second change skips the update. An unlocked save can
+still race the rename if its change lands after the final check or its own
+snapshot predates Agent Manager's replacement.
+
+Codex's update dismissal rewrites `version.json`, a separate JSON cache. In
+the concurrent-refresh test, the dismissal rename lands after the refresh and
+the newer `latest_version` can be lost. A check after the rename sees the
+snapshot Agent Manager just wrote.
 
 That is accepted here because of what the file is: a cache Codex rewrites on its
 own schedule. Losing one refresh means the operator learns about an update at the
 next background check rather than this one, and the modal may appear once. The
 guarantee the code and its test actually make is the narrow one — the file ends
-up self-consistent, so the blocking modal cannot open. `.claude.json` holds state
-the operator cannot reconstruct, which is why nothing rewrites that one.
+up self-consistent, so the blocking modal cannot open.
 
 `codexTrustedPaths()` decodes every `[projects.KEY]` header — basic strings,
 literal strings (`[projects.'/path']`), and bare keys — because appending a
@@ -127,7 +127,8 @@ allowed to do: `permissions.defaultMode` and Codex's `approval_policy` /
 ## Durability
 
 Both config trees are already carried by `scripts/agent-state.sh`:
-`CLAUDE_CONFIG_DIR` ⇄ `$DATA_DIR/state/claude` (restored whole) and `CODEX_HOME`
-⇄ `$DATA_DIR/state/codex` (restored whole except databases and caches). The live
-copies are on local disk and are wiped every deploy; they are there because the
-bridge restores them at boot. Nothing new had to be made durable.
+`CLAUDE_CONFIG_DIR` ⇄ `$DATA_DIR/state/claude` and `CODEX_HOME`
+⇄ `$DATA_DIR/state/codex`. The bridge restores the live `.claude.json` before
+Agent Manager repairs workspace trust. Only the newest
+`AGENT_STATE_KEEP_CLAUDE_BACKUPS` `.claude.json.backup.*` files (five by default)
+are restored into `backups/`.

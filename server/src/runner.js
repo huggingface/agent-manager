@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import pty from 'node-pty';
-import { dismissCodexUpdatePrompt, trustAgyWorkspace, trustCodexWorkspace } from './first-run.js';
+import { dismissCodexUpdatePrompt, trustAgyWorkspace, trustCodexWorkspace, trustWorkspaceDir } from './first-run.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { remoteState, setPaused } from './remote.js';
@@ -2202,11 +2202,8 @@ export function ensureRunning(session, cols = 120, rows = 34) {
   fs.mkdirSync(workdir, { recursive: true });
   // A session runs inside the workspaces root, and `path` is only checked
   // lexically when it is recorded — so a symlink under a workspace can point
-  // out of the tree, and an agent can make one. Resolve it and refuse: Claude
-  // applies inherited trust to the RESOLVED directory, so an escaping link
-  // would land outside the one trusted root and stop the pane on the trust
-  // dialog with its task queued behind it. Refusing keeps the boundary the
-  // recorded path already implies, and needs no per-launch write to fix.
+  // out of the tree, and an agent can make one. Check the resolved path so
+  // the session and its folder trust stay inside the workspace boundary.
   const realRoot = fs.realpathSync(WORKSPACES_DIR);
   const realWork = fs.realpathSync(workdir);
   if (realWork !== realRoot && !realWork.startsWith(`${realRoot}${path.sep}`)) {
@@ -2215,11 +2212,8 @@ export function ensureRunning(session, cols = 120, rows = 34) {
       + 'or copy what you need into one.');
   }
 
-  // Folder trust is answered before we get here for Claude: one boot-time entry
-  // on the workspaces root, which it inherits down to every folder under it, so
-  // nothing is written on this path. Codex neither inherits nor honours a `-c`
-  // override for trust, so its answer is APPENDED to config.toml here — an
-  // append cannot discard another process's bytes, which a rewrite can.
+  // Codex neither inherits nor honours a `-c` override for trust, so its
+  // answer is appended to config.toml here.
   //
   // Its update screen is the other thing that can block, and only on a launch
   // with no prompt. The cache behind it is refreshed in the background hours
@@ -2264,6 +2258,9 @@ export function ensureRunning(session, cols = 120, rows = 34) {
     // names one interface the manager stops answering on localhost.
     AM_HOST: INTERNAL_HOST,
   };
+  // Claude Code 2.1.341 can consult the main Git checkout's trust from a
+  // worktree. Trust the resolved cwd under Claude's config lock before spawn.
+  if (session.cli === 'claude') trustWorkspaceDir(realWork, realRoot);
   const term = pty.spawn('bash', ['-lc', full], {
     name: 'xterm-256color', cols, rows, cwd: workdir, env,
   });

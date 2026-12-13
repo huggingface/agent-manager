@@ -104,12 +104,8 @@ readMarks.init();
 // discovery must refuse to guess. Both installers are non-fatal; the existing
 // fallback remains available if either cannot be installed.
 installClaudeRepinHook();
-// The two first-run answers that belong to the whole Space rather than to one
-// session: Claude's folder trust, which it inherits from the workspaces root
-// down to every session under it, and the bypass-mode warning whose default
-// button is "No, exit" (so a blind Enter on it kills the session). Both run
-// before anything is spawned, and neither writes if the answer is already
-// there. See first-run.js.
+// Repair Claude's restored workspace trust and answer its bypass-mode warning
+// before any sessions start. The runner checks the exact folder on each launch.
 trustWorkspacesRoot();
 ensureClaudeDialogDefaults();
 // OpenCode's global plugin reports the root session chosen by /new (/clear),

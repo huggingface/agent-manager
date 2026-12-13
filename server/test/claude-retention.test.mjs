@@ -7,15 +7,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import pty from 'node-pty';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-retention-'));
 const amLocal = path.join(root, 'am-local');
 const binDir = path.join(amLocal, 'bin');
 process.env.DATA_DIR = path.join(root, 'data');
+process.env.AM_WORKSPACES_DIR = path.join(process.env.DATA_DIR, 'workspaces');
 process.env.AM_LOCAL = amLocal;
 process.env.CLAUDE_CONFIG_DIR = path.join(root, 'local-claude');
 process.env.CLAUDE_DURABLE = path.join(process.env.DATA_DIR, 'state', 'claude');
-fs.mkdirSync(path.join(process.env.DATA_DIR, 'workspaces'), { recursive: true });
+fs.mkdirSync(process.env.AM_WORKSPACES_DIR, { recursive: true });
 fs.mkdirSync(binDir, { recursive: true });
 fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
 fs.mkdirSync(process.env.CLAUDE_DURABLE, { recursive: true });
@@ -24,6 +26,56 @@ const runner = await import('../src/runner.js');
 const { createTerminalHistoryCheckpoint, loadTerminalHistory } = await import('../src/history-store.js');
 
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+test('Claude panes trust their cwd before spawning on first launch and resume', (t) => {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
+  const session = {
+    id: 'trust-launch', name: 'Trust launch', cli: 'claude', path: 'trust-launch',
+    sessionUuid: 'c3f3796d-7691-4fcd-858e-eef445bc823a',
+  };
+  const workdir = path.join(process.env.AM_WORKSPACES_DIR, session.path);
+  const stopAtSpawn = new Error('stop at PTY spawn');
+  const spawn = t.mock.method(pty, 'spawn', (_shell, _args, { cwd }) => {
+    assert.equal(cwd, workdir);
+    const project = JSON.parse(fs.readFileSync(file, 'utf8')).projects[fs.realpathSync(cwd)];
+    assert.equal(project.hasTrustDialogAccepted, true);
+    throw stopAtSpawn;
+  });
+
+  fs.writeFileSync(file, '{}');
+  assert.throws(() => runner.ensureRunning(session), stopAtSpawn);
+  fs.writeFileSync(file, JSON.stringify({ projects: { [fs.realpathSync(workdir)]: { hasTrustDialogAccepted: false } } }));
+  assert.throws(() => runner.ensureRunning({ ...session, everStarted: true }), stopAtSpawn);
+  assert.equal(spawn.mock.callCount(), 2);
+});
+
+test('a shell pane leaves Claude config intact', (t) => {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
+  const before = '{"projects":{}}';
+  fs.writeFileSync(file, before);
+  const stopAtSpawn = new Error('stop at PTY spawn');
+  const spawn = t.mock.method(pty, 'spawn', () => { throw stopAtSpawn; });
+  const session = { id: 'shell-launch', name: 'Shell launch', cli: 'shell', path: 'shell-launch' };
+  assert.throws(() => runner.ensureRunning(session), stopAtSpawn);
+  assert.equal(spawn.mock.callCount(), 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+test('a Claude workspace symlink that escapes the root is refused before trust or spawn', (t) => {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
+  const outside = path.join(root, 'outside');
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(process.env.AM_WORKSPACES_DIR, 'escape'), 'dir');
+  const before = '{"projects":{}}';
+  fs.writeFileSync(file, before);
+  const write = t.mock.method(fs, 'writeFileSync', () => { assert.fail('unexpected config write'); });
+  const spawn = t.mock.method(pty, 'spawn', () => { assert.fail('unexpected PTY spawn'); });
+  const session = { id: 'escaping-claude', name: 'Escaping Claude', cli: 'claude', path: 'escape' };
+  assert.throws(() => runner.ensureRunning(session), { code: 'invalid-workspace' });
+  assert.equal(write.mock.callCount(), 0);
+  assert.equal(spawn.mock.callCount(), 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
 
 test('recoverClaudeTranscript restores a GC-deleted local transcript from CLAUDE_DURABLE before resume', () => {
   const uuid = '536ba362-de25-4a19-b27a-e770c525f128';
