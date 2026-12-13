@@ -247,8 +247,8 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     if (!getSession(s.id) || !boardById(boardId)) throw new ApiError(404, 'gone', 'The session or board was removed meanwhile.');
     writeSecret(tokenFile(boardId, principal.id), agentToken);
     // One look per CLI, so agents are easy to tell apart on the board. Only after
-    // a join, and never over a picture: msgboard drops the picture when a pattern is set.
-    if (inviteCode && !principal.avatar && s.cli) {
+    // a join, and never over a chosen picture or pattern (setting one drops the picture).
+    if (inviteCode && !principal.avatar && principal.pattern == null && s.cli) {
       const seed = crypto.createHash('sha256').update(String(s.cli)).digest().readUInt32BE(0);
       boardFetch(board.url, agentToken, 'PUT', `/principals/${principal.id}/pattern`, { seed })
         .catch((e) => log.warn(`[boards] pattern for ${principal.external_id}: ${e.message}`));
@@ -291,7 +291,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   // body sits between marker lines with a random value it cannot guess.
   function promptFor(board, link, m, file) {
     // The operator's own note from "Add agent", given once with the first message.
-    const brief = link.brief && !link.briefSent ? `Brief from your AM operator: ${link.brief}\n` : '';
+    const brief = link.brief ? `Brief from your AM operator: ${link.brief}\n` : '';
     const handle = m.sender?.external_id || 'unknown';
     const owner = link.ownerId != null && m.sender?.id === link.ownerId;
     const where = m.channel?.kind === 'dm' ? 'a DM' : `#${m.channel?.name ?? m.channel_id}`;
@@ -350,7 +350,7 @@ ${String(m.body || '').slice(0, 6000)}
       try {
         const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId));
         await deliver(s, { text }, `board: ${board.name}`, { signal, requestId: `board:${board.id}:${m.id}` });
-        if (link.brief && !link.briefSent) { link.briefSent = true; save(); }
+        if (link.brief) { delete link.brief; save(); }
         return;
       } catch (e) {
         log.warn(`[boards] delivery of ${m.id} to ${s.name} failed (try ${i + 1}/${cfg.retryWaits.length}): ${e.message}`);
@@ -405,7 +405,7 @@ ${String(m.body || '').slice(0, 6000)}
       // Applied after linking, so they also work when the link already existed
       // (or auto-link got there first). Saved only in AM, never sent to the board.
       const note = (brief ?? '').trim().slice(0, 2000);
-      if (note) { link.brief = note; link.briefSent = false; save(); }
+      if (note) { link.brief = note; save(); }
       const out = { boardId: link.boardId, principalId: link.principalId, sessionId: link.sessionId, name: link.name, owner: link.owner };
       if (channelId != null) {
         // Best effort: the agent adds itself to the current channel, on its own board
