@@ -62,10 +62,13 @@ test('claude: launch adds a new cwd and relaunch repairs its exact entry', () =>
   fs.rmSync(fr.claudeStateFile(), { force: true });
   assert.equal(fr.trustWorkspaceDir(child), 'written');
   assert.deepEqual(readJson(fr.claudeStateFile()), { projects: { [child]: { hasTrustDialogAccepted: true } } });
+  assert.equal(fs.statSync(fr.claudeStateFile()).mode & 0o777, 0o600);
 
   const cfg = { projects: { [child]: { hasTrustDialogAccepted: false, allowedTools: ['keep'] } } };
   fs.writeFileSync(fr.claudeStateFile(), JSON.stringify(cfg));
+  fs.chmodSync(fr.claudeStateFile(), 0o664);
   assert.equal(fr.trustWorkspaceDir(child), 'written');
+  assert.equal(fs.statSync(fr.claudeStateFile()).mode & 0o777, 0o664);
   cfg.projects[child].hasTrustDialogAccepted = true;
   assert.deepEqual(readJson(fr.claudeStateFile()), cfg);
   assert.equal(fr.trustWorkspaceDir(workspaces), 'written');
@@ -93,13 +96,22 @@ test('claude: trust follows the resolved cwd and stays inside the workspace root
   const actual = path.join(workspaces, 'physical');
   const alias = path.join(workspaces, 'alias');
   const rootAlias = `${workspaces}-alias`;
+  const dangling = path.join(workspaces, 'dangling');
+  const noncanonical = `${workspaces}/missing/../escape`;
+  const trailingSlash = `${actual}/`;
   for (const dir of [sibling, actual]) fs.mkdirSync(dir);
   fs.symlinkSync(sibling, escape, 'dir');
   fs.symlinkSync(actual, alias, 'dir');
   fs.symlinkSync(workspaces, rootAlias, 'dir');
+  fs.symlinkSync(path.join(sibling, 'absent'), dangling, 'dir');
 
   const untrusted = { hasTrustDialogAccepted: false };
-  const before = JSON.stringify({ projects: { [escape]: untrusted, [missing]: untrusted, [sibling]: untrusted } });
+  const excluded = {
+    [escape]: untrusted, [missing]: untrusted, [sibling]: untrusted,
+    [dangling]: untrusted, [path.join(dangling, 'child')]: untrusted,
+    [noncanonical]: untrusted, [trailingSlash]: untrusted,
+  };
+  const before = JSON.stringify({ projects: excluded });
   fs.writeFileSync(fr.claudeStateFile(), before);
   for (const dir of [sibling, escape, 'relative']) assert.equal(fr.trustWorkspaceDir(dir), 'skipped');
   assert.equal(fs.readFileSync(fr.claudeStateFile(), 'utf8'), before);
@@ -107,8 +119,7 @@ test('claude: trust follows the resolved cwd and stays inside the workspace root
   assert.equal(fr.trustWorkspacesRoot(rootAlias), 'written');
   const trusted = { hasTrustDialogAccepted: true };
   assert.deepEqual(readJson(fr.claudeStateFile()).projects, {
-    [escape]: untrusted, [missing]: untrusted, [sibling]: untrusted,
-    [actual]: trusted, [rootAlias]: trusted, [workspaces]: trusted,
+    ...excluded, [actual]: trusted, [rootAlias]: trusted, [workspaces]: trusted,
   });
 });
 
@@ -124,19 +135,74 @@ test('claude: malformed config and projects are preserved and warned about', (t)
   assert.equal(warn.mock.callCount(), 12);
 });
 
-test('claude: a concurrent config save is preserved when trust is retried', (t) => {
+test('claude: boot and launch skip a config held by another writer', (t) => {
   const file = fr.claudeStateFile();
+  const lock = `${file}.lock`;
+  fs.writeFileSync(file, '{}');
+  fs.mkdirSync(lock);
+  t.after(() => fs.rmdirSync(lock));
+  const inode = fs.statSync(lock).ino;
+  const mkdir = t.mock.method(fs, 'mkdirSync');
+  const warn = t.mock.method(console, 'warn', () => {});
+  assert.equal(fr.trustWorkspacesRoot(), 'skipped');
+  assert.equal(fr.trustWorkspaceDir(workspaces), 'skipped');
+  assert.ok(mkdir.mock.calls.filter(({ arguments: args }) => args[0] === lock).length > 2);
+  assert.equal(fs.statSync(lock).ino, inode);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{}');
+  assert.equal(warn.mock.callCount(), 2);
+});
+
+test('claude: boot reclaims a stale config lock and releases it after writing', () => {
+  const file = fr.claudeStateFile();
+  const lock = `${file}.lock`;
+  fs.writeFileSync(file, '{}');
+  fs.mkdirSync(lock);
+  const stale = new Date(Date.now() - 11_000);
+  fs.utimesSync(lock, stale, stale);
+  assert.equal(fr.trustWorkspacesRoot(), 'written');
+  assert.equal(readJson(file).projects[workspaces].hasTrustDialogAccepted, true);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test('claude: an unlocked config save is preserved when trust is retried', (t) => {
+  const file = fr.claudeStateFile();
+  const lock = `${file}.lock`;
   fs.writeFileSync(file, '{}');
   const write = fs.writeFileSync;
-  t.mock.method(fs, 'writeFileSync', (target, ...args) => {
+  let first = true;
+  const writes = t.mock.method(fs, 'writeFileSync', (target, ...args) => {
+    assert.ok(fs.statSync(lock).isDirectory());
     write(target, ...args);
-    write(file, '{"userID":"concurrent-save"}');
-  }, { times: 1 });
+    if (first) {
+      first = false;
+      write(file, '{"userID":"concurrent-save"}');
+    }
+  });
   assert.equal(fr.trustWorkspaceDir(workspaces), 'written');
+  assert.equal(writes.mock.callCount(), 2);
   assert.deepEqual(readJson(file), {
     userID: 'concurrent-save', projects: { [workspaces]: { hasTrustDialogAccepted: true } },
   });
   assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.includes('.am-')), []);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test('claude: two unlocked saves leave the latest config on disk and release the lock', (t) => {
+  const file = fr.claudeStateFile();
+  const lock = `${file}.lock`;
+  fs.writeFileSync(file, '{}');
+  const write = fs.writeFileSync;
+  let saves = 0;
+  const writes = t.mock.method(fs, 'writeFileSync', (target, ...args) => {
+    write(target, ...args);
+    write(file, JSON.stringify({ saves: ++saves }));
+  });
+  t.mock.method(console, 'warn', () => {});
+  assert.equal(fr.trustWorkspaceDir(workspaces), 'skipped');
+  assert.equal(writes.mock.callCount(), 2);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"saves":2}');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.includes('.am-')), []);
+  assert.equal(fs.existsSync(lock), false);
 });
 
 // ---- Codex: append-only, and an existing answer is recognised in any spelling ----

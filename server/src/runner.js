@@ -2258,7 +2258,8 @@ export function ensureRunning(session, cols = 120, rows = 34) {
     // names one interface the manager stops answering on localhost.
     AM_HOST: INTERNAL_HOST,
   };
-  // A per-folder Claude entry can override the inherited trust set at boot.
+  // Claude Code 2.1.341 can consult the main Git checkout's trust from a
+  // worktree. Trust the resolved cwd under Claude's config lock before spawn.
   if (session.cli === 'claude') trustWorkspaceDir(realWork, realRoot);
   const term = pty.spawn('bash', ['-lc', full], {
     name: 'xterm-256color', cols, rows, cwd: workdir, env,

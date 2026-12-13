@@ -1,10 +1,11 @@
 // Pre-answering the dialogs a new agent session would otherwise stop at, and
 // keeping Claude Code from aging out restored transcripts.
 //
-// Claude's explicit project entry can override inherited folder trust. Claude
-// and Antigravity store trust in JSON, so replace the file only when trust
-// changes and the snapshot is still current. Codex allows an append to its
-// TOML config, and records update prompt dismissals in its version cache.
+// Claude Code can consult the main Git checkout's trust entry even when the
+// session starts in a worktree. Trust the exact cwd using Claude's config lock
+// and recheck the snapshot before replacing it. Antigravity also checks its
+// JSON snapshot. Codex appends to its TOML config and records update prompt
+// dismissals in its version cache.
 // See docs/first-run-dialogs.md.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -30,19 +31,46 @@ function writeAtomic(file, text) {
   fs.renameSync(tmp, file);
 }
 
-// The final check narrows the read/rename race with a CLI that does not lock
-// with us. A concurrent save can still land between the check and rename.
-function writeIfUnchanged(file, text, mode, unchanged) {
+// Recheck after staging to detect saves by writers operating without the lock.
+function writeIfUnchanged(file, text, unchanged, { mode, defaultMode }) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let tmp = path.join(path.dirname(file), `.${path.basename(file)}.am-${process.pid}-${crypto.randomUUID()}`);
   try {
-    fs.writeFileSync(tmp, text, { mode, flag: 'wx' });
+    fs.writeFileSync(tmp, text, { mode: mode ?? defaultMode, flag: 'wx' });
+    // Creation applies the umask. Restore any masked bits of an existing mode.
+    if (mode !== undefined && (mode & process.umask()) !== 0) fs.chmodSync(tmp, mode);
     if (!unchanged()) return false;
     fs.renameSync(tmp, file);
     tmp = null;
     return true;
   } finally {
     if (tmp) try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+  }
+}
+
+const claudeLockSleep = new Int32Array(new SharedArrayBuffer(4));
+
+// Claude Code 2.1.341 uses this mkdir lock around its config read and save.
+// Keep the wait short on the synchronous PTY start path. A writer can fall
+// back to an unlocked save after about 1.5 seconds of contention.
+function acquireClaudeConfigLock(lock) {
+  const deadline = performance.now() + 250;
+  for (;;) {
+    try {
+      fs.mkdirSync(lock);
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+
+    const stat = fs.lstatSync(lock, { throwIfNoEntry: false });
+    if (stat?.isDirectory() && Date.now() - stat.mtimeMs > 10_000) {
+      try { fs.rmdirSync(lock); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    }
+
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return false;
+    Atomics.wait(claudeLockSleep, 0, 0, Math.min(5, remaining));
   }
 }
 
@@ -81,7 +109,7 @@ function realProjectPath(dir) {
 }
 
 function isWorkspaceProject(dir, root, realRoot) {
-  if (!path.isAbsolute(dir) || (!withinRoot(dir, root) && !withinRoot(dir, realRoot))) return false;
+  if (path.resolve(dir) !== dir || (!withinRoot(dir, root) && !withinRoot(dir, realRoot))) return false;
   try {
     const resolved = realProjectPath(dir);
     return resolved !== realRoot && withinRoot(resolved, realRoot);
@@ -94,13 +122,19 @@ function isWorkspaceProject(dir, root, realRoot) {
 function updateClaudeTrust(dir, root, includeProjects) {
   if (typeof dir !== 'string' || typeof root !== 'string' || !path.isAbsolute(dir) || !path.isAbsolute(root)) return 'skipped';
   const file = claudeStateFile();
+  const lock = `${file}.lock`;
+  let locked = false;
   try {
     const realRoot = realProjectPath(root);
     if (!withinRoot(dir, root) && !withinRoot(dir, realRoot)) return 'skipped';
     const realDir = includeProjects ? realRoot : fs.realpathSync.native(dir);
     if (!withinRoot(realDir, realRoot)) return 'skipped';
 
-    // Retry once on a concurrent save, applying trust to the latest config.
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    locked = acquireClaudeConfigLock(lock);
+    if (!locked) throw new Error(`${lock} is busy`);
+
+    // Retry once if an unlocked save changed the config, then leave it intact.
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = readText(file);
       const cfg = JSON.parse(before ?? '{}');
@@ -126,12 +160,19 @@ function updateClaudeTrust(dir, root, includeProjects) {
       if (!changed) return 'already';
       cfg.projects = projects;
       const text = `${JSON.stringify(cfg, null, 2)}\n`;
-      if (writeIfUnchanged(file, text, 0o600, () => readText(file) === before)) return 'written';
+      const mode = before === null ? undefined : fs.statSync(file).mode & 0o777;
+      if (writeIfUnchanged(file, text, () => readText(file) === before, { mode, defaultMode: 0o600 })) return 'written';
     }
     throw new Error(`${file} kept changing during the update`);
   } catch (e) {
     console.warn(`[first-run] could not trust ${dir} for claude: ${e && e.message}`);
     return 'skipped';
+  } finally {
+    if (locked) {
+      try { fs.rmdirSync(lock); } catch (e) {
+        if (e.code !== 'ENOENT') console.warn(`[first-run] could not release ${lock}: ${e.message}`);
+      }
+    }
   }
 }
 
@@ -362,7 +403,7 @@ export function trustAgyWorkspace(dir) {
     const newline = before === null || before.text.endsWith('\n') ? '\n' : '';
     const text = `${JSON.stringify(cfg, null, 2)}${newline}`;
 
-    if (!writeIfUnchanged(file, text, before ? before.mode : 0o644, () => same(before, snapshot()))) {
+    if (!writeIfUnchanged(file, text, () => same(before, snapshot()), { mode: before?.mode, defaultMode: 0o644 })) {
       console.warn(`[first-run] ${file} changed while trusting ${dir}; leaving agy's write standing (it may ask once)`);
       return false;
     }

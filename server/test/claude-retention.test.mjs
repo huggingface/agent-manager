@@ -31,7 +31,7 @@ test('Claude panes trust their cwd before spawning on first launch and resume', 
   const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
   const session = {
     id: 'trust-launch', name: 'Trust launch', cli: 'claude', path: 'trust-launch',
-    sessionUuid: '536ba362-de25-4a19-b27a-e770c525f128',
+    sessionUuid: 'c3f3796d-7691-4fcd-858e-eef445bc823a',
   };
   const workdir = path.join(process.env.AM_WORKSPACES_DIR, session.path);
   const stopAtSpawn = new Error('stop at PTY spawn');
@@ -47,6 +47,34 @@ test('Claude panes trust their cwd before spawning on first launch and resume', 
   fs.writeFileSync(file, JSON.stringify({ projects: { [fs.realpathSync(workdir)]: { hasTrustDialogAccepted: false } } }));
   assert.throws(() => runner.ensureRunning({ ...session, everStarted: true }), stopAtSpawn);
   assert.equal(spawn.mock.callCount(), 2);
+});
+
+test('a shell pane leaves Claude config intact', (t) => {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
+  const before = '{"projects":{}}';
+  fs.writeFileSync(file, before);
+  const stopAtSpawn = new Error('stop at PTY spawn');
+  const spawn = t.mock.method(pty, 'spawn', () => { throw stopAtSpawn; });
+  const session = { id: 'shell-launch', name: 'Shell launch', cli: 'shell', path: 'shell-launch' };
+  assert.throws(() => runner.ensureRunning(session), stopAtSpawn);
+  assert.equal(spawn.mock.callCount(), 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+test('a Claude workspace symlink that escapes the root is refused before trust or spawn', (t) => {
+  const file = path.join(process.env.CLAUDE_CONFIG_DIR, '.claude.json');
+  const outside = path.join(root, 'outside');
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(process.env.AM_WORKSPACES_DIR, 'escape'), 'dir');
+  const before = '{"projects":{}}';
+  fs.writeFileSync(file, before);
+  const write = t.mock.method(fs, 'writeFileSync', () => { assert.fail('unexpected config write'); });
+  const spawn = t.mock.method(pty, 'spawn', () => { assert.fail('unexpected PTY spawn'); });
+  const session = { id: 'escaping-claude', name: 'Escaping Claude', cli: 'claude', path: 'escape' };
+  assert.throws(() => runner.ensureRunning(session), { code: 'invalid-workspace' });
+  assert.equal(write.mock.callCount(), 0);
+  assert.equal(spawn.mock.callCount(), 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
 
 test('recoverClaudeTranscript restores a GC-deleted local transcript from CLAUDE_DURABLE before resume', () => {
