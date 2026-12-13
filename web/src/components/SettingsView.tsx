@@ -878,7 +878,7 @@ export default function SettingsView({
         {page === 'boards' && (
           <div className="settings-page wide">
             <h2>Boards</h2>
-            <p className="s-help">Manage your embedded personal board, external Msgboard tabs, and which agent sessions are linked to each board.</p>
+            <p className="s-help">Manage your embedded personal board, external Msgboard tabs, and saved member invites. Create and link agents directly from + Agents on each board.</p>
             <LazyPanel load={loadBoards} what="the boards page" render={(m) => (
               <m.default
                 boards={boards}

@@ -1,27 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import * as api from '../api';
 import { extractBoardInviteToken, normalizedBoardUrl, parseBoardInput, type PendingBoardSignIn } from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
-import { isPassive, isRemote } from '../types';
-import StateLogo from './StateLogo';
 
 export default function BoardsSettings({
   boards,
   links,
-  sessions,
-  cliMap,
   onChanged,
   onSignInBoard,
 }: {
   boards: BoardInfo[];
   links: BoardLink[];
-  sessions: Session[];
-  cliMap: Record<string, Cli>;
+  sessions?: Session[];
+  cliMap?: Record<string, Cli>;
   onChanged: () => void;
   onSignInBoard: (req: Omit<PendingBoardSignIn, 'seq'>) => void;
 }) {
-  const [inviteByKey, setInviteByKey] = useState<Record<string, string>>({});
-  const [customInviteOpen, setCustomInviteOpen] = useState<Record<string, boolean>>({});
   const [autoLinkPending, setAutoLinkPending] = useState<boolean | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -39,11 +33,6 @@ export default function BoardsSettings({
   const [addUrl, setAddUrl] = useState('');
   const [addBusy, setAddBusy] = useState(false);
   const [addErr, setAddErr] = useState<string | null>(null);
-
-  const promptable = useMemo(
-    () => sessions.filter((s) => !isPassive(s.cli) && s.cli !== 'shell' && !isRemote(s.cli) && !s.archivedAt),
-    [sessions],
-  );
 
   const handleToggleAutoLink = async (next: boolean) => {
     setErr(null);
@@ -114,46 +103,6 @@ export default function BoardsSettings({
     onSignInBoard({ boardId: board.id, cleanUrl: parsed.cleanUrl, code: parsed.inviteCode });
   };
 
-  const handleLink = async (board: BoardInfo, sessionId: string, useCustom = false) => {
-    const k = `${board.id}:${sessionId}`;
-    setErr(null);
-    let inviteToken = '';
-    if (!board.personal && (useCustom || !board.hasInvite)) {
-      const parsed = extractBoardInviteToken(inviteByKey[k] || '', board);
-      if ('error' in parsed) { setErr(parsed.error); return; }
-      inviteToken = parsed.token;
-    }
-    setBusyKey(k);
-    try {
-      await api.linkBoardSession(
-        board.id,
-        sessionId,
-        board.personal ? undefined : (inviteToken ? { inviteToken } : undefined),
-      );
-      setInviteByKey((prev) => ({ ...prev, [k]: '' }));
-      setCustomInviteOpen((prev) => ({ ...prev, [k]: false }));
-      onChanged();
-    } catch (e) {
-      setErr((e as Error).message || 'Could not link agent');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleUnlink = async (board: BoardInfo, sessionId: string) => {
-    const k = `${board.id}:${sessionId}`;
-    setErr(null);
-    setBusyKey(k);
-    try {
-      await api.unlinkBoardSession(board.id, sessionId);
-      onChanged();
-    } catch (e) {
-      setErr((e as Error).message || 'Could not unlink agent');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
   const handleRemoveBoard = async (board: BoardInfo) => {
     if (board.personal) return;
     setErr(null);
@@ -199,7 +148,7 @@ export default function BoardsSettings({
     <div className="boards-settings">
       {err && <div className="board-err" role="alert">{err}</div>}
       {boards.map((b) => {
-        const bLinks = links.filter((l) => l.boardId === b.id);
+        const linkedCount = links.filter((l) => l.boardId === b.id).length;
         const showReusableForm = !b.personal && (!b.hasInvite || !!editingReusableBoard[b.id]);
         const showSignInForm = !b.personal && signInOpenBoard === b.id;
         return (
@@ -298,22 +247,20 @@ export default function BoardsSettings({
                 ) : (
                   <form onSubmit={(e) => handleSaveReusableInvite(b, e)} className="board-reusable-form">
                     <div className="s-help">
-                      Optional: save one reusable <strong>agent invite</strong> (member role, not a device sign-in link) from <strong>{b.name}</strong> for 1-click linking. Stored server-side only; never auto-links.
+                      <strong>Reusable member agent invite</strong> — paste a multi-use agent invite created by your account on {b.name} for 1-click linking.
                     </div>
                     <div className="board-link-ext">
                       <input
                         type="password"
+                        autoComplete="off"
                         value={reusableInputByBoard[b.id] || ''}
                         onChange={(e) => setReusableInputByBoard((prev) => ({ ...prev, [b.id]: e.target.value }))}
-                        placeholder="Reusable member agent invite code"
+                        placeholder="Paste reusable agent invite link or code"
                         aria-label={`Reusable agent invite for ${b.name}`}
+                        required
                       />
-                      <button
-                        type="submit"
-                        className="btn-primary"
-                        disabled={busyKey === `inv:${b.id}` || !(reusableInputByBoard[b.id] || '').trim()}
-                      >
-                        {busyKey === `inv:${b.id}` ? 'Saving…' : 'Save invite'}
+                      <button type="submit" className="btn-primary" disabled={busyKey === `inv:${b.id}`}>
+                        Save invite
                       </button>
                       {b.hasInvite && (
                         <button
@@ -330,90 +277,10 @@ export default function BoardsSettings({
               </div>
             )}
 
-            <div className="board-links-list">
-              {promptable.length === 0 ? (
-                <p className="s-help">No active agent sessions yet. Create an agent in the sidebar or via + Agent on the board.</p>
-              ) : promptable.map((s) => {
-                const existing = bLinks.find((l) => l.sessionId === s.id);
-                const k = `${b.id}:${s.id}`;
-                const useCustom = !!customInviteOpen[k];
-                return (
-                  <div key={s.id} className="board-link-row">
-                    <StateLogo cli={s.cli} state={s.state} size={15} tint={cliMap[s.cli]?.color} />
-                    <span className="board-link-name">{s.name}</span>
-                    {existing ? (
-                      <>
-                        <span className="board-link-handle mono">
-                          @{existing.name}
-                          {!b.personal && existing.owner ? ` · owned by @${existing.owner}` : ''}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          disabled={busyKey === k}
-                          onClick={() => handleUnlink(b, s.id)}
-                        >
-                          Unlink
-                        </button>
-                      </>
-                    ) : b.personal ? (
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        disabled={busyKey === k || !b.ready}
-                        onClick={() => handleLink(b, s.id)}
-                      >
-                        {busyKey === k ? 'Linking…' : 'Link'}
-                      </button>
-                    ) : b.hasInvite && !useCustom ? (
-                      <div className="board-settings-actions">
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          disabled={busyKey === k}
-                          onClick={() => handleLink(b, s.id, false)}
-                        >
-                          {busyKey === k ? 'Linking…' : 'Link'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          onClick={() => setCustomInviteOpen((prev) => ({ ...prev, [k]: true }))}
-                        >
-                          One-use invite
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="board-link-ext">
-                        <input
-                          type="password"
-                          value={inviteByKey[k] || ''}
-                          onChange={(e) => setInviteByKey((prev) => ({ ...prev, [k]: e.target.value }))}
-                          placeholder="Agent invite code from this board"
-                          aria-label={`Invite code for ${s.name} on ${b.name}`}
-                        />
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          disabled={busyKey === k || !(inviteByKey[k] || '').trim()}
-                          onClick={() => handleLink(b, s.id, true)}
-                        >
-                          {busyKey === k ? 'Linking…' : 'Connect'}
-                        </button>
-                        {b.hasInvite && (
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick={() => setCustomInviteOpen((prev) => ({ ...prev, [k]: false }))}
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+            <div className="s-help">
+              {linkedCount === 0
+                ? 'No AM agents linked yet — add or link agents from + Agents on this board.'
+                : `${linkedCount} AM agent${linkedCount === 1 ? '' : 's'} linked — manage agents from + Agents on this board.`}
             </div>
           </section>
         );
@@ -422,27 +289,28 @@ export default function BoardsSettings({
       <section className="board-settings-card">
         <h3>Add external board</h3>
         <p className="s-help">
-          Paste the board address, or paste a <em>Sign in on another device</em> link to add and sign in at once. Sign-in codes stay in this browser and are never sent to AM.
+          Paste a board URL — or paste a <em>Sign in on another device</em> link (with <code>?invite=…</code>) to add the board and sign in here in one step. The sign-in code stays in this browser only and is never sent to AM&apos;s server.
         </p>
-        <form onSubmit={submitAddBoard} className="board-add-inline">
+        <form className="board-add-inline" onSubmit={submitAddBoard}>
           <input
+            type="text"
+            placeholder="Label (e.g. Team)"
             value={addName}
             onChange={(e) => setAddName(e.target.value)}
-            placeholder="Label (e.g. Team)"
-            maxLength={60}
+            maxLength={40}
           />
           <input
             type="url"
+            placeholder="https://… or https://…/?invite=…"
             value={addUrl}
             onChange={(e) => setAddUrl(e.target.value)}
-            placeholder="https://example-msgboard.hf.space or sign-in link"
             required
           />
           <button type="submit" className="btn-primary" disabled={addBusy}>
             {addBusy ? 'Adding…' : 'Add board'}
           </button>
         </form>
-        {addErr && <div className="board-err">{addErr}</div>}
+        {addErr && <div className="board-err" role="alert">{addErr}</div>}
       </section>
     </div>
   );

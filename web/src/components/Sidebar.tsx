@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
-import type { Cli, LaunchChoice, MoveTarget, Group, Session, Tree } from '../types';
+import type { BoardInfo, Cli, LaunchChoice, MoveTarget, Group, Session, Tree } from '../types';
 import { creatable, isPassive, isRemote } from '../types';
 import * as api from '../api';
 import Logo from './Logo';
@@ -50,7 +50,7 @@ export default function Sidebar({
   onAbandonQuickStart,
   archived, retired, showArchived, onToggleArchived,
   overviewHidden, onToggleOverviewHidden, onPinSession, onPinGroup,
-  onOpenBoards, boardUnread = 0,
+  onOpenBoards, boardUnread = 0, boards = [],
 }: {
   clis: Cli[];
   tree: Tree;
@@ -67,7 +67,7 @@ export default function Sidebar({
   onOpenSettings: () => void;
   /** Dev-preview Spaces only: what code runs, and a quick switch. */
   previewBar?: ReactNode;
-  onNewSession: (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice) => void;
+  onNewSession: (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, extraBoardIds?: string[]) => void;
   onNewGroup: (name: string, cart?: { cli: string; count: number }[], path?: string) => void | Promise<void>;
   onRenameGroup: (id: string, name: string) => void;
   onRenameSession: (id: string, name: string) => void;
@@ -90,7 +90,8 @@ export default function Sidebar({
   onToggleTheme: () => void;
   onOpenBoards?: () => void;
   boardUnread?: number;
-  onQuickStart: (cli: string, prompt: string, name?: string, path?: string, attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice) => Promise<void>;
+  boards?: BoardInfo[];
+  onQuickStart: (cli: string, prompt: string, name?: string, path?: string, attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice, extraBoardIds?: string[]) => Promise<void>;
   // Creating a session up front so an attachment has somewhere to go (#76).
   // Nothing to do with the row's controls, which is why both survive the same
   // resolution.
@@ -120,6 +121,21 @@ export default function Sidebar({
   // Model / effort for the agent about to be created; reset with the CLI.
   const [quickLaunch, setQuickLaunch] = useState<LaunchChoice>({});
   useEffect(() => { setQuickLaunch({}); }, [quickCli]);
+  // Optional extra boards to link when creating a local agent from AM's create modal.
+  const [quickBoardIds, setQuickBoardIds] = useState<Set<string>>(() => new Set());
+  const personalBoard = useMemo(() => boards.find((b) => b.personal) ?? null, [boards]);
+  const personalAutoLink = !!personalBoard && personalBoard.autoLink !== false;
+  const quickLinkableBoards = useMemo(
+    () => boards.filter((b) => (b.personal && !personalAutoLink) || (!b.personal && b.hasInvite)),
+    [boards, personalAutoLink],
+  );
+  const toggleQuickBoard = (id: string) => {
+    setQuickBoardIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
   const [quickError, setQuickError] = useState<string | null>(null);
   const [quickImages, setQuickImages] = useState<PendingAttachment[]>([]);
   const quickImagesRef = useRef<PendingAttachment[]>([]);
@@ -420,6 +436,7 @@ export default function Sidebar({
     rememberQuickSession(null);
     setQuickCli((q) => q ?? (quickable.find((c) => c.available && c.ready)?.id || quickable.find((c) => c.available)?.id || null));
     setQuickMode('agent');
+    setQuickBoardIds(new Set());
     setQuickLoc(defaultPath || '.');
     setGroupLoc(defaultPath || '.');
     setPanel('quick');
@@ -462,6 +479,10 @@ export default function Sidebar({
     setQuickSending(true);
     setQuickError(null);
     try {
+      const isPromptableLocal = quickCli !== 'shell' && !isPassive(quickCli) && !isRemote(quickCli);
+      const selectedBoards = isPromptableLocal
+        ? [...quickBoardIds].filter((id) => quickLinkableBoards.some((b) => b.id === id))
+        : [];
       await onQuickStart(
         quickCli, p, quickName.trim(), quickLoc,
         quickSessionId || quickImages.length ? {
@@ -470,9 +491,11 @@ export default function Sidebar({
           onSessionCreated: rememberQuickSession,
         } : undefined,
         quickLaunch,
+        selectedBoards.length ? selectedBoards : undefined,
       );
       setQuickPrompt('');
       setQuickName('');
+      setQuickBoardIds(new Set());
       completePanel();
     } catch (error) {
       setQuickError(error instanceof Error ? error.message : 'could not quickstart the agent');
@@ -975,6 +998,30 @@ export default function Sidebar({
                       onRemove={removeQuickImage}
                       onRetry={retryQuickImage}
                     />
+                    {quickCli && quickCli !== 'shell' && !isPassive(quickCli) && !isRemote(quickCli) && (personalBoard || quickLinkableBoards.length > 0) && (
+                      <div className="am-modal-boards-strip">
+                        <span className="w-label">Boards</span>
+                        <div className="am-modal-boards-checks">
+                          {personalBoard && personalAutoLink && (
+                            <label className="am-drawer-check am-check-muted">
+                              <input type="checkbox" checked disabled />
+                              <span>{personalBoard.name} (auto)</span>
+                            </label>
+                          )}
+                          {quickLinkableBoards.map((b) => (
+                            <label key={b.id} className="am-drawer-check">
+                              <input
+                                type="checkbox"
+                                disabled={quickSending}
+                                checked={quickBoardIds.has(b.id)}
+                                onChange={() => toggleQuickBoard(b.id)}
+                              />
+                              <span>{b.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <div className="widget-actions">
                       <button className="btn-primary" onClick={submitQuick} disabled={quickSending || quickFilesBlocked}>{quickSending ? 'Starting…' : `Create${quickPrompt.trim() || quickImages.length ? ' & send' : ''}`}</button>
                       <button className="btn-ghost" onClick={closePanel} disabled={quickSending}>Cancel</button>

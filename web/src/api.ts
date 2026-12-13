@@ -1196,13 +1196,19 @@ export const deleteBoard = (id: string): Promise<{ ok: boolean }> =>
 export const linkBoardSession = (
   boardId: string,
   sessionId: string,
-  opts?: { inviteToken?: string; token?: string },
-): Promise<BoardLink> =>
+  opts?: { inviteToken?: string; token?: string; channelId?: number; brief?: string },
+): Promise<BoardLink & { channelJoined?: boolean }> =>
   fetch(`/api/boards/${encodeURIComponent(boardId)}/links`, {
     method: 'POST',
     headers: HEADERS,
     // The server takes the invite as `inviteToken` (the operations log redacts it).
-    body: JSON.stringify({ sessionId, inviteToken: opts?.inviteToken, token: opts?.token }),
+    body: JSON.stringify({
+      sessionId,
+      inviteToken: opts?.inviteToken,
+      token: opts?.token,
+      channelId: opts?.channelId,
+      brief: opts?.brief,
+    }),
   }).then(json);
 
 export const unlinkBoardSession = (boardId: string, sessionId: string): Promise<{ ok: boolean }> =>

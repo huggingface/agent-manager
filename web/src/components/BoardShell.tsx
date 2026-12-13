@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
-import { boardEmbedUrl, boardOrigin, normalizedBoardUrl, type PendingBoardSignIn } from '../lib/boardLink';
+import {
+  boardEmbedUrl,
+  boardOrigin,
+  normalizedBoardUrl,
+  parseBoardInput,
+  type PendingBoardSignIn,
+} from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
 import { STATE_LABEL } from '../types';
-import BoardAgentDrawer from './BoardAgentDrawer';
+import BoardAgentModal from './BoardAgentModal';
 import StateLogo from './StateLogo';
 import { CloseGlyph, PlusGlyph, TerminalGlyph } from './icons';
 
 // Strip ANSI escape sequences so raw terminal tail reads cleanly in the preview card.
 const ANSI_RE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
-function cleanTail(raw: string, maxLines = 12): string {
+function cleanTail(raw: string, maxLines = 24): string {
   const lines = raw.replace(ANSI_RE, '').replace(/\r/g, '').split('\n');
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   return lines.slice(-maxLines).join('\n');
@@ -19,6 +25,12 @@ export interface PendingOpenDm {
   boardId: string;
   principalId: number;
   seq: number;
+}
+
+interface PreviewTarget {
+  boardId: string;
+  principalId: number;
+  sessionId: string;
 }
 
 export default function BoardShell({
@@ -37,6 +49,7 @@ export default function BoardShell({
   onUnreadTotal,
   onRefreshTree,
   onBoardsChanged,
+  onSignInBoard,
   pendingOpenDm,
   onPendingDmHandled,
   pendingSignIn,
@@ -57,6 +70,7 @@ export default function BoardShell({
   onUnreadTotal: (n: number) => void;
   onRefreshTree: () => Promise<unknown>;
   onBoardsChanged: () => void;
+  onSignInBoard: (req: Omit<PendingBoardSignIn, 'seq'>) => void;
   pendingOpenDm: PendingOpenDm | null;
   onPendingDmHandled: () => void;
   pendingSignIn: PendingBoardSignIn | null;
@@ -73,13 +87,21 @@ export default function BoardShell({
   // Whenever the active frame is loading, errored, signed out, or older, AM shows a single fallback button.
   const [switchVisibleIds, setSwitchVisibleIds] = useState<Set<string>>(() => new Set());
 
-  // AM-owned + Agent drawer over the board stage (V1: zero Msgboard changes).
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  // Inline "+ Add board" popover anchored from the tab bar's + button (M1).
+  const [addBoardOpen, setAddBoardOpen] = useState(false);
+  const [addName, setAddName] = useState('');
+  const [addUrl, setAddUrl] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+  const [addErr, setAddErr] = useState<string | null>(null);
 
-  // AM-owned terminal preview (rendered strictly on AM's own origin; terminal text never leaves AM).
-  const [previewSessionId, setPreviewSessionId] = useState<string | null>(null);
+  // Centered Add-agent modal opened by Msgboard's own + Agents button (M2 / M4).
+  const [agentModal, setAgentModal] = useState<{ boardId: string; channelId: number | null } | null>(null);
+
+  // AM-owned manual-open 16:10 terminal preview (M5; rendered strictly on AM's own origin).
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
   const [previewTail, setPreviewTail] = useState<string>('');
   const [previewNote, setPreviewNote] = useState<string | null>(null);
+  const previewBodyRef = useRef<HTMLPreElement | null>(null);
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const helloIdsRef = useRef<Set<string>>(new Set());
@@ -228,15 +250,39 @@ export default function BoardShell({
     }
   }, [pendingSignIn, boards, mountedIds, tryRedeemSignIn]);
 
-  // Clear terminal preview whenever leaving board view or switching boards.
+  // Clear preview, popover, and agent modal whenever leaving board view or switching boards.
   useEffect(() => {
-    setPreviewSessionId(null);
+    setPreviewTarget(null);
+    setAgentModal(null);
   }, [active, activeBoardId]);
 
-  // Close the + Agent drawer when leaving board view.
   useEffect(() => {
-    if (!active) setDrawerOpen(false);
+    if (!active) setAddBoardOpen(false);
   }, [active]);
+
+  // Close terminal preview or Add-board popover on Escape.
+  useEffect(() => {
+    if (!active || (!previewTarget && !addBoardOpen)) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (addBoardOpen && !addBusy) setAddBoardOpen(false);
+      else if (previewTarget) setPreviewTarget(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active, previewTarget, addBoardOpen, addBusy]);
+
+  // Drop terminal preview if the link was removed (unlinked) or session was deleted.
+  useEffect(() => {
+    if (!previewTarget) return;
+    const stillLinked = links.some(
+      (l) => l.boardId === previewTarget.boardId
+        && l.principalId === previewTarget.principalId
+        && l.sessionId === previewTarget.sessionId,
+    );
+    const stillExists = sessions.some((s) => s.id === previewTarget.sessionId);
+    if (!stillLinked || !stillExists) setPreviewTarget(null);
+  }, [previewTarget, links, sessions]);
 
   // Report aggregate unread count to AM sidebar badge.
   useEffect(() => {
@@ -256,6 +302,7 @@ export default function BoardShell({
       type: 'am:host',
       agents: linkedIds,
       label: 'AM',
+      agentsModal: true,
     }, origin);
   }, []);
 
@@ -318,29 +365,52 @@ export default function BoardShell({
         return;
       }
 
-      // Navigation and preview events are accepted ONLY from the currently visible board frame.
+      // Navigation, modal, and preview events are accepted ONLY from the currently visible board frame.
       if (!activeRef.current || senderBoard.id !== activeBoardIdRef.current) return;
 
       if (d.type === 'am:open') {
-        setPreviewSessionId(null);
-        setDrawerOpen(false);
+        setPreviewTarget(null);
+        setAgentModal(null);
+        setAddBoardOpen(false);
         onOpenAm();
+        return;
+      }
+      if (d.type === 'am:open-agents') {
+        const chId = Number.isSafeInteger(d.channelId) && d.channelId > 0 ? d.channelId : null;
+        setPreviewTarget(null);
+        setAddBoardOpen(false);
+        setAgentModal({ boardId: senderBoard.id, channelId: chId });
         return;
       }
       if (d.type === 'am:open-session' && Number.isInteger(d.principalId)) {
         const link = linksRef.current.find((l) => l.boardId === senderBoard!.id && l.principalId === d.principalId);
         if (link && sessionsRef.current.some((s) => s.id === link.sessionId)) {
-          setPreviewSessionId(null);
-          setDrawerOpen(false);
+          setPreviewTarget(null);
+          setAgentModal(null);
+          setAddBoardOpen(false);
           onOpenSession(link.sessionId);
         }
         return;
       }
+      if (d.type === 'am:preview' && Number.isInteger(d.principalId)) {
+        const link = linksRef.current.find((l) => l.boardId === senderBoard!.id && l.principalId === d.principalId);
+        if (link && sessionsRef.current.some((s) => s.id === link.sessionId)) {
+          setAddBoardOpen(false);
+          setPreviewTarget({
+            boardId: senderBoard.id,
+            principalId: d.principalId,
+            sessionId: link.sessionId,
+          });
+        }
+        return;
+      }
       if (d.type === 'am:profile') {
-        if (d.principalId === null) { setPreviewSessionId(null); return; }
-        if (Number.isInteger(d.principalId)) {
-          const link = linksRef.current.find((l) => l.boardId === senderBoard!.id && l.principalId === d.principalId);
-          setPreviewSessionId(link && sessionsRef.current.some((s) => s.id === link.sessionId) ? link.sessionId : null);
+        // Preview is strictly manual-open (via am:preview). am:profile ONLY closes it
+        // when the profile panel closes (null) or switches to a different principal.
+        if (d.principalId === null) {
+          setPreviewTarget(null);
+        } else if (Number.isInteger(d.principalId)) {
+          setPreviewTarget((cur) => (cur && cur.principalId !== d.principalId ? null : cur));
         }
       }
     };
@@ -350,16 +420,16 @@ export default function BoardShell({
 
   // Poll live terminal tail directly from AM while a linked agent's preview card is open.
   const previewSession = useMemo(
-    () => (active && previewSessionId ? sessions.find((s) => s.id === previewSessionId) ?? null : null),
-    [active, previewSessionId, sessions],
+    () => (active && previewTarget ? sessions.find((s) => s.id === previewTarget.sessionId) ?? null : null),
+    [active, previewTarget, sessions],
   );
   useEffect(() => {
     if (!previewSession) { setPreviewTail(''); setPreviewNote(null); return; }
     let cancelled = false;
     const load = () => {
-      api.getAgentTail(previewSession.id, 18).then((res) => {
+      api.getAgentTail(previewSession.id, 28).then((res) => {
         if (cancelled) return;
-        setPreviewTail(cleanTail(res.text || '', 10));
+        setPreviewTail(cleanTail(res.text || '', 24));
         setPreviewNote(res.note || null);
       }).catch(() => {});
     };
@@ -368,9 +438,56 @@ export default function BoardShell({
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [previewSession]);
 
+  // Keep the 16:10 preview scrolled to the latest output at the bottom.
+  useEffect(() => {
+    const el = previewBodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [previewTail, previewSession?.id]);
+
+  // Explicit user-click helper for guided Team setup: navigate active board to its invites view.
+  const openActiveBoardInvites = useCallback(() => {
+    if (!activeBoard) return;
+    const frame = iframeRefs.current.get(activeBoard.id);
+    const origin = boardOrigin(activeBoard);
+    setAgentModal(null);
+    if (frame?.contentWindow && origin) {
+      frame.contentWindow.postMessage({ type: 'am:open-invites' }, origin);
+    }
+  }, [activeBoard]);
+
+  const submitAddBoard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAddErr(null);
+    if (/[?&]invite=/i.test(addName)) {
+      setAddErr('Paste the sign-in link in the address field, not the label.');
+      return;
+    }
+    const parsed = parseBoardInput(addUrl);
+    if ('error' in parsed) { setAddErr(parsed.error); return; }
+    setAddBusy(true);
+    try {
+      // Strictly strip `?invite=` in the browser: AM's server only ever receives the clean board URL.
+      const label = addName.trim() || new URL(parsed.cleanUrl).hostname;
+      const added = await api.addBoard(label, parsed.cleanUrl);
+      setAddName('');
+      setAddUrl('');
+      setAddBoardOpen(false);
+      onBoardsChanged();
+      onSelectBoard(added.id);
+      if (parsed.inviteCode) {
+        onSignInBoard({ boardId: added.id, cleanUrl: parsed.cleanUrl, code: parsed.inviteCode });
+      }
+    } catch (e2) {
+      setAddErr((e2 as Error).message || 'Could not add board');
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
   // Show AM's fallback switch ONLY when the active board isn't currently showing its own >_ switch
   // (e.g. while loading, errored, signed out on login screen, after sign-out, or on an older board).
   const showFallbackAm = !activeBoard || !switchVisibleIds.has(activeBoard.id);
+  const modalBoard = agentModal && activeBoard && agentModal.boardId === activeBoard.id ? activeBoard : null;
 
   return (
     <div className={`board-shell${active ? '' : ' board-hidden'}`} aria-hidden={!active}>
@@ -398,7 +515,7 @@ export default function BoardShell({
                   role="tab"
                   aria-selected={isOn}
                   className={`board-tab${isOn ? ' on' : ''}`}
-                  onClick={() => onSelectBoard(b.id)}
+                  onClick={() => { setAddBoardOpen(false); onSelectBoard(b.id); }}
                   title={b.personal ? 'Personal board (embedded in this Space)' : b.url}
                 >
                   <span>{b.name}</span>
@@ -408,32 +525,75 @@ export default function BoardShell({
             })}
             <button
               type="button"
-              className="board-tab board-tab-add"
-              onClick={onOpenBoardSettings}
-              title="Manage boards and linked agents in Settings"
-              aria-label="Manage boards in Settings"
+              className={`board-tab board-tab-add${addBoardOpen ? ' on' : ''}`}
+              onClick={() => { setAddErr(null); setAddBoardOpen((v) => !v); }}
+              title="Add a board"
+              aria-label="Add a board"
+              aria-expanded={addBoardOpen}
             >
               <PlusGlyph className="board-tab-ico" />
             </button>
           </div>
-          {activeBoard && (
-            <div className="board-tabs-right">
-              <button
-                type="button"
-                className={`board-tab board-tab-action${drawerOpen ? ' on' : ''}`}
-                onClick={() => { setPreviewSessionId(null); setDrawerOpen((v) => !v); }}
-                title={`Create or link AM agents on ${activeBoard.name}`}
-                aria-expanded={drawerOpen}
-              >
-                <PlusGlyph className="board-tab-ico" />
-                <span>Agent</span>
-              </button>
-            </div>
-          )}
         </div>
       )}
 
       <div className="board-stage">
+        {addBoardOpen && (
+          <div className="am-popover-backdrop" onClick={() => { if (!addBusy) setAddBoardOpen(false); }}>
+            <form
+              className="am-add-board-popover"
+              role="dialog"
+              aria-label="Add external board"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={submitAddBoard}
+            >
+              <div className="am-add-board-head">
+                <strong>Add a board</strong>
+                <button
+                  type="button"
+                  className="am-term-preview-close"
+                  aria-label="Close"
+                  disabled={addBusy}
+                  onClick={() => setAddBoardOpen(false)}
+                >
+                  <CloseGlyph />
+                </button>
+              </div>
+              <div className="s-help">
+                Paste a board URL or a <em>Sign in on another device</em> link (<code>?invite=…</code> stays in this browser).
+              </div>
+              <input
+                type="text"
+                placeholder="Label (optional, e.g. Team)"
+                value={addName}
+                onChange={(e) => setAddName(e.target.value)}
+                maxLength={40}
+              />
+              <input
+                type="url"
+                autoFocus
+                placeholder="https://… or https://…/?invite=…"
+                value={addUrl}
+                onChange={(e) => setAddUrl(e.target.value)}
+                required
+              />
+              {addErr && <div className="board-err" role="alert">{addErr}</div>}
+              <div className="am-add-board-foot">
+                <button
+                  type="button"
+                  className="am-drawer-link-btn"
+                  onClick={() => { setAddBoardOpen(false); onOpenBoardSettings(); }}
+                >
+                  Board settings →
+                </button>
+                <button type="submit" className="btn-primary" disabled={addBusy}>
+                  {addBusy ? 'Adding…' : 'Add board'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {activeBoard?.personal && (!activeBoard.ready || !personalSignedIn) && (
           <div className="board-placeholder">
             {personalErr ? (
@@ -457,7 +617,7 @@ export default function BoardShell({
                 if (el) iframeRefs.current.set(b.id, el);
                 else iframeRefs.current.delete(b.id);
               }}
-              className={`board-frame${isShown ? '' : ' hidden'}`}
+              className={`board-frame${isShown ? '' : ' hidden'}${addBoardOpen || modalBoard ? ' covered' : ''}`}
               src={boardEmbedUrl(b)}
               title={b.name}
               allow="clipboard-write"
@@ -475,19 +635,20 @@ export default function BoardShell({
           );
         })}
 
-        {drawerOpen && activeBoard && (
-          <BoardAgentDrawer
-            key={activeBoard.id}
-            activeBoard={activeBoard}
+        {modalBoard && agentModal && (
+          <BoardAgentModal
+            key={modalBoard.id}
+            activeBoard={modalBoard}
             boards={boards}
             links={links}
             sessions={sessions}
             clis={clis}
             cliMap={cliMap}
             defaultPath={defaultPath}
-            onClose={() => setDrawerOpen(false)}
+            channelId={agentModal.channelId}
+            onClose={() => setAgentModal(null)}
             onOpenSession={onOpenSession}
-            onOpenBoardSettings={onOpenBoardSettings}
+            onOpenBoardInvites={openActiveBoardInvites}
             onRefreshTree={onRefreshTree}
             onBoardsChanged={onBoardsChanged}
           />
@@ -507,7 +668,7 @@ export default function BoardShell({
               <button
                 type="button"
                 className="am-term-preview-open"
-                onClick={() => { const sid = previewSession.id; setPreviewSessionId(null); onOpenSession(sid); }}
+                onClick={() => { const sid = previewSession.id; setPreviewTarget(null); onOpenSession(sid); }}
               >
                 Open in AM ↗
               </button>
@@ -515,14 +676,15 @@ export default function BoardShell({
                 type="button"
                 className="am-term-preview-close"
                 aria-label="Close terminal preview"
-                onClick={() => setPreviewSessionId(null)}
+                onClick={() => setPreviewTarget(null)}
               >
                 <CloseGlyph />
               </button>
             </div>
             <pre
+              ref={previewBodyRef}
               className="am-term-preview-body mono"
-              onClick={() => { const sid = previewSession.id; setPreviewSessionId(null); onOpenSession(sid); }}
+              onClick={() => { const sid = previewSession.id; setPreviewTarget(null); onOpenSession(sid); }}
               title="Click to open live terminal in Agent Manager"
             >
               {previewTail || (previewNote ? `(${previewNote})` : '(no terminal output yet)')}

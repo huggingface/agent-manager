@@ -1021,11 +1021,29 @@ export default function App() {
   }, [visibleIds, focusedId]);
 
   // actions
-  const createSession = async (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice) => {
+  const linkExtraBoards = async (sessionId: string, extraBoardIds?: string[]) => {
+    if (!extraBoardIds?.length) return;
+    const errs: string[] = [];
+    for (const boardId of extraBoardIds) {
+      const b = boards.find((x) => x.id === boardId);
+      try {
+        await api.linkBoardSession(boardId, sessionId);
+      } catch (e) {
+        errs.push(`${b?.name || boardId}: ${(e as Error).message || 'could not link'}`);
+      }
+    }
+    refreshBoards();
+    if (errs.length) {
+      setToast(`Agent created, but board linking failed — ${errs.join('; ')}`);
+      window.setTimeout(() => setToast(null), 6000);
+    }
+  };
+  const createSession = async (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, extraBoardIds?: string[]) => {
     try {
       const s = await api.createSession(name, cli, groupId, path, launch);
       rememberPath(s.path);
       await refresh();
+      await linkExtraBoards(s.id, extraBoardIds);
       refreshBoards();
       window.setTimeout(refreshBoards, 1200);
       if (groupId) { setActiveRef(`g:${groupId}`); setFocusedId(s.id); }
@@ -1056,7 +1074,7 @@ export default function App() {
       await refresh();
     }
   };
-  const quickStart = async (cli: string, prompt: string, name = '', path = '.', attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice) => {
+  const quickStart = async (cli: string, prompt: string, name = '', path = '.', attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice, extraBoardIds?: string[]) => {
     try {
       let sessionId: string;
       let sessionPath: string | null = path;
@@ -1083,6 +1101,7 @@ export default function App() {
       }
       rememberPath(sessionPath);
       await refresh();
+      await linkExtraBoards(sessionId, extraBoardIds);
       refreshBoards();
       window.setTimeout(refreshBoards, 1200);
       setActiveRef(`s:${sessionId}`);
@@ -1096,8 +1115,8 @@ export default function App() {
   };
   // Creations land in an explicitly targeted group (the group's + button),
   // else the group you're currently looking at; loose otherwise.
-  const newSession = (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice) =>
-    createSession(name, cli, path, groupId ?? activeGroup?.id, launch);
+  const newSession = (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, extraBoardIds?: string[]) =>
+    createSession(name, cli, path, groupId ?? activeGroup?.id, launch, extraBoardIds);
   const newGroup = async (name: string, cart?: { cli: string; count: number }[], path = ROOT_PATH) => {
     let created: string | null = null;
     try {
@@ -1530,6 +1549,7 @@ export default function App() {
         onUnreadTotal={setBoardUnread}
         onRefreshTree={refresh}
         onBoardsChanged={refreshBoards}
+        onSignInBoard={startBoardSignIn}
         pendingOpenDm={pendingOpenDm}
         onPendingDmHandled={() => setPendingOpenDm(null)}
         pendingSignIn={pendingBoardSignIn}
@@ -1634,6 +1654,7 @@ export default function App() {
         onToggleOverviewHidden={toggleOverviewHidden}
         onOpenBoards={boards.length > 0 ? openBoardsView : undefined}
         boardUnread={boardUnread}
+        boards={boards}
       />
 
       <div className="main">
