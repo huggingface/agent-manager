@@ -294,7 +294,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
       boardFetch(board.url, agentToken, 'PUT', `/principals/${principal.id}/pattern`, { seed })
         .catch((e) => log.warn(`[boards] pattern for ${principal.external_id}: ${e.message}`));
     }
-    const link = { boardId, principalId: principal.id, sessionId: s.id, name: principal.external_id, role: principal.role, ownerId: principal.owner?.id ?? null, owner: principal.owner?.external_id == null ? null : oneLine(principal.owner.external_id, 128), cursor: null };
+    const link = { boardId, principalId: principal.id, sessionId: s.id, name: principal.external_id, ownerId: principal.owner?.id ?? null, owner: principal.owner?.external_id == null ? null : oneLine(principal.owner.external_id, 128), cursor: null };
     state.links.push(link); save();
     startLoop(link);
     return link;
