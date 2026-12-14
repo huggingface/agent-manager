@@ -8,6 +8,8 @@ import { MODE_CTRL, THEMES } from './TerminalPane';
 // never gives it control of the grid and ignores anything it sends. On this
 // side the terminal takes no keys (disableStdin), never focuses and sends
 // nothing. The font shrinks so the agent's full width fits the card.
+const FONT = "'Geist Mono', ui-monospace, 'SF Mono', Menlo, 'Cascadia Code', monospace";
+
 export default function WatchTerminal({ sessionId }: { sessionId: string }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [note, setNote] = useState<string | null>('Connecting…');
@@ -17,7 +19,7 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
     if (!box) return undefined;
     const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     const term = new Terminal({
-      fontFamily: "'Geist Mono', ui-monospace, 'SF Mono', Menlo, 'Cascadia Code', monospace",
+      fontFamily: FONT,
       fontSize: 11,
       disableStdin: true,
       cursorBlink: false,
@@ -28,21 +30,24 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
     term.textarea?.setAttribute('tabindex', '-1'); // never reachable by keyboard focus
 
     // Fit the agent's grid into the card by font size (the grid is the agent's,
-    // not ours): measure the rendered screen and scale the font to fill the box.
-    const fitFont = () => {
-      const w = box.clientWidth - 8, h = box.clientHeight - 8;
-      const screen = box.querySelector('.xterm-screen') as HTMLElement | null;
-      if (w <= 0 || h <= 0 || !screen || !screen.offsetWidth || !screen.offsetHeight) return;
-      const cur = term.options.fontSize || 11;
-      const next = Math.max(6, Math.min(16, Math.floor(cur * Math.min(w / screen.offsetWidth, h / screen.offsetHeight) * 4) / 4));
-      if (Math.abs(next - cur) >= 0.25) term.options.fontSize = next;
+    // not ours): from the font's own character width and the grid's cols x rows.
+    const ctx = document.createElement('canvas').getContext('2d');
+    const charRatio = () => {
+      if (!ctx) return 0.6;
+      ctx.font = `100px ${FONT}`;
+      return ctx.measureText('M'.repeat(20)).width / 2000 || 0.6;
     };
-    // Re-fit when the card resizes and when xterm redraws at a new font size, so
-    // the font converges on the largest size that fits.
+    const fitFont = () => {
+      const w = box.clientWidth - 10, h = box.clientHeight - 10;
+      if (w <= 0 || h <= 0 || !term.cols || !term.rows) return;
+      const byW = w / (term.cols * charRatio());
+      const byH = h / (term.rows * 1.2);
+      const next = Math.max(6, Math.min(16, Math.floor(Math.min(byW, byH) * 4) / 4));
+      if (term.options.fontSize !== next) term.options.fontSize = next;
+    };
+    // Re-fit when the card resizes (and on each grid change below).
     const ro = new ResizeObserver(() => fitFont());
     ro.observe(box);
-    const screenEl = box.querySelector('.xterm-screen');
-    if (screenEl) ro.observe(screenEl);
 
     let ws: WebSocket | null = null;
     let closed = false;
