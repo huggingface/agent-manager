@@ -31,11 +31,15 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
 
     // Fit the agent's grid into the card by font size (the grid is the agent's,
     // not ours): from the font's own character width and the grid's cols x rows.
-    const ctx = document.createElement('canvas').getContext('2d');
+    // Measured like xterm measures its cells: a hidden span in the page's font.
     const charRatio = () => {
-      if (!ctx) return 0.6;
-      ctx.font = `100px ${FONT}`;
-      return ctx.measureText('M'.repeat(20)).width / 2000 || 0.6;
+      const probe = document.createElement('span');
+      probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font-family:${FONT};font-size:100px`;
+      probe.textContent = 'W'.repeat(20);
+      box.appendChild(probe);
+      const r = probe.getBoundingClientRect().width / 2000;
+      probe.remove();
+      return r > 0.3 ? r : 0.62;
     };
     const fitFont = () => {
       const w = box.clientWidth - 10, h = box.clientHeight - 10;
