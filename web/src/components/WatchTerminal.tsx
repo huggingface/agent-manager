@@ -37,8 +37,12 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
       const next = Math.max(6, Math.min(16, Math.floor(cur * Math.min(w / screen.offsetWidth, h / screen.offsetHeight) * 4) / 4));
       if (Math.abs(next - cur) >= 0.25) term.options.fontSize = next;
     };
-    const ro = new ResizeObserver(fitFont);
+    // Re-fit when the card resizes and when xterm redraws at a new font size, so
+    // the font converges on the largest size that fits.
+    const ro = new ResizeObserver(() => fitFont());
     ro.observe(box);
+    const screenEl = box.querySelector('.xterm-screen');
+    if (screenEl) ro.observe(screenEl);
 
     let ws: WebSocket | null = null;
     let closed = false;
@@ -57,7 +61,7 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
               term.write('', () => {
                 if (m.reset) { term.reset(); term.clear(); }
                 if (term.cols !== m.cols || term.rows !== m.rows) term.resize(m.cols, m.rows);
-                requestAnimationFrame(() => { fitFont(); requestAnimationFrame(fitFont); });
+                fitFont();
               });
             }
           } catch { /* ignore */ }
