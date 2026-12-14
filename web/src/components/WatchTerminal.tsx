@@ -41,14 +41,18 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
       probe.remove();
       return r > 0.3 ? r : 0.62;
     };
-    // xterm rounds cells to whole pixels, so font size alone cannot fill the card.
-    // Pick a font a little too large, then scale the drawn screen down to fit.
-    const scaleToFit = () => {
-      const el = term.element, screen = box.querySelector('.xterm-screen') as HTMLElement | null;
-      if (!el || !screen || !screen.offsetWidth || !screen.offsetHeight) return;
-      const k = Math.min(1, (box.clientWidth - 8) / screen.offsetWidth, (box.clientHeight - 8) / screen.offsetHeight);
-      el.style.transformOrigin = '0 0';
-      el.style.transform = k < 1 ? `scale(${k})` : '';
+    // xterm rounds cells to whole pixels, so start from an estimate a little too
+    // large and step down until the drawn screen fits (scaling it would blur).
+    let tries = 0;
+    const shrinkToFit = () => {
+      const screen = box.querySelector('.xterm-screen') as HTMLElement | null;
+      if (!screen || !screen.offsetWidth) return;
+      const over = screen.offsetWidth > box.clientWidth - 8 || screen.offsetHeight > box.clientHeight - 8;
+      const cur = term.options.fontSize || 11;
+      if (over && cur > 6 && tries++ < 12) {
+        term.options.fontSize = cur - 0.5;
+        requestAnimationFrame(() => requestAnimationFrame(shrinkToFit));
+      }
     };
     const fitFont = () => {
       const w = box.clientWidth - 8, h = box.clientHeight - 8;
@@ -57,7 +61,8 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
       const byH = h / (term.rows * 1.2);
       const next = Math.max(6, Math.min(16, Math.ceil(Math.min(byW, byH) * 2) / 2 + 0.5));
       if (term.options.fontSize !== next) term.options.fontSize = next;
-      requestAnimationFrame(() => requestAnimationFrame(scaleToFit));
+      tries = 0;
+      requestAnimationFrame(() => requestAnimationFrame(shrinkToFit));
     };
     // Re-fit when the card resizes (and on each grid change below).
     const ro = new ResizeObserver(() => fitFont());
