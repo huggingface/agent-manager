@@ -148,6 +148,19 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     if (!operatorToken) throw new Error('the personal board has no operator token');
   }
 
+  // A board restored from an older snapshot lacks the newest agents, and hands
+  // their ids to new ones. A Personal link whose id no longer belongs to the same
+  // handle is stale: drop it, or every new agent would clash with it.
+  async function dropStaleLinks() {
+    const { principals } = await boardFetch(personalUrl, operatorToken, 'GET', '/principals');
+    if (!Array.isArray(principals)) return;
+    const byId = new Map(principals.map((p) => [p.id, p.external_id]));
+    for (const l of state.links.filter((x) => x.boardId === PERSONAL && byId.get(x.principalId) !== x.name)) {
+      log.warn(`[boards] personal: @${l.name} (id ${l.principalId}) is not on the restored board; unlinking ${l.sessionId}`);
+      unlink(PERSONAL, l.sessionId);
+    }
+  }
+
   function spawnBoard() {
     child = spawn(cfg.bin, ['serve', '--data-dir', cfg.liveDir, '--host', '127.0.0.1', '--port', String(cfg.port),
       '--replica', cfg.replicaDir, '--log-level', 'warning'], { stdio: ['ignore', 'inherit', 'inherit'] });
@@ -178,6 +191,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
       if ((me.display_name ?? me.principal?.display_name) === 'operator') {
         await boardFetch(personalUrl, operatorToken, 'PATCH', `/principals/${ownerId}`, { display_name: cfg.owner }).catch(() => {});
       }
+      await dropStaleLinks();
       ready = true;
       log.log(`[boards] personal board ready on ${personalUrl}`);
     } catch (e) {
@@ -281,7 +295,12 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
         || (principal.owner?.id != null && !isId(principal.owner.id))) {
       throw new ApiError(502, 'board-answer-invalid', 'The board answered with an id or handle AM does not accept.');
     }
-    if (state.links.some((l) => l.boardId === boardId && l.principalId === principal.id)) {
+    const clash = state.links.find((l) => l.boardId === boardId && l.principalId === principal.id);
+    if (clash && board.personal && inviteCode && clash.name !== principal.external_id) {
+      // A fresh join got an id a stale link still holds (see dropStaleLinks).
+      log.warn(`[boards] personal: id ${principal.id} is now @${principal.external_id}; dropping the stale link to ${clash.sessionId}`);
+      unlink(boardId, clash.sessionId);
+    } else if (clash) {
       throw new ApiError(409, 'already-linked', 'That board agent is already linked to another session.');
     }
     // The session or board may have gone while we waited on the board.

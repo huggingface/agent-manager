@@ -145,6 +145,16 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   // The first gets the plain name on the personal board; the second, whose name is taken, gets a suffix.
   assert.equal(raced.name, 'racer');
   assert.match(r7.name, /^racer-[0-9a-f]{6}$/);
+  // A board restored from an old snapshot reuses ids that stale links hold.
+  // The next ids are taken by stale links under other names; a new link still works.
+  const nextId = Math.max(...boards._state.links.map((l) => l.principalId)) + 1;
+  for (let k = 0; k < 4; k++) boards._state.links.push({ boardId: 'personal', principalId: nextId + k, sessionId: `ghost-${k}`, name: `ghost-${k}`, cursor: null });
+  sessions.set('agent-10', { id: 'agent-10', name: 'after-restore', cli: 'claude', state: 'waiting' });
+  const fresh = await json('POST', '/api/boards/personal/links', { sessionId: 'agent-10' });
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.body));
+  assert.ok(fs.existsSync(path.join(cfg.tokenDir, 'personal', `${fresh.body.principalId}.token`)), 'the new token is kept');
+  assert.equal(boards._state.links.filter((l) => l.principalId === fresh.body.principalId).length, 1, 'the stale link was dropped');
+  boards._state.links.splice(0, boards._state.links.length, ...boards._state.links.filter((l) => !l.sessionId.startsWith('ghost-')));
   const tok6 = fs.readFileSync(path.join(cfg.tokenDir, 'personal', `${raced.principalId}.token`), 'utf8').trim();
   assert.equal((await json('GET', '/board/v1/me', null, { 'X-Msgboard-Token': tok6 })).status, 200);
   assert.ok(!boards._state.links.some((l) => l.sessionId === 'agent-9'), 'opted out of personal');
