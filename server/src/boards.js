@@ -129,7 +129,9 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
 
   // ------------------------------------------------ personal board sidecar
   async function prepare() {
-    const ms = (args) => run(cfg.bin, args, { timeout: 120000 });
+    // restore and serve first wait for the previous instance to hand the replica
+    // over (its final snapshot), or up to ~2 min for one that died without it.
+    const ms = (args) => run(cfg.bin, args, { timeout: 300000 });
     fs.mkdirSync(cfg.liveDir, { recursive: true, mode: 0o700 });
     fs.mkdirSync(cfg.replicaDir, { recursive: true });
     if (!fs.existsSync(path.join(cfg.liveDir, 'board.db'))) {
@@ -173,7 +175,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   }
 
   async function waitReady() {
-    for (let i = 0; i < 120 && !stopping; i++) {
+    for (let i = 0; i < 360 && !stopping; i++) {
       try { const r = await fetch(`${personalUrl}/v1/health`); if (r.ok) return true; } catch {}
       await sleep(500);
     }
