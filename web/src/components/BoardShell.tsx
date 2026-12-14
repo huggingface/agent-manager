@@ -12,7 +12,6 @@ import type { BoardInfo, BoardLink, Cli, Session } from '../types';
 import { STATE_LABEL } from '../types';
 import BoardAgentModal from './BoardAgentModal';
 import ConversationView from './conversation/ConversationView';
-import Composer from './conversation/Composer';
 import WatchTerminal from './WatchTerminal';
 import StateLogo from './StateLogo';
 import { AM_MARK_ICON, AmMark, CloseGlyph, PlusGlyph } from './icons';
@@ -425,20 +424,6 @@ export default function BoardShell({
     () => (active && previewTarget ? sessions.find((s) => s.id === previewTarget.sessionId) ?? null : null),
     [active, previewTarget, sessions],
   );
-  // The Terminal card's send box: an explicit Send only, through AM's usual prompt path.
-  const [termDraft, setTermDraft] = useState('');
-  const [termSending, setTermSending] = useState(false);
-  const [termSendErr, setTermSendErr] = useState<string | null>(null);
-  useEffect(() => { setTermDraft(''); setTermSendErr(null); }, [previewSession?.id]);
-  const sendFromCard = async () => {
-    const text = termDraft.trim();
-    if (!previewSession || !text || termSending) return;
-    setTermSending(true); setTermSendErr(null);
-    try { await api.sendInput(previewSession.id, text); setTermDraft(''); }
-    catch (e) { setTermSendErr((e as Error).message || 'Could not send'); }
-    finally { setTermSending(false); }
-  };
-
   // Explicit user-click helper for guided Team setup: navigate active board to its invites view.
   const openActiveBoardInvites = useCallback(() => {
     if (!activeBoard) return;
@@ -706,19 +691,12 @@ export default function BoardShell({
                   session={previewSession}
                   paused={false}
                   isMobile={false}
+                  readOnly
                 />
               </div>
             ) : (
               <div className="am-term-preview-live">
                 <WatchTerminal key={previewSession.id} sessionId={previewSession.id} />
-                <Composer
-                  className="am-term-preview-composer"
-                  draft={termDraft}
-                  sending={termSending}
-                  onChange={setTermDraft}
-                  onSend={sendFromCard}
-                />
-                {termSendErr && <div className="board-err" role="alert">{termSendErr}</div>}
               </div>
             )}
           </div>

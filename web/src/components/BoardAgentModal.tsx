@@ -766,7 +766,7 @@ export default function BoardAgentModal({
                   <button type="submit" className="btn-primary" disabled={!sel || creating}>
                     {creating
                       ? (brief.trim() ? 'Creating & sending brief…' : 'Creating…')
-                      : `Create & add to ${activeBoard.name}`}
+                      : 'Create'}
                   </button>
                   <button type="button" className="btn-ghost" onClick={onClose} disabled={creating}>
                     Close
