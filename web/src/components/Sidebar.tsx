@@ -30,6 +30,11 @@ export interface QuickStartAttachmentOptions {
   onSessionCreated: (id: string) => void;
 }
 
+export interface BoardCreateChoice {
+  skipPersonalAutoLink?: boolean;
+  extraBoardIds?: string[];
+}
+
 // Folded groups, remembered across reloads.
 const COLLAPSED_KEY = 'am-collapsed';
 
@@ -67,8 +72,8 @@ export default function Sidebar({
   onOpenSettings: () => void;
   /** Dev-preview Spaces only: what code runs, and a quick switch. */
   previewBar?: ReactNode;
-  onNewSession: (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, extraBoardIds?: string[]) => void;
-  onNewGroup: (name: string, cart?: { cli: string; count: number }[], path?: string) => void | Promise<void>;
+  onNewSession: (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, boardChoice?: BoardCreateChoice) => void;
+  onNewGroup: (name: string, cart?: { cli: string; count: number }[], path?: string, boardChoice?: BoardCreateChoice) => void | Promise<void>;
   onRenameGroup: (id: string, name: string) => void;
   onRenameSession: (id: string, name: string) => void;
   onDeleteGroup: (id: string) => void;
@@ -91,11 +96,11 @@ export default function Sidebar({
   onOpenBoards?: () => void;
   boardUnread?: number;
   boards?: BoardInfo[];
-  onQuickStart: (cli: string, prompt: string, name?: string, path?: string, attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice, extraBoardIds?: string[]) => Promise<void>;
+  onQuickStart: (cli: string, prompt: string, name?: string, path?: string, attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice, boardChoice?: BoardCreateChoice) => Promise<void>;
   // Creating a session up front so an attachment has somewhere to go (#76).
   // Nothing to do with the row's controls, which is why both survive the same
   // resolution.
-  onPrepareQuickStart: (cli: string, name?: string, path?: string, launch?: LaunchChoice) => Promise<Session>;
+  onPrepareQuickStart: (cli: string, name?: string, path?: string, launch?: LaunchChoice, boardChoice?: BoardCreateChoice) => Promise<Session>;
   onAbandonQuickStart: (id: string) => Promise<void>;
   // Everything kept out of the working list, by either road…
   archived: Set<string>;
@@ -121,20 +126,38 @@ export default function Sidebar({
   // Model / effort for the agent about to be created; reset with the CLI.
   const [quickLaunch, setQuickLaunch] = useState<LaunchChoice>({});
   useEffect(() => { setQuickLaunch({}); }, [quickCli]);
-  // Optional extra boards to link when creating a local agent from AM's create modal.
+  // Optional board links when creating a local agent or group from AM's modal.
+  // Personal starts checked when auto-link is on, but can always be unchecked per creation.
   const [quickBoardIds, setQuickBoardIds] = useState<Set<string>>(() => new Set());
   const personalBoard = useMemo(() => boards.find((b) => b.personal) ?? null, [boards]);
   const personalAutoLink = !!personalBoard && personalBoard.autoLink !== false;
-  const quickLinkableBoards = useMemo(
-    () => boards.filter((b) => (b.personal && !personalAutoLink) || (!b.personal && b.hasInvite)),
-    [boards, personalAutoLink],
+  const selectableBoards = useMemo(
+    () => boards.filter((b) => b.personal || b.hasInvite),
+    [boards],
   );
+  const defaultBoardIds = () => {
+    const init = new Set<string>();
+    if (personalBoard && personalAutoLink) init.add(personalBoard.id);
+    return init;
+  };
   const toggleQuickBoard = (id: string) => {
+    if (personalBoard && id === personalBoard.id) resetQuickTarget();
     setQuickBoardIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
+  };
+  const buildBoardChoice = (): BoardCreateChoice | undefined => {
+    const skipPersonalAutoLink = !!(personalBoard && personalAutoLink && !quickBoardIds.has(personalBoard.id));
+    const extraBoardIds = selectableBoards
+      .filter((b) => quickBoardIds.has(b.id) && !(b.personal && personalAutoLink))
+      .map((b) => b.id);
+    if (!skipPersonalAutoLink && !extraBoardIds.length) return undefined;
+    return {
+      ...(skipPersonalAutoLink ? { skipPersonalAutoLink: true } : {}),
+      ...(extraBoardIds.length ? { extraBoardIds } : {}),
+    };
   };
   const [quickError, setQuickError] = useState<string | null>(null);
   const [quickImages, setQuickImages] = useState<PendingAttachment[]>([]);
@@ -222,7 +245,7 @@ export default function Sidebar({
     if (!quickCli || isRemote(quickCli)) throw new Error('Choose a local agent before attaching files.');
     if (!quickPrepareRef.current) {
       quickPrepareRef.current = onPrepareQuickStart(
-        quickCli, quickName.trim(), quickLoc, quickLaunch,
+        quickCli, quickName.trim(), quickLoc, quickLaunch, buildBoardChoice(),
       );
     }
     const preparing = quickPrepareRef.current;
@@ -355,14 +378,6 @@ export default function Sidebar({
   // A deprecated CLI is never offered for a new session; its existing ones
   // stay in the tree with a notice (DeprecatedNotice).
   const quickable = creatable(clis).filter((c) => c.id !== 'shell' && !isPassive(c.id) && !isRemote(c.id));
-  // The picker is a 6-column grid. A seventh CLI used to wrap onto a third row
-  // by itself; instead the overflow joins the second row, ahead of the session
-  // types and separated from them by a real empty cell. Slicing by the column
-  // count rather than naming a CLI means the next one added lands there too,
-  // instead of stranding itself again.
-  const QUICK_COLUMNS = 6;
-  const quickRowOne = quickable.slice(0, QUICK_COLUMNS);
-  const quickWrapped = quickable.slice(QUICK_COLUMNS);
   const remoteCli = clis.find((c) => isRemote(c.id)) || null;
   const shellCli = clis.find((c) => c.id === 'shell') || null;
   const filesCli = clis.find((c) => c.id === 'files') || null;
@@ -436,7 +451,7 @@ export default function Sidebar({
     rememberQuickSession(null);
     setQuickCli((q) => q ?? (quickable.find((c) => c.available && c.ready)?.id || quickable.find((c) => c.available)?.id || null));
     setQuickMode('agent');
-    setQuickBoardIds(new Set());
+    setQuickBoardIds(defaultBoardIds());
     setQuickLoc(defaultPath || '.');
     setGroupLoc(defaultPath || '.');
     setPanel('quick');
@@ -480,9 +495,7 @@ export default function Sidebar({
     setQuickError(null);
     try {
       const isPromptableLocal = quickCli !== 'shell' && !isPassive(quickCli) && !isRemote(quickCli);
-      const selectedBoards = isPromptableLocal
-        ? [...quickBoardIds].filter((id) => quickLinkableBoards.some((b) => b.id === id))
-        : [];
+      const boardChoice = isPromptableLocal ? buildBoardChoice() : undefined;
       await onQuickStart(
         quickCli, p, quickName.trim(), quickLoc,
         quickSessionId || quickImages.length ? {
@@ -491,11 +504,11 @@ export default function Sidebar({
           onSessionCreated: rememberQuickSession,
         } : undefined,
         quickLaunch,
-        selectedBoards.length ? selectedBoards : undefined,
+        boardChoice,
       );
       setQuickPrompt('');
       setQuickName('');
-      setQuickBoardIds(new Set());
+      setQuickBoardIds(defaultBoardIds());
       completePanel();
     } catch (error) {
       setQuickError(error instanceof Error ? error.message : 'could not quickstart the agent');
@@ -506,8 +519,8 @@ export default function Sidebar({
     const items = Object.entries(cart).filter(([, n]) => n > 0).map(([cli, count]) => ({ cli, count }));
     setQuickSending(true); setQuickError(null);
     try {
-      await onNewGroup(groupName.trim() || 'Group', items, groupLoc);
-      setGroupName(''); setCart({}); closePanel();
+      await onNewGroup(groupName.trim() || 'Group', items, groupLoc, buildBoardChoice());
+      setGroupName(''); setCart({}); setQuickBoardIds(defaultBoardIds()); closePanel();
     } catch (error) {
       setQuickError(error instanceof Error ? error.message : 'Could not create the group.');
     } finally { setQuickSending(false); }
@@ -809,18 +822,43 @@ export default function Sidebar({
     return anyVisible ? GroupBlock(g) : null;
   };
 
-  // One definition for both rows: a wrapped CLI is the same button in a
-  // different cell, and nothing about it should differ because of where it sat.
+  // Clean labeled tile for every agent harness in the centered modal.
   const quickCliButton = (c: typeof quickable[number]) => (
     <button
+      type="button"
       key={c.id}
-      className={`quick-cli${quickMode === 'agent' && quickCli === c.id ? ' on' : ''}${c.available ? '' : ' off'}`}
+      className={`quick-cli quick-cli-labeled${quickMode === 'agent' && quickCli === c.id ? ' on' : ''}${c.available ? '' : ' off'}`}
       title={cliTitle(c)}
       disabled={!c.available || quickSending || quickImages.length > 0}
       style={quickMode === 'agent' && quickCli === c.id ? { borderColor: c.color } : undefined}
       onClick={() => { setQuickMode('agent'); if (quickCli !== c.id) resetQuickTarget(); setQuickCli(c.id); }}
-    ><Logo cli={c.id} size={14} /></button>
+    >
+      <Logo cli={c.id} size={14} />
+      <span className="quick-cli-lbl">{c.label}</span>
+    </button>
   );
+
+  const renderBoardsStrip = () => {
+    if (selectableBoards.length === 0) return null;
+    return (
+      <div className="am-modal-boards-strip">
+        <span className="w-label">Boards</span>
+        <div className="am-modal-boards-checks">
+          {selectableBoards.map((b) => (
+            <label key={b.id} className="am-drawer-check">
+              <input
+                type="checkbox"
+                disabled={quickSending || quickImages.length > 0}
+                checked={quickBoardIds.has(b.id)}
+                onChange={() => toggleQuickBoard(b.id)}
+              />
+              <span>{b.name}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <aside className="sidebar">
@@ -886,46 +924,56 @@ export default function Sidebar({
                   addQuickImages(filesFromTransfer(event.dataTransfer));
                 }}
               >
-                <div className="quick-clis">
-                  {quickRowOne.map(quickCliButton)}
-                </div>
-                <div className="quick-clis quick-clis-2">
-                  {quickWrapped.map(quickCliButton)}
-                  {quickWrapped.length > 0 && <span className="quick-gap" aria-hidden="true" />}
-                  <button
-                    className={`quick-cli quick-grp${quickMode === 'group' ? ' on' : ''}`}
-                    title="Group — several agents created together, sharing a folder"
-                    disabled={quickSending || quickImages.length > 0}
-                    onClick={() => { resetQuickTarget(); setQuickMode('group'); }}
-                  >
-                    <span className="grp-mini">
-                      <Logo cli="claude" size={8} />
-                      <Logo cli="codex" size={8} />
-                      <Logo cli="hermes" size={8} />
-                      <Logo cli="openclaw" size={8} />
-                    </span>
-                  </button>
-                  {remoteCli && (
+                <div className="am-quick-picker">
+                  <div className="am-quick-grid-3">
+                    {quickable.map(quickCliButton)}
+                  </div>
+                  <div className="am-quick-other-row">
                     <button
-                      className={`quick-cli${quickMode === 'agent' && quickCli === 'remote' ? ' on' : ''}`}
-                      title={cliTitle(remoteCli)}
+                      type="button"
+                      className={`quick-cli quick-cli-labeled quick-grp${quickMode === 'group' ? ' on' : ''}`}
+                      title="Group — several agents created together, sharing a folder"
                       disabled={quickSending || quickImages.length > 0}
-                      style={quickMode === 'agent' && quickCli === 'remote' ? { borderColor: remoteCli.color } : undefined}
-                      onClick={() => {
-                        resetQuickTarget(); setQuickMode('agent'); setQuickCli('remote'); setQuickError(null);
-                      }}
-                    ><Logo cli="remote" size={14} /></button>
-                  )}
-                  {[shellCli, filesCli].filter(Boolean).map((c) => (
-                    <button
-                      key={c!.id}
-                      className={`quick-cli${quickMode === 'agent' && quickCli === c!.id ? ' on' : ''}${c!.available ? '' : ' off'}`}
-                      title={cliTitle(c!)}
-                      disabled={!c!.available || quickSending || quickImages.length > 0}
-                      style={quickMode === 'agent' && quickCli === c!.id ? { borderColor: c!.color } : undefined}
-                      onClick={() => { setQuickMode('agent'); if (quickCli !== c!.id) resetQuickTarget(); setQuickCli(c!.id); }}
-                    ><Logo cli={c!.id} size={14} /></button>
-                  ))}
+                      onClick={() => { resetQuickTarget(); setQuickMode('group'); }}
+                    >
+                      <span className="grp-mini">
+                        <Logo cli="claude" size={8} />
+                        <Logo cli="codex" size={8} />
+                        <Logo cli="hermes" size={8} />
+                        <Logo cli="openclaw" size={8} />
+                      </span>
+                      <span className="quick-cli-lbl">Group</span>
+                    </button>
+                    {remoteCli && (
+                      <button
+                        type="button"
+                        className={`quick-cli quick-cli-labeled${quickMode === 'agent' && quickCli === 'remote' ? ' on' : ''}`}
+                        title={cliTitle(remoteCli)}
+                        disabled={quickSending || quickImages.length > 0}
+                        style={quickMode === 'agent' && quickCli === 'remote' ? { borderColor: remoteCli.color } : undefined}
+                        onClick={() => {
+                          resetQuickTarget(); setQuickMode('agent'); setQuickCli('remote'); setQuickError(null);
+                        }}
+                      >
+                        <Logo cli="remote" size={14} />
+                        <span className="quick-cli-lbl">Remote</span>
+                      </button>
+                    )}
+                    {[shellCli, filesCli].filter(Boolean).map((c) => (
+                      <button
+                        type="button"
+                        key={c!.id}
+                        className={`quick-cli quick-cli-labeled${quickMode === 'agent' && quickCli === c!.id ? ' on' : ''}${c!.available ? '' : ' off'}`}
+                        title={cliTitle(c!)}
+                        disabled={!c!.available || quickSending || quickImages.length > 0}
+                        style={quickMode === 'agent' && quickCli === c!.id ? { borderColor: c!.color } : undefined}
+                        onClick={() => { setQuickMode('agent'); if (quickCli !== c!.id) resetQuickTarget(); setQuickCli(c!.id); }}
+                      >
+                        <Logo cli={c!.id} size={14} />
+                        <span className="quick-cli-lbl">{c!.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {quickMode === 'agent' ? (
@@ -998,30 +1046,7 @@ export default function Sidebar({
                       onRemove={removeQuickImage}
                       onRetry={retryQuickImage}
                     />
-                    {quickCli && quickCli !== 'shell' && !isPassive(quickCli) && !isRemote(quickCli) && (personalBoard || quickLinkableBoards.length > 0) && (
-                      <div className="am-modal-boards-strip">
-                        <span className="w-label">Boards</span>
-                        <div className="am-modal-boards-checks">
-                          {personalBoard && personalAutoLink && (
-                            <label className="am-drawer-check am-check-muted">
-                              <input type="checkbox" checked disabled />
-                              <span>{personalBoard.name} (auto)</span>
-                            </label>
-                          )}
-                          {quickLinkableBoards.map((b) => (
-                            <label key={b.id} className="am-drawer-check">
-                              <input
-                                type="checkbox"
-                                disabled={quickSending}
-                                checked={quickBoardIds.has(b.id)}
-                                onChange={() => toggleQuickBoard(b.id)}
-                              />
-                              <span>{b.name}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    {quickCli && quickCli !== 'shell' && !isPassive(quickCli) && !isRemote(quickCli) && renderBoardsStrip()}
                     <div className="widget-actions">
                       <button className="btn-primary" onClick={submitQuick} disabled={quickSending || quickFilesBlocked}>{quickSending ? 'Starting…' : `Create${quickPrompt.trim() || quickImages.length ? ' & send' : ''}`}</button>
                       <button className="btn-ghost" onClick={closePanel} disabled={quickSending}>Cancel</button>
@@ -1053,6 +1078,7 @@ export default function Sidebar({
                         );
                       })}
                     </div>
+                    {renderBoardsStrip()}
                     <div className="widget-actions">
                       <button className="btn-primary" onClick={submitGroup} disabled={quickSending}>{quickSending ? 'Creating…' : 'Create group'}</button>
                       <button className="btn-ghost" onClick={() => { setCart({}); closePanel(); }} disabled={quickSending}>Cancel</button>

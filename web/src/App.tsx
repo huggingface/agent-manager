@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Sidebar from './components/Sidebar';
-import type { QuickStartAttachmentOptions } from './components/Sidebar';
+import type { BoardCreateChoice, QuickStartAttachmentOptions } from './components/Sidebar';
 import BoardShell, { type PendingOpenDm } from './components/BoardShell';
 import type { PendingBoardSignIn } from './lib/boardLink';
 import TerminalPane from './components/TerminalPane';
@@ -1021,29 +1021,32 @@ export default function App() {
   }, [visibleIds, focusedId]);
 
   // actions
-  const linkExtraBoards = async (sessionId: string, extraBoardIds?: string[]) => {
-    if (!extraBoardIds?.length) return;
+  const linkSessionsToBoards = async (targets: { id: string; name: string }[], extraBoardIds?: string[]) => {
+    if (!extraBoardIds?.length || !targets.length) return;
     const errs: string[] = [];
-    for (const boardId of extraBoardIds) {
-      const b = boards.find((x) => x.id === boardId);
-      try {
-        await api.linkBoardSession(boardId, sessionId);
-      } catch (e) {
-        errs.push(`${b?.name || boardId}: ${(e as Error).message || 'could not link'}`);
+    for (const s of targets) {
+      for (const boardId of extraBoardIds) {
+        const b = boards.find((x) => x.id === boardId);
+        try {
+          await api.linkBoardSession(boardId, s.id);
+        } catch (e) {
+          errs.push(`${s.name} → ${b?.name || boardId}: ${(e as Error).message || 'could not link'}`);
+        }
       }
     }
     refreshBoards();
     if (errs.length) {
-      setToast(`Agent created, but board linking failed — ${errs.join('; ')}`);
-      window.setTimeout(() => setToast(null), 6000);
+      setToast(`Created, but some board links failed — ${errs.join('; ')}`);
+      window.setTimeout(() => setToast(null), 6500);
     }
   };
-  const createSession = async (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, extraBoardIds?: string[]) => {
+  const createSession = async (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, boardChoice?: BoardCreateChoice) => {
     try {
-      const s = await api.createSession(name, cli, groupId, path, launch);
+      const boardsParam = boardChoice?.skipPersonalAutoLink ? { personal: false } : undefined;
+      const s = await api.createSession(name, cli, groupId, path, launch, boardsParam);
       rememberPath(s.path);
       await refresh();
-      await linkExtraBoards(s.id, extraBoardIds);
+      await linkSessionsToBoards([{ id: s.id, name: s.name }], boardChoice?.extraBoardIds);
       refreshBoards();
       window.setTimeout(refreshBoards, 1200);
       if (groupId) { setActiveRef(`g:${groupId}`); setFocusedId(s.id); }
@@ -1052,8 +1055,9 @@ export default function App() {
   };
   // Quickstart: server boots the agent and types the prompt; we jump straight
   // to the new pane so you watch it happen.
-  const prepareQuickStart = async (cli: string, name = '', path = '.', launch?: LaunchChoice) => {
-    const created = await api.createSession(name, cli, undefined, path, launch);
+  const prepareQuickStart = async (cli: string, name = '', path = '.', launch?: LaunchChoice, boardChoice?: BoardCreateChoice) => {
+    const boardsParam = boardChoice?.skipPersonalAutoLink ? { personal: false } : undefined;
+    const created = await api.createSession(name, cli, undefined, path, launch, boardsParam);
     rememberPath(created.path);
     await refresh();
     return created;
@@ -1074,18 +1078,21 @@ export default function App() {
       await refresh();
     }
   };
-  const quickStart = async (cli: string, prompt: string, name = '', path = '.', attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice, extraBoardIds?: string[]) => {
+  const quickStart = async (cli: string, prompt: string, name = '', path = '.', attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice, boardChoice?: BoardCreateChoice) => {
     try {
       let sessionId: string;
+      let sessionName = name || cli;
       let sessionPath: string | null = path;
+      const boardsParam = boardChoice?.skipPersonalAutoLink ? { personal: false } : undefined;
       if (attachmentOptions && (attachmentOptions.sessionId || attachmentOptions.attachments.length)) {
         if (attachmentOptions.sessionId) {
           sessionId = attachmentOptions.sessionId;
         } else {
           // Defensive fallback for a submit racing the target-creation render.
           // Normal attachment uploads create this stopped target immediately.
-          const created = await prepareQuickStart(cli, name, path, launch);
+          const created = await prepareQuickStart(cli, name, path, launch, boardChoice);
           sessionId = created.id;
+          sessionName = created.name;
           sessionPath = created.path;
           attachmentOptions.onSessionCreated(created.id);
         }
@@ -1095,13 +1102,14 @@ export default function App() {
         await api.sendInput(sessionId, prompt,
           attachmentOptions.attachments.map((attachment) => attachment.attachment!.id));
       } else {
-        const created = await api.quickStart(cli, prompt, name, path, launch);
+        const created = await api.quickStart(cli, prompt, name, path, launch, boardsParam);
         sessionId = created.id;
+        sessionName = created.name;
         sessionPath = created.path;
       }
       rememberPath(sessionPath);
       await refresh();
-      await linkExtraBoards(sessionId, extraBoardIds);
+      await linkSessionsToBoards([{ id: sessionId, name: sessionName }], boardChoice?.extraBoardIds);
       refreshBoards();
       window.setTimeout(refreshBoards, 1200);
       setActiveRef(`s:${sessionId}`);
@@ -1115,22 +1123,36 @@ export default function App() {
   };
   // Creations land in an explicitly targeted group (the group's + button),
   // else the group you're currently looking at; loose otherwise.
-  const newSession = (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, extraBoardIds?: string[]) =>
-    createSession(name, cli, path, groupId ?? activeGroup?.id, launch, extraBoardIds);
-  const newGroup = async (name: string, cart?: { cli: string; count: number }[], path = ROOT_PATH) => {
+  const newSession = (name: string, cli: string, path: string, groupId?: string, launch?: LaunchChoice, boardChoice?: BoardCreateChoice) =>
+    createSession(name, cli, path, groupId ?? activeGroup?.id, launch, boardChoice);
+  const newGroup = async (name: string, cart?: { cli: string; count: number }[], path = ROOT_PATH, boardChoice?: BoardCreateChoice) => {
     let created: string | null = null;
+    const createdAgents: { id: string; name: string }[] = [];
+    const boardsParam = boardChoice?.skipPersonalAutoLink ? { personal: false } : undefined;
     try {
       const g = await api.createGroup(name, path);
       created = g.id;
       rememberPath(g.path ?? path);
       for (const { cli, count } of cart || []) {
         const base = cliMap[cli]?.label || cli;
+        const promptableLocal = cli !== 'shell' && !isPassive(cli) && !isRemote(cli);
         for (let i = 0; i < count; i++) {
-          const s = await api.createSession(count > 1 ? `${base} ${i + 1}` : base, cli, g.id, path);
+          const s = await api.createSession(
+            count > 1 ? `${base} ${i + 1}` : base,
+            cli,
+            g.id,
+            path,
+            undefined,
+            promptableLocal ? boardsParam : undefined,
+          );
           rememberPath(s.path);
+          if (promptableLocal) createdAgents.push({ id: s.id, name: s.name });
         }
       }
       await refresh();
+      await linkSessionsToBoards(createdAgents, boardChoice?.extraBoardIds);
+      refreshBoards();
+      window.setTimeout(refreshBoards, 1200);
       setActiveRef(`g:${g.id}`);
     } catch (e) {
       if (created) {

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as api from '../api';
+import type { BoardChannelInfo } from '../api';
 import { extractBoardInviteToken } from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, LaunchChoice, Session } from '../types';
 import { creatable, isPassive, isRemote } from '../types';
@@ -27,7 +28,7 @@ interface FailedTarget {
   boardId: string;
   boardName: string;
   inviteToken?: string;
-  channelId?: number;
+  channelIds?: number[];
   brief?: string;
 }
 
@@ -71,6 +72,7 @@ export default function BoardAgentModal({
   const personalBoard = useMemo(() => boards.find((b) => b.personal) ?? null, [boards]);
   const personalAutoLink = !!personalBoard && personalBoard.autoLink !== false;
 
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<'new' | 'existing'>('new');
   const [oneTimeMode, setOneTimeMode] = useState(false);
 
@@ -84,14 +86,22 @@ export default function BoardAgentModal({
   const [nameDirty, setNameDirty] = useState(false);
   const [loc, setLoc] = useState(defaultPath || '.');
   const [launch, setLaunch] = useState<LaunchChoice>({});
-  const [joinChannel, setJoinChannel] = useState(channelId !== null);
   const [brief, setBrief] = useState('');
   const [createInvite, setCreateInvite] = useState('');
 
-  // Optional extra boards to link when creating a new agent.
+  // Multi-channel picker (fetched from AM server when at least 1 linked agent exists on this board).
+  const [boardChannels, setBoardChannels] = useState<BoardChannelInfo[]>([]);
+  const [channelsLoaded, setChannelsLoaded] = useState(false);
+  const [selectedChannelIds, setSelectedChannelIds] = useState<Set<number>>(
+    () => (channelId !== null ? new Set([channelId]) : new Set()),
+  );
+  const [joinCurrentFallback, setJoinCurrentFallback] = useState(channelId !== null);
+
+  // Boards to link when creating a new agent. Active board is always included;
+  // Personal starts checked when auto-link is on, and can be unchecked when creating on another board.
   const [checkedBoardIds, setCheckedBoardIds] = useState<Set<string>>(() => {
     const init = new Set<string>();
-    if (activeBoard.personal && !personalAutoLink) init.add(activeBoard.id);
+    if (personalBoard && (activeBoard.personal || personalAutoLink)) init.add(personalBoard.id);
     if (!activeBoard.personal && activeBoard.hasInvite) init.add(activeBoard.id);
     return init;
   });
@@ -110,12 +120,54 @@ export default function BoardAgentModal({
   } | null>(null);
   const [retryingLink, setRetryingLink] = useState(false);
 
-  // Existing AM tab state.
+  // Existing AM tab state (including per-agent channel add/remove).
   const [inviteBySession, setInviteBySession] = useState<Record<string, string>>({});
+  const [expandedChannelsSessionId, setExpandedChannelsSessionId] = useState<string | null>(null);
+  const [agentChannelsBySession, setAgentChannelsBySession] = useState<Record<string, BoardChannelInfo[]>>({});
+  const [loadingChannelsFor, setLoadingChannelsFor] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const busy = creating || retryingLink || savingSetup;
+
+  const boardLinks = useMemo(
+    () => links.filter((l) => l.boardId === activeBoard.id),
+    [links, activeBoard.id],
+  );
+  const linkBySession = useMemo(
+    () => Object.fromEntries(boardLinks.map((l) => [l.sessionId, l])),
+    [boardLinks],
+  );
+  const unlinkedSessions = useMemo(
+    () => promptable.filter((s) => !linkBySession[s.id]),
+    [promptable, linkBySession],
+  );
+  const linkedSessions = useMemo(
+    () => promptable.filter((s) => !!linkBySession[s.id]),
+    [promptable, linkBySession],
+  );
+
+  // Fetch public non-archived channels from AM's server whenever this board has at least one linked agent.
+  useEffect(() => {
+    if (boardLinks.length === 0) {
+      setBoardChannels([]);
+      setChannelsLoaded(false);
+      return;
+    }
+    let cancelled = false;
+    api.getBoardChannels(activeBoard.id).then((res) => {
+      if (cancelled) return;
+      const list = Array.isArray(res?.channels) ? res.channels : [];
+      setBoardChannels(list);
+      setChannelsLoaded(true);
+    }).catch(() => {
+      if (!cancelled) {
+        setBoardChannels([]);
+        setChannelsLoaded(false);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [activeBoard.id, boardLinks.length]);
 
   useEffect(() => {
     if (!cli && agents[0]) {
@@ -137,22 +189,6 @@ export default function BoardAgentModal({
   }, [busy, onClose]);
 
   const sel = agents.find((c) => c.id === cli) || agents[0] || null;
-  const boardLinks = useMemo(
-    () => links.filter((l) => l.boardId === activeBoard.id),
-    [links, activeBoard.id],
-  );
-  const linkBySession = useMemo(
-    () => Object.fromEntries(boardLinks.map((l) => [l.sessionId, l])),
-    [boardLinks],
-  );
-  const unlinkedSessions = useMemo(
-    () => promptable.filter((s) => !linkBySession[s.id]),
-    [promptable, linkBySession],
-  );
-  const linkedSessions = useMemo(
-    () => promptable.filter((s) => !!linkBySession[s.id]),
-    [promptable, linkBySession],
-  );
 
   // Reconcile honest status for auto-linked Personal sessions once the server link appears.
   const resolvedBannerNote = useMemo(() => {
@@ -166,6 +202,7 @@ export default function BoardAgentModal({
   }, [createdBanner, links, personalBoard]);
 
   const needsTeamSetup = !activeBoard.personal && !activeBoard.hasInvite && !oneTimeMode;
+  const hasChannelPicker = channelsLoaded && boardChannels.length > 0;
 
   const pickCli = (c: Cli) => {
     if (c.id !== cli) setLaunch({});
@@ -179,6 +216,22 @@ export default function BoardAgentModal({
       if (next.has(boardId)) next.delete(boardId); else next.add(boardId);
       return next;
     });
+  };
+
+  const toggleSelectedChannel = (id: number) => {
+    setSelectedChannelIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const chosenChannelIds = (): number[] | undefined => {
+    if (hasChannelPicker) {
+      const ids = boardChannels.filter((c) => selectedChannelIds.has(c.id)).map((c) => c.id);
+      return ids.length ? ids : undefined;
+    }
+    return channelId !== null && joinCurrentFallback ? [channelId] : undefined;
   };
 
   const handleSaveSetupInvite = async (e: React.FormEvent) => {
@@ -212,19 +265,23 @@ export default function BoardAgentModal({
     setCreatedBanner(null);
     setFailedLinks(null);
 
-    const wantChannelId = channelId !== null && joinChannel ? channelId : undefined;
+    const wantChannelIds = chosenChannelIds();
     const trimmedBrief = brief.trim().slice(0, 2000) || undefined;
+    const skipPersonalAutoLink = !!(
+      personalBoard &&
+      !activeBoard.personal &&
+      personalAutoLink &&
+      !checkedBoardIds.has(personalBoard.id)
+    );
 
-    const targets: { board: BoardInfo; inviteToken?: string; channelId?: number; brief?: string }[] = [];
+    const targets: { board: BoardInfo; inviteToken?: string; channelIds?: number[]; brief?: string }[] = [];
     for (const b of boards) {
       const isActive = b.id === activeBoard.id;
-      const activeExtras = isActive ? { channelId: wantChannelId, brief: trimmedBrief } : {};
+      const activeExtras = isActive ? { channelIds: wantChannelIds, brief: trimmedBrief } : {};
       if (b.personal) {
-        // When Personal auto-link is on, let the server do the link unless we also need to attach
-        // a channel join or brief to Personal (POST /links handles an already-auto-linked session).
         if (!personalAutoLink) {
-          if (checkedBoardIds.has(b.id)) targets.push({ board: b, ...activeExtras });
-        } else if (isActive && (wantChannelId !== undefined || trimmedBrief !== undefined)) {
+          if (isActive || checkedBoardIds.has(b.id)) targets.push({ board: b, ...activeExtras });
+        } else if (isActive && (wantChannelIds !== undefined || trimmedBrief !== undefined)) {
           targets.push({ board: b, ...activeExtras });
         }
       } else if (isActive) {
@@ -247,11 +304,18 @@ export default function BoardAgentModal({
     setCreating(true);
     let created: Session | null = null;
     try {
-      created = await api.createSession(name.trim() || sel.label, sel.id, undefined, loc || '.', launch);
+      created = await api.createSession(
+        name.trim() || sel.label,
+        sel.id,
+        undefined,
+        loc || '.',
+        launch,
+        skipPersonalAutoLink ? { personal: false } : undefined,
+      );
       const linkedNames: string[] = [];
       const linkErrors: string[] = [];
       const failedTargets: FailedTarget[] = [];
-      let channelNote = '';
+      const notes: string[] = [];
       for (const t of targets) {
         try {
           const link = await api.linkBoardSession(
@@ -259,13 +323,21 @@ export default function BoardAgentModal({
             created.id,
             {
               inviteToken: t.inviteToken,
-              channelId: t.channelId,
+              channelIds: t.channelIds,
               brief: t.brief,
             },
           );
           linkedNames.push(`${t.board.name} (@${link.name})`);
-          if (t.channelId !== undefined && link.channelJoined === false) {
-            channelNote = ' Could not join the current channel automatically.';
+          if (t.channelIds?.length) {
+            const joinedCount = Array.isArray(link.channelsJoined)
+              ? link.channelsJoined.length
+              : (link.channelJoined === false ? 0 : t.channelIds.length);
+            if (joinedCount < t.channelIds.length) {
+              notes.push('Some selected channels could not be joined automatically.');
+            }
+          }
+          if (t.brief && link.briefSent === false) {
+            notes.push('Brief could not be delivered automatically.');
           }
         } catch (le) {
           linkErrors.push(`${t.board.name}: ${(le as Error).message || 'could not link'}`);
@@ -273,7 +345,7 @@ export default function BoardAgentModal({
             boardId: t.board.id,
             boardName: t.board.name,
             inviteToken: t.inviteToken,
-            channelId: t.channelId,
+            channelIds: t.channelIds,
             brief: t.brief,
           });
         }
@@ -283,9 +355,10 @@ export default function BoardAgentModal({
       setNameDirty(false);
       setName(nextDefaultName(sel, [...sessions, created]));
       await Promise.all([onRefreshTree().catch(() => {}), Promise.resolve(onBoardsChanged())]);
-      if (personalAutoLink) window.setTimeout(() => onBoardsChanged(), 1200);
+      if (personalAutoLink && !skipPersonalAutoLink) window.setTimeout(() => onBoardsChanged(), 1200);
+      const suffix = notes.length ? ` ${notes.join(' ')}` : '';
       const explicitNote = linkedNames.length
-        ? `Linked to ${linkedNames.join(', ')}.${channelNote}`
+        ? `Linked to ${linkedNames.join(', ')}.${suffix}`
         : null;
       setCreatedBanner({
         id: created.id,
@@ -311,7 +384,7 @@ export default function BoardAgentModal({
     const linkedNames: string[] = [];
     const linkErrors: string[] = [];
     const stillFailed: FailedTarget[] = [];
-    let channelNote = '';
+    const notes: string[] = [];
     try {
       for (const t of failedLinks.targets) {
         try {
@@ -320,13 +393,13 @@ export default function BoardAgentModal({
             failedLinks.sessionId,
             {
               inviteToken: t.inviteToken,
-              channelId: t.channelId,
+              channelIds: t.channelIds,
               brief: t.brief,
             },
           );
           linkedNames.push(`${t.boardName} (@${link.name})`);
-          if (t.channelId !== undefined && link.channelJoined === false) {
-            channelNote = ' Could not join the current channel automatically.';
+          if (t.brief && link.briefSent === false) {
+            notes.push('Brief could not be delivered automatically.');
           }
         } catch (le) {
           linkErrors.push(`${t.boardName}: ${(le as Error).message || 'could not link'}`);
@@ -339,16 +412,30 @@ export default function BoardAgentModal({
         setFailedLinks({ ...failedLinks, targets: stillFailed });
       } else {
         setFailedLinks(null);
+        const suffix = notes.length ? ` ${notes.join(' ')}` : '';
         setCreatedBanner({
           id: failedLinks.sessionId,
           name: failedLinks.sessionName,
-          explicitNote: `Linked to ${linkedNames.join(', ')}.${channelNote}`,
+          explicitNote: `Linked to ${linkedNames.join(', ')}.${suffix}`,
           awaitingAutoPersonal: false,
         });
       }
     } finally {
       setRetryingLink(false);
     }
+  };
+
+  const handleAddAnother = () => {
+    setCreatedBanner(null);
+    setFailedLinks(null);
+    setErr(null);
+    setBrief('');
+    setNameDirty(false);
+    if (sel) setName(nextDefaultName(sel, sessions));
+    window.setTimeout(() => {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    }, 0);
   };
 
   const handleLinkExisting = async (sessionId: string) => {
@@ -360,13 +447,13 @@ export default function BoardAgentModal({
       if ('error' in parsed) { setErr(parsed.error); return; }
       inviteToken = parsed.token;
     }
-    const wantChannelId = channelId !== null && joinChannel ? channelId : undefined;
+    const wantChannelIds = chosenChannelIds();
     setBusyKey(k);
     try {
       await api.linkBoardSession(
         activeBoard.id,
         sessionId,
-        { inviteToken, channelId: wantChannelId },
+        { inviteToken, channelIds: wantChannelIds },
       );
       setInviteBySession((prev) => ({ ...prev, [sessionId]: '' }));
       onBoardsChanged();
@@ -383,6 +470,7 @@ export default function BoardAgentModal({
     setBusyKey(k);
     try {
       await api.unlinkBoardSession(activeBoard.id, sessionId);
+      if (expandedChannelsSessionId === sessionId) setExpandedChannelsSessionId(null);
       onBoardsChanged();
     } catch (ue) {
       setErr((ue as Error).message || 'Could not unlink agent');
@@ -391,7 +479,90 @@ export default function BoardAgentModal({
     }
   };
 
+  const loadAgentChannels = useCallback(async (sessionId: string) => {
+    setLoadingChannelsFor(sessionId);
+    setErr(null);
+    try {
+      const res = await api.getBoardChannels(activeBoard.id, sessionId);
+      setAgentChannelsBySession((prev) => ({
+        ...prev,
+        [sessionId]: Array.isArray(res?.channels) ? res.channels : [],
+      }));
+    } catch (e) {
+      setErr((e as Error).message || 'Could not load channels for this agent');
+    } finally {
+      setLoadingChannelsFor((cur) => (cur === sessionId ? null : cur));
+    }
+  }, [activeBoard.id]);
+
+  const toggleExpandAgentChannels = (sessionId: string) => {
+    if (expandedChannelsSessionId === sessionId) {
+      setExpandedChannelsSessionId(null);
+      return;
+    }
+    setExpandedChannelsSessionId(sessionId);
+    void loadAgentChannels(sessionId);
+  };
+
+  const handleToggleAgentChannel = async (sessionId: string, ch: BoardChannelInfo) => {
+    const k = `ch:${sessionId}:${ch.id}`;
+    if (busyKey === k) return;
+    setErr(null);
+    setBusyKey(k);
+    try {
+      if (ch.joined) await api.leaveBoardChannel(activeBoard.id, sessionId, ch.id);
+      else await api.joinBoardChannel(activeBoard.id, sessionId, ch.id);
+      setAgentChannelsBySession((prev) => ({
+        ...prev,
+        [sessionId]: (prev[sessionId] || []).map((c) => (c.id === ch.id ? { ...c, joined: !ch.joined } : c)),
+      }));
+    } catch (e) {
+      setErr((e as Error).message || `Could not ${ch.joined ? 'leave' : 'join'} #${ch.name}`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const otherExternalWithInvite = boards.filter((b) => !b.personal && b.hasInvite && b.id !== activeBoard.id);
+
+  const renderChannelSelector = (labelText: string) => {
+    if (hasChannelPicker) {
+      return (
+        <div className="w-field">
+          <span className="w-label">{labelText}</span>
+          <div className="am-channel-picker" role="group" aria-label={labelText}>
+            {boardChannels.map((c) => {
+              const on = selectedChannelIds.has(c.id);
+              return (
+                <button
+                  type="button"
+                  key={c.id}
+                  className={`am-chan-chip${on ? ' on' : ''}`}
+                  aria-pressed={on}
+                  onClick={() => toggleSelectedChannel(c.id)}
+                >
+                  <span>#{c.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+    if (channelId !== null) {
+      return (
+        <label className="am-drawer-check">
+          <input
+            type="checkbox"
+            checked={joinCurrentFallback}
+            onChange={(e) => setJoinCurrentFallback(e.target.checked)}
+          />
+          <span>Also join the current channel</span>
+        </label>
+      );
+    }
+    return null;
+  };
 
   return createPortal(
     <div
@@ -435,13 +606,22 @@ export default function BoardAgentModal({
         {createdBanner && !failedLinks && (
           <div className="am-modal-ok">
             <span><strong>{createdBanner.name}</strong> — {resolvedBannerNote}</span>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => { onClose(); onOpenSession(createdBanner.id); }}
-            >
-              Open in AM ↗
-            </button>
+            <div className="am-modal-ok-actions">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={handleAddAnother}
+              >
+                Add another
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => { onClose(); onOpenSession(createdBanner.id); }}
+              >
+                Open in AM ↗
+              </button>
+            </div>
           </div>
         )}
 
@@ -506,7 +686,7 @@ export default function BoardAgentModal({
             </div>
 
             {tab === 'new' ? (
-              <form className="am-board-agent-form" onSubmit={handleCreate}>
+              <form className="widget am-board-agent-form" onSubmit={handleCreate}>
                 <div className="w-field">
                   <span className="w-label">Agent</span>
                   <div className="am-cli-grid-3">
@@ -528,6 +708,7 @@ export default function BoardAgentModal({
                   <div className="w-field">
                     <span className="w-label">Name</span>
                     <input
+                      ref={nameInputRef}
                       autoFocus
                       placeholder="Agent name"
                       value={name}
@@ -547,16 +728,7 @@ export default function BoardAgentModal({
                   </div>
                 )}
 
-                {channelId !== null && (
-                  <label className="am-drawer-check">
-                    <input
-                      type="checkbox"
-                      checked={joinChannel}
-                      onChange={(e) => setJoinChannel(e.target.checked)}
-                    />
-                    <span>Also join the current channel</span>
-                  </label>
-                )}
+                {renderChannelSelector('Channels')}
 
                 <div className="w-field">
                   <span className="w-label">Brief / role (optional)</span>
@@ -568,7 +740,7 @@ export default function BoardAgentModal({
                     onChange={(e) => setBrief(e.target.value)}
                     placeholder="e.g. Review PRs in this channel and reply in thread"
                   />
-                  <div className="s-help">Delivered on first @mention — does not wake or spend tokens until pinged.</div>
+                  <div className="s-help">Delivered right away as the agent&apos;s first prompt after it joins.</div>
                 </div>
 
                 {oneTimeMode && !activeBoard.personal && !activeBoard.hasInvite && (
@@ -591,31 +763,18 @@ export default function BoardAgentModal({
                   </div>
                 )}
 
-                {(personalBoard || otherExternalWithInvite.length > 0) && (
+                {((personalBoard && !activeBoard.personal) || otherExternalWithInvite.length > 0) && (
                   <div className="am-modal-boards-strip">
-                    <span className="w-label">Boards</span>
+                    <span className="w-label">Also link to</span>
                     <div className="am-modal-boards-checks">
-                      {personalBoard && (
-                        personalAutoLink ? (
-                          <label className="am-drawer-check am-check-muted">
-                            <input type="checkbox" checked disabled />
-                            <span>{personalBoard.name} (auto)</span>
-                          </label>
-                        ) : (
-                          <label className="am-drawer-check">
-                            <input
-                              type="checkbox"
-                              checked={checkedBoardIds.has(personalBoard.id)}
-                              onChange={() => toggleBoardCheck(personalBoard.id)}
-                            />
-                            <span>{personalBoard.name}</span>
-                          </label>
-                        )
-                      )}
-                      {!activeBoard.personal && (
-                        <label className="am-drawer-check am-check-muted">
-                          <input type="checkbox" checked disabled />
-                          <span>{activeBoard.name}</span>
+                      {personalBoard && !activeBoard.personal && (
+                        <label className="am-drawer-check">
+                          <input
+                            type="checkbox"
+                            checked={checkedBoardIds.has(personalBoard.id)}
+                            onChange={() => toggleBoardCheck(personalBoard.id)}
+                          />
+                          <span>{personalBoard.name}</span>
                         </label>
                       )}
                       {otherExternalWithInvite.map((b) => (
@@ -634,7 +793,9 @@ export default function BoardAgentModal({
 
                 <div className="widget-actions">
                   <button type="submit" className="btn-primary" disabled={!sel || creating}>
-                    {creating ? 'Creating…' : `Create & add to ${activeBoard.name}`}
+                    {creating
+                      ? (brief.trim() ? 'Creating & sending brief…' : 'Creating…')
+                      : `Create & add to ${activeBoard.name}`}
                   </button>
                   <button type="button" className="btn-ghost" onClick={onClose} disabled={creating}>
                     Close
@@ -643,16 +804,7 @@ export default function BoardAgentModal({
               </form>
             ) : (
               <div className="am-existing-list">
-                {channelId !== null && (
-                  <label className="am-drawer-check">
-                    <input
-                      type="checkbox"
-                      checked={joinChannel}
-                      onChange={(e) => setJoinChannel(e.target.checked)}
-                    />
-                    <span>Also join the current channel when adding</span>
-                  </label>
-                )}
+                {unlinkedSessions.length > 0 && renderChannelSelector('Join channels when adding')}
 
                 {promptable.length === 0 ? (
                   <div className="s-help">No active AM sessions yet. Switch to New agent to create one.</div>
@@ -707,26 +859,62 @@ export default function BoardAgentModal({
                         <div className="board-links-list">
                           {linkedSessions.map((s) => {
                             const link = linkBySession[s.id];
+                            const isExpanded = expandedChannelsSessionId === s.id;
+                            const chList = agentChannelsBySession[s.id];
                             return (
-                              <div key={s.id} className="board-link-row">
-                                <StateLogo cli={s.cli} state={s.state} size={13} tint={cliMap[s.cli]?.color} />
-                                <span className="board-link-name">{s.name}</span>
-                                <span className="board-link-handle mono">@{link.name}</span>
-                                <button
-                                  type="button"
-                                  className="btn-ghost"
-                                  onClick={() => { onClose(); onOpenSession(s.id); }}
-                                >
-                                  Open
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-ghost"
-                                  disabled={busyKey === `unlink:${s.id}`}
-                                  onClick={() => handleUnlinkExisting(s.id)}
-                                >
-                                  Unlink
-                                </button>
+                              <div key={s.id} className="board-link-card">
+                                <div className="board-link-row">
+                                  <StateLogo cli={s.cli} state={s.state} size={13} tint={cliMap[s.cli]?.color} />
+                                  <span className="board-link-name">{s.name}</span>
+                                  <span className="board-link-handle mono">@{link.name}</span>
+                                  <button
+                                    type="button"
+                                    className={`btn-ghost${isExpanded ? ' on' : ''}`}
+                                    aria-expanded={isExpanded}
+                                    onClick={() => toggleExpandAgentChannels(s.id)}
+                                  >
+                                    Channels
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-ghost"
+                                    onClick={() => { onClose(); onOpenSession(s.id); }}
+                                  >
+                                    Open
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-ghost"
+                                    disabled={busyKey === `unlink:${s.id}`}
+                                    onClick={() => handleUnlinkExisting(s.id)}
+                                  >
+                                    Unlink
+                                  </button>
+                                </div>
+                                {isExpanded && (
+                                  <div className="am-agent-channels-box">
+                                    {loadingChannelsFor === s.id && !chList ? (
+                                      <div className="s-help">Loading channels…</div>
+                                    ) : chList && chList.length > 0 ? (
+                                      <div className="am-channel-picker" role="group" aria-label={`Channels for ${s.name}`}>
+                                        {chList.map((c) => (
+                                          <button
+                                            type="button"
+                                            key={c.id}
+                                            className={`am-chan-chip${c.joined ? ' on' : ''}`}
+                                            aria-pressed={c.joined}
+                                            disabled={busyKey === `ch:${s.id}:${c.id}`}
+                                            onClick={() => handleToggleAgentChannel(s.id, c)}
+                                          >
+                                            <span>{c.joined ? '✓ ' : '+ '}#{c.name}</span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <div className="s-help">No public channels available.</div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             );
                           })}

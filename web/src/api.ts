@@ -42,8 +42,22 @@ export const setOverviewHidden = (ref: string, hidden: boolean): Promise<{ hidde
 const normalizePath = (path?: string) => (path && path.trim() ? path : '.');
 // Quickstart: create at the workspaces root, boot the CLI, and type the prompt
 // as soon as it's up — all server-side, no waiting in the UI.
-export const quickStart = (cli: string, prompt: string, name = '', path = '.', launch: LaunchChoice = {}): Promise<Session> =>
-  createRequest({ cli, name: name || undefined, path: path || '.', prompt: prompt || undefined, ...launch });
+export const quickStart = (
+  cli: string,
+  prompt: string,
+  name = '',
+  path = '.',
+  launch: LaunchChoice = {},
+  boards?: { personal?: boolean },
+): Promise<Session> =>
+  createRequest({
+    cli,
+    name: name || undefined,
+    path: path || '.',
+    prompt: prompt || undefined,
+    ...(boards ? { boards } : {}),
+    ...launch,
+  });
 
 // The name this cli would get if created now. Used to prefill the create
 // panel; the panel only SENDS a name when the operator edits it, so the server
@@ -51,13 +65,27 @@ export const quickStart = (cli: string, prompt: string, name = '', path = '.', l
 export const nextName = (cli: string): Promise<{ cli: string; name: string }> =>
   fetch(`/api/next-name?cli=${encodeURIComponent(cli)}`).then(json);
 
-const createRequest = (payload: {cli: string; name?: string; groupId?: string; path: string; prompt?: string} & LaunchChoice): Promise<Session> => {
+const createRequest = (payload: {
+  cli: string;
+  name?: string;
+  groupId?: string;
+  path: string;
+  prompt?: string;
+  boards?: { personal?: boolean };
+} & LaunchChoice): Promise<Session> => {
   const send = (requestId?: string) => fetch('/api/sessions', {method:'POST',headers:HEADERS,body:JSON.stringify({...payload,...(requestId?{requestId}:{})})}).then(json);
   return payload.cli==='codex' ? withCreationIntent(payload,send) : send();
 };
 
-export const createSession = (name: string, cli: string, groupId?: string, path?: string, launch: LaunchChoice = {}): Promise<Session> =>
-  createRequest({ name, cli, groupId, path: normalizePath(path), ...launch });
+export const createSession = (
+  name: string,
+  cli: string,
+  groupId?: string,
+  path?: string,
+  launch: LaunchChoice = {},
+  boards?: { personal?: boolean },
+): Promise<Session> =>
+  createRequest({ name, cli, groupId, path: normalizePath(path), ...(boards ? { boards } : {}), ...launch });
 
 export const listFolders = (p = ''): Promise<{ path: string; folders: string[] }> =>
   fetch(`/api/folders?path=${encodeURIComponent(p)}`).then(json);
@@ -1193,11 +1221,34 @@ export const addBoard = (name: string, url: string): Promise<BoardInfo> =>
 export const deleteBoard = (id: string): Promise<{ ok: boolean }> =>
   fetch(`/api/boards/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(json);
 
+export interface BoardChannelInfo {
+  id: number;
+  name: string;
+  joined: boolean;
+}
+
+export const getBoardChannels = (boardId: string, sessionId?: string): Promise<{ channels: BoardChannelInfo[] }> => {
+  const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
+  return fetch(`/api/boards/${encodeURIComponent(boardId)}/channels${qs}`).then(json);
+};
+
+export const joinBoardChannel = (boardId: string, sessionId: string, channelId: number): Promise<{ ok?: boolean }> =>
+  fetch(
+    `/api/boards/${encodeURIComponent(boardId)}/links/${encodeURIComponent(sessionId)}/channels/${encodeURIComponent(String(channelId))}`,
+    { method: 'PUT', headers: HEADERS },
+  ).then(json);
+
+export const leaveBoardChannel = (boardId: string, sessionId: string, channelId: number): Promise<{ ok?: boolean }> =>
+  fetch(
+    `/api/boards/${encodeURIComponent(boardId)}/links/${encodeURIComponent(sessionId)}/channels/${encodeURIComponent(String(channelId))}`,
+    { method: 'DELETE' },
+  ).then(json);
+
 export const linkBoardSession = (
   boardId: string,
   sessionId: string,
-  opts?: { inviteToken?: string; token?: string; channelId?: number; brief?: string },
-): Promise<BoardLink & { channelJoined?: boolean }> =>
+  opts?: { inviteToken?: string; token?: string; channelId?: number; channelIds?: number[]; brief?: string },
+): Promise<BoardLink & { channelJoined?: boolean; channelsJoined?: number[]; briefSent?: boolean }> =>
   fetch(`/api/boards/${encodeURIComponent(boardId)}/links`, {
     method: 'POST',
     headers: HEADERS,
@@ -1207,6 +1258,7 @@ export const linkBoardSession = (
       inviteToken: opts?.inviteToken,
       token: opts?.token,
       channelId: opts?.channelId,
+      channelIds: opts?.channelIds,
       brief: opts?.brief,
     }),
   }).then(json);

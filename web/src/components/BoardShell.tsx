@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import * as api from '../api';
 import {
   boardEmbedUrl,
@@ -10,12 +11,13 @@ import {
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
 import { STATE_LABEL } from '../types';
 import BoardAgentModal from './BoardAgentModal';
+import ConversationView from './conversation/ConversationView';
 import StateLogo from './StateLogo';
-import { CloseGlyph, PlusGlyph, TerminalGlyph } from './icons';
+import { AM_MARK_ICON, AmMark, CloseGlyph, PlusGlyph } from './icons';
 
 // Strip ANSI escape sequences so raw terminal tail reads cleanly in the preview card.
 const ANSI_RE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
-function cleanTail(raw: string, maxLines = 24): string {
+function cleanTail(raw: string, maxLines = 120): string {
   const lines = raw.replace(ANSI_RE, '').replace(/\r/g, '').split('\n');
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   return lines.slice(-maxLines).join('\n');
@@ -83,7 +85,7 @@ export default function BoardShell({
   const [mountedIds, setMountedIds] = useState<string[]>([]);
   const [unreadMap, setUnreadMap] = useState<Record<string, number>>({});
   const [tabsHidden, setTabsHidden] = useState(false);
-  // Tracks frames whose own in-board >_ switch button is currently visible (#app shown).
+  // Tracks frames whose own in-board switch button is currently visible (#app shown).
   // Whenever the active frame is loading, errored, signed out, or older, AM shows a single fallback button.
   const [switchVisibleIds, setSwitchVisibleIds] = useState<Set<string>>(() => new Set());
 
@@ -97,11 +99,13 @@ export default function BoardShell({
   // Centered Add-agent modal opened by Msgboard's own + Agents button (M2 / M4).
   const [agentModal, setAgentModal] = useState<{ boardId: string; channelId: number | null } | null>(null);
 
-  // AM-owned manual-open 16:10 terminal preview (M5; rendered strictly on AM's own origin).
+  // AM-owned manual-open Reader / Tail preview (M5; rendered strictly on AM's own origin).
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+  const [previewMode, setPreviewMode] = useState<'reader' | 'tail'>('reader');
   const [previewTail, setPreviewTail] = useState<string>('');
   const [previewNote, setPreviewNote] = useState<string | null>(null);
   const previewBodyRef = useRef<HTMLPreElement | null>(null);
+  const tailPinnedRef = useRef(true);
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const helloIdsRef = useRef<Set<string>>(new Set());
@@ -160,8 +164,9 @@ export default function BoardShell({
   }, [onPendingSignInHandled, setFrameSwitchVisible]);
 
   // Per-device sign-in for the personal board: reuse a valid browser token, or redeem a fresh one-time link.
+  const personalBoardReady = !!(personalBoard && personalBoard.ready);
   useEffect(() => {
-    if (!personalBoard || !personalBoard.ready || personalSignedIn || signingInRef.current) return;
+    if (!personalBoardReady || personalSignedIn || signingInRef.current) return;
     signingInRef.current = true;
     let cancelled = false;
     (async () => {
@@ -191,7 +196,7 @@ export default function BoardShell({
       }
     })();
     return () => { cancelled = true; };
-  }, [personalBoard, personalSignedIn]);
+  }, [personalBoardReady, personalSignedIn]);
 
   // Mount active board (once ready) and drop frames for boards that were removed.
   useEffect(() => {
@@ -250,7 +255,7 @@ export default function BoardShell({
     }
   }, [pendingSignIn, boards, mountedIds, tryRedeemSignIn]);
 
-  // Clear preview, popover, and agent modal whenever leaving board view or switching boards.
+  // Clear preview and agent modal whenever leaving board view or switching boards.
   useEffect(() => {
     setPreviewTarget(null);
     setAgentModal(null);
@@ -260,19 +265,23 @@ export default function BoardShell({
     if (!active) setAddBoardOpen(false);
   }, [active]);
 
-  // Close terminal preview or Add-board popover on Escape.
+  // Close terminal preview or Add-board popover on Escape (unless typing inside preview composer).
   useEffect(() => {
     if (!active || (!previewTarget && !addBoardOpen)) return undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (addBoardOpen && !addBusy) setAddBoardOpen(false);
-      else if (previewTarget) setPreviewTarget(null);
+      if (addBoardOpen && !addBusy) { setAddBoardOpen(false); return; }
+      const ae = document.activeElement;
+      if (ae && ae.closest('.am-term-preview') && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT')) {
+        return;
+      }
+      if (previewTarget) setPreviewTarget(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [active, previewTarget, addBoardOpen, addBusy]);
 
-  // Drop terminal preview if the link was removed (unlinked) or session was deleted.
+  // Drop preview if the link was removed (unlinked) or session was deleted.
   useEffect(() => {
     if (!previewTarget) return;
     const stillLinked = links.some(
@@ -303,6 +312,7 @@ export default function BoardShell({
       agents: linkedIds,
       label: 'AM',
       agentsModal: true,
+      icon: AM_MARK_ICON,
     }, origin);
   }, []);
 
@@ -396,6 +406,7 @@ export default function BoardShell({
         const link = linksRef.current.find((l) => l.boardId === senderBoard!.id && l.principalId === d.principalId);
         if (link && sessionsRef.current.some((s) => s.id === link.sessionId)) {
           setAddBoardOpen(false);
+          tailPinnedRef.current = true;
           setPreviewTarget({
             boardId: senderBoard.id,
             principalId: d.principalId,
@@ -418,31 +429,41 @@ export default function BoardShell({
     return () => window.removeEventListener('message', onMessage);
   }, [onOpenAm, onOpenSession, onPendingDmHandled, sendStateToBoard, setFrameSwitchVisible]);
 
-  // Poll live terminal tail directly from AM while a linked agent's preview card is open.
+  // Poll live terminal tail directly from AM only while Tail mode is shown.
   const previewSession = useMemo(
     () => (active && previewTarget ? sessions.find((s) => s.id === previewTarget.sessionId) ?? null : null),
     [active, previewTarget, sessions],
   );
   useEffect(() => {
-    if (!previewSession) { setPreviewTail(''); setPreviewNote(null); return; }
+    if (!previewSession || previewMode !== 'tail') {
+      if (!previewSession) { setPreviewTail(''); setPreviewNote(null); }
+      return;
+    }
     let cancelled = false;
     const load = () => {
-      api.getAgentTail(previewSession.id, 28).then((res) => {
+      api.getAgentTail(previewSession.id, 120).then((res) => {
         if (cancelled) return;
-        setPreviewTail(cleanTail(res.text || '', 24));
+        setPreviewTail(cleanTail(res.text || '', 120));
         setPreviewNote(res.note || null);
       }).catch(() => {});
     };
     load();
     const timer = window.setInterval(load, 2000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [previewSession]);
+  }, [previewSession, previewMode]);
 
-  // Keep the 16:10 preview scrolled to the latest output at the bottom.
+  // Only stick to bottom in Tail mode if the operator hasn't scrolled up to read earlier lines.
   useEffect(() => {
+    if (previewMode !== 'tail') return;
     const el = previewBodyRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [previewTail, previewSession?.id]);
+    if (el && tailPinnedRef.current) el.scrollTop = el.scrollHeight;
+  }, [previewTail, previewSession?.id, previewMode]);
+
+  const handleTailScroll = () => {
+    const el = previewBodyRef.current;
+    if (!el) return;
+    tailPinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+  };
 
   // Explicit user-click helper for guided Team setup: navigate active board to its invites view.
   const openActiveBoardInvites = useCallback(() => {
@@ -484,7 +505,7 @@ export default function BoardShell({
     }
   };
 
-  // Show AM's fallback switch ONLY when the active board isn't currently showing its own >_ switch
+  // Show AM's fallback switch ONLY when the active board isn't currently showing its own switch
   // (e.g. while loading, errored, signed out on login screen, after sign-out, or on an older board).
   const showFallbackAm = !activeBoard || !switchVisibleIds.has(activeBoard.id);
   const modalBoard = agentModal && activeBoard && agentModal.boardId === activeBoard.id ? activeBoard : null;
@@ -500,7 +521,7 @@ export default function BoardShell({
               onClick={onOpenAm}
               title="Switch to Agent Manager"
             >
-              <TerminalGlyph className="board-tab-ico" />
+              <AmMark className="board-tab-ico" />
               <span>AM</span>
             </button>
           )}
@@ -655,7 +676,7 @@ export default function BoardShell({
         )}
 
         {previewSession && (
-          <div className="am-term-preview" role="region" aria-label={`Terminal preview for ${previewSession.name}`}>
+          <div className="am-term-preview" role="region" aria-label={`Agent preview for ${previewSession.name}`}>
             <div className="am-term-preview-head">
               <StateLogo
                 cli={previewSession.cli}
@@ -665,6 +686,26 @@ export default function BoardShell({
               />
               <span className="am-term-preview-name">{previewSession.name}</span>
               <span className="am-term-preview-state">{STATE_LABEL[previewSession.state]}</span>
+              <div className="am-preview-seg" role="tablist" aria-label="Preview mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewMode === 'reader'}
+                  className={previewMode === 'reader' ? 'on' : ''}
+                  onClick={() => setPreviewMode('reader')}
+                >
+                  Reader
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewMode === 'tail'}
+                  className={previewMode === 'tail' ? 'on' : ''}
+                  onClick={() => { tailPinnedRef.current = true; setPreviewMode('tail'); }}
+                >
+                  Tail
+                </button>
+              </div>
               <button
                 type="button"
                 className="am-term-preview-open"
@@ -675,20 +716,33 @@ export default function BoardShell({
               <button
                 type="button"
                 className="am-term-preview-close"
-                aria-label="Close terminal preview"
+                aria-label="Close preview"
                 onClick={() => setPreviewTarget(null)}
               >
                 <CloseGlyph />
               </button>
             </div>
-            <pre
-              ref={previewBodyRef}
-              className="am-term-preview-body mono"
-              onClick={() => { const sid = previewSession.id; setPreviewTarget(null); onOpenSession(sid); }}
-              title="Click to open live terminal in Agent Manager"
-            >
-              {previewTail || (previewNote ? `(${previewNote})` : '(no terminal output yet)')}
-            </pre>
+            {previewMode === 'reader' ? (
+              <div
+                className="am-term-preview-reader"
+                style={{ '--cx-base': '12px' } as CSSProperties}
+              >
+                <ConversationView
+                  key={previewSession.id}
+                  session={previewSession}
+                  paused={false}
+                  isMobile={false}
+                />
+              </div>
+            ) : (
+              <pre
+                ref={previewBodyRef}
+                className="am-term-preview-body mono"
+                onScroll={handleTailScroll}
+              >
+                {previewTail || (previewNote ? `(${previewNote})` : '(no terminal output yet)')}
+              </pre>
+            )}
           </div>
         )}
       </div>
