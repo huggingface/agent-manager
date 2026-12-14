@@ -40,6 +40,8 @@ export function boardsConfig(env = process.env, { dataDir, stateDir }) {
     tokenDir: path.join(stateDir, 'board-tokens'),
     owner: env.AM_USER || env.SPACE_AUTHOR_NAME || 'owner',
     // Pauses between delivery tries of one message; the trailing null means no further try.
+    // How often to check that the personal board still saves to the bucket.
+    replicaCheckMs: Number(env.AM_BOARD_REPLICA_CHECK_MS || 60000),
     retryWaits: (env.AM_BOARD_RETRY_WAITS || '20000,60000').split(',').map(Number).concat(null),
   };
 }
@@ -163,6 +165,28 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     }
   }
 
+  // A fenced board (another instance took its lease) keeps serving but saves
+  // nothing, so its data would be lost at the next restart. Check once a minute;
+  // on fenced, say so and restart the sidecar: its local database stays, and the
+  // new process takes the lease (once free) and saves again.
+  let replicaTimer = null;
+  function watchReplica() {
+    if (replicaTimer) return;
+    replicaTimer = setInterval(async () => {
+      if (!ready || !child || stopping) return;
+      try {
+        const m = await boardFetch(personalUrl, operatorToken, 'GET', '/metrics');
+        if (m?.replication?.fenced) {
+          log.error('[boards] personal board is not saving to the bucket (fenced by another instance); restarting it');
+          child.kill('SIGTERM');
+        } else if (m?.replication?.last_error) {
+          log.warn(`[boards] personal board save failed: ${oneLine(m.replication.last_error, 200)}`);
+        }
+      } catch (e) { log.warn(`[boards] could not read the board's save status (${e.message})`); }
+    }, cfg.replicaCheckMs);
+    replicaTimer.unref?.();
+  }
+
   function spawnBoard() {
     child = spawn(cfg.bin, ['serve', '--data-dir', cfg.liveDir, '--host', '127.0.0.1', '--port', String(cfg.port),
       '--replica', cfg.replicaDir, '--log-level', 'warning'], { stdio: ['ignore', 'inherit', 'inherit'] });
@@ -170,7 +194,11 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
       child = null; ready = false;
       if (stopping) return;
       log.warn(`[boards] personal board exited (${code ?? sig}); restarting in 3s`);
-      setTimeout(() => { if (!stopping) spawnBoard(); }, 3000);
+      setTimeout(async () => {
+        if (stopping) return;
+        spawnBoard();
+        if (await waitReady()) { ready = true; log.log('[boards] personal board back'); }
+      }, 3000);
     });
   }
 
@@ -193,9 +221,10 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
       if ((me.display_name ?? me.principal?.display_name) === 'operator') {
         await boardFetch(personalUrl, operatorToken, 'PATCH', `/principals/${ownerId}`, { display_name: cfg.owner }).catch(() => {});
       }
-      await dropStaleLinks();
+      await dropStaleLinks().catch((e) => log.warn(`[boards] could not check links against the board (${e.message})`));
       ready = true;
       log.log(`[boards] personal board ready on ${personalUrl}`);
+      watchReplica();
     } catch (e) {
       log.error(`[boards] personal board unavailable: ${e.message}`);
     }
@@ -581,6 +610,7 @@ Brief: ${note}`;
     },
     async stop() {
       stopping = true;
+      if (replicaTimer) clearInterval(replicaTimer);
       for (const ctl of loops.values()) ctl.abort();
       if (!child) return;
       const c = child;

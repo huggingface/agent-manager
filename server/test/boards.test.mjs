@@ -29,11 +29,12 @@ test('external board addresses are https only', () => {
 
 test('personal board: device sign-in, proxy checks, relay delivery', { skip: !installed && 'msgboard not installed' }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'am-boards-'));
-  const env = { AM_MSGBOARD_BIN: bin, AM_LOCAL: dir, AM_BOARD_PORT: String(18000 + Math.floor(Math.random() * 1000)), AM_USER: 'owner', AM_BOARD_RETRY_WAITS: '100' };
+  const env = { AM_MSGBOARD_BIN: bin, AM_LOCAL: dir, AM_BOARD_PORT: String(18000 + Math.floor(Math.random() * 1000)), AM_USER: 'owner', AM_BOARD_RETRY_WAITS: '100', AM_BOARD_REPLICA_CHECK_MS: '300' };
+  process.env.MSGBOARD_LEASE_STALE_AFTER = '1'; // the restarted sidecar may take an abandoned lease at once
   const cfg = boardsConfig(env, { dataDir: path.join(dir, 'data'), stateDir: path.join(dir, 'state') });
   const sessions = new Map([['agent-1', { id: 'agent-1', name: 'helper', cli: 'claude', state: 'waiting' }],
                             ['shell-1', { id: 'shell-1', name: 'sh', cli: 'shell', state: 'idle' }]]);
-  const delivered = [], failedOnce = new Set();
+  const delivered = [], failedOnce = new Set(), errors = [];
   const policy = createRequestPolicy({ PORT: '7999' }, '127.0.0.1');
   const boards = createBoards(cfg, {
     getSession: (id) => sessions.get(id), promptable: (s) => s.cli !== 'shell', sessionState: (s) => s.state,
@@ -41,7 +42,7 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
       if (text.includes('busy now') && !failedOnce.has(requestId)) { failedOnce.add(requestId); throw new Error('input-not-ready'); }
       delivered.push({ id: s.id, text, requestId }); return true;
     },
-    isLocked: () => false, admissionFailure, policy, admitClient: () => () => {}, log: { log() {}, warn() {}, error() {} },
+    isLocked: () => false, admissionFailure, policy, admitClient: () => () => {}, log: { log() {}, warn() {}, error: (m) => errors.push(String(m)) },
   });
   const app = express();
   app.use('/board', (req, res) => boards.proxy(req, res));
@@ -193,4 +194,13 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   assert.equal(summarizePayload({ sessionId: 'agent-4', inviteToken: reusable.code }).inviteToken, '[redacted]');
   assert.equal((await json('DELETE', '/api/boards/b-team/invite')).body.hasInvite, false);
   assert.equal((await json('POST', '/api/boards/b-team/links', { sessionId: 'agent-1' })).status, 400);
+
+  // Another instance takes the replica: the board is fenced and stops saving.
+  // AM notices, says so, restarts the sidecar, and the board saves again.
+  fs.writeFileSync(path.join(cfg.replicaDir, 'LEASE.json'), JSON.stringify({ instance: 'intruder', heartbeat: Date.now() / 1000 - 5, released: false }));
+  await json('PUT', `/api/boards/personal/links/agent-1/channels/${ch.id}`); // a write, so the next push notices
+  await json('DELETE', `/api/boards/personal/links/agent-1/channels/${ch.id}`);
+  await waitFor(() => errors.some((e) => /fenced/.test(e)), 30000);
+  await waitFor(() => JSON.parse(fs.readFileSync(path.join(cfg.replicaDir, 'LEASE.json'), 'utf8')).instance !== 'intruder', 30000);
+  await waitFor(async () => (await json('GET', '/api/boards')).body.boards.find((b) => b.id === 'personal').ready, 30000);
 });
