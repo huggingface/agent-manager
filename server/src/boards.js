@@ -39,9 +39,9 @@ export function boardsConfig(env = process.env, { dataDir, stateDir }) {
     stateFile: path.join(stateDir, 'boards.json'),
     tokenDir: path.join(stateDir, 'board-tokens'),
     owner: env.AM_USER || env.SPACE_AUTHOR_NAME || 'owner',
-    // Pauses between delivery tries of one message; the trailing null means no further try.
     // How often to check that the personal board still saves to the bucket.
     replicaCheckMs: Number(env.AM_BOARD_REPLICA_CHECK_MS || 60000),
+    // Pauses between delivery tries of one message; the trailing null means no further try.
     retryWaits: (env.AM_BOARD_RETRY_WAITS || '20000,60000').split(',').map(Number).concat(null),
   };
 }
