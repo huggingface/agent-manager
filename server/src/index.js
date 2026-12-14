@@ -3525,7 +3525,7 @@ api.get('/api/next-name', (req, res) => {
 // Create a session and (optionally) start it on an initial prompt. Shared by
 // the UI's POST /api/sessions and the agent API's spawn — one creation path, so
 // quickstart behaves identically whoever asked. Returns null for a bad path.
-function createSession({ name, cli, groupId, path: reqPath, prompt, model, effort }) {
+function createSession({ name, cli, groupId, path: reqPath, prompt, model, effort, boardsPersonal = true }) {
   assertLegacyCodexCreationAllowed(cli);
   assertCreatable(cli);
   // Checked before anything is created: a refused model leaves no session.
@@ -3585,7 +3585,7 @@ function createSession({ name, cli, groupId, path: reqPath, prompt, model, effor
       })();
     }
   }
-  boards.sessionCreated(s);
+  boards.sessionCreated(s, { personal: boardsPersonal });
   return s;
 }
 
@@ -3624,7 +3624,8 @@ api.post('/api/sessions', async (req, res) => {
     const s=await codexCreation.create({requestId:req.body.requestId,name,path:chosen,groupId,prompt},{signal:res.locals.lockSignal});
     await sessionRuntime.refresh(s);return res.status(201).json({...s,codexShared:true,terminalRunning:isRunning(s.id),...sessionRuntime.presentation(s)});
   }
-  const s = createSession({ name, cli, groupId, path: reqPath, prompt, model, effort });
+  // `boards: {personal: false}` keeps this one session off the personal board.
+  const s = createSession({ name, cli, groupId, path: reqPath, prompt, model, effort, boardsPersonal: req.body?.boards?.personal !== false });
   if (!s) return res.status(400).json({ error: 'bad path' });
   if (s.error) return res.status(400).json({ error: s.error });
   res.status(201).json({ ...s, running: false, state: 'stopped' });

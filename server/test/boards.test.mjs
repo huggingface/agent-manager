@@ -95,16 +95,24 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   const tok1 = fs.readFileSync(path.join(cfg.tokenDir, 'personal', `${link.principalId}.token`), 'utf8').trim();
   assert.equal(typeof (await json('GET', '/board/v1/me', null, { 'X-Msgboard-Token': tok1 })).body.pattern, 'number');
   const ch = (await B('POST', '/channels', { name: 'plans' }, owner)).body;
+  const ch2 = (await B('POST', '/channels', { name: 'later' }, owner)).body;
   const extra = (await json('POST', '/api/boards/personal/links', { sessionId: 'agent-1', channelId: ch.id, brief: '  watch the plans  ' })).body;
   assert.equal(extra.channelJoined, true);
-  assert.equal((await json('POST', '/api/boards/personal/links', { sessionId: 'agent-1', channelId: dm.id })).body.channelJoined, false);
+  assert.equal(extra.briefSent, true);
+  const brief = delivered.find((d) => d.text.includes('Brief: watch the plans'));
+  assert.match(brief.text, new RegExp(`as @${link.name}\\.`));
+  assert.ok(!JSON.stringify(boards._state).includes('watch the plans'), 'the brief is not stored');
+  assert.deepEqual((await json('POST', '/api/boards/personal/links', { sessionId: 'agent-1', channelIds: [dm.id, ch2.id] })).body.channelsJoined, [ch2.id]);
   assert.equal((await json('POST', '/api/boards/personal/links', { sessionId: 'agent-1', channelId: 1.5 })).status, 400);
-  const m1 = (await B('POST', `/channels/${dm.id}/messages`, { body: 'first' }, owner)).body;
-  const m2 = (await B('POST', `/channels/${dm.id}/messages`, { body: 'second' }, owner)).body;
-  const d1 = await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${m1.id}`));
-  const d2 = await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${m2.id}`));
-  assert.match(d1.text, /^Brief from your AM operator: watch the plans\n\[board message/);
-  assert.ok(!d2.text.includes('Brief'));
+  // The channel list as the agent sees it, and leaving / rejoining one.
+  const mine = (await json('GET', '/api/boards/personal/channels?sessionId=agent-1')).body.channels;
+  assert.equal(mine.find((c) => c.id === ch.id).joined, true);
+  assert.ok(!mine.some((c) => c.id === dm.id), 'no DMs in the list');
+  assert.equal((await json('DELETE', `/api/boards/personal/links/agent-1/channels/${ch.id}`)).status, 200);
+  assert.equal((await json('GET', '/api/boards/personal/channels?sessionId=agent-1')).body.channels.find((c) => c.id === ch.id).joined, false);
+  assert.equal((await json('PUT', `/api/boards/personal/links/agent-1/channels/${ch.id}`)).status, 200);
+  const anyList = (await json('GET', '/api/boards/personal/channels')).body.channels;
+  assert.ok(anyList.some((c) => c.id === ch.id) && anyList.every((c) => c.joined === undefined));
 
   // Someone else may not wake a stopped agent.
   const invite = (await B('POST', '/invites', { kind: 'human', role: 'member' }, owner)).body;
@@ -121,6 +129,8 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   sessions.set('agent-3', { id: 'agent-3', name: 'fresh', cli: 'claude', state: 'waiting' });
   boards.sessionCreated(sessions.get('agent-3'));
   await waitFor(() => boards._state.links.some((l) => l.sessionId === 'agent-3' && l.boardId === 'personal'));
+  sessions.set('agent-9', { id: 'agent-9', name: 'private', cli: 'claude', state: 'waiting' });
+  boards.sessionCreated(sessions.get('agent-9'), { personal: false });
   // A click racing auto-link gets the same link, not a second board agent.
   sessions.set('agent-6', { id: 'agent-6', name: 'racer', cli: 'claude', state: 'waiting' });
   boards.sessionCreated(sessions.get('agent-6'));
@@ -134,6 +144,7 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   assert.notEqual(r7.principalId, raced.principalId);
   const tok6 = fs.readFileSync(path.join(cfg.tokenDir, 'personal', `${raced.principalId}.token`), 'utf8').trim();
   assert.equal((await json('GET', '/board/v1/me', null, { 'X-Msgboard-Token': tok6 })).status, 200);
+  assert.ok(!boards._state.links.some((l) => l.sessionId === 'agent-9'), 'opted out of personal');
   // A session deleted while its link is being made leaves no link behind.
   sessions.set('agent-8', { id: 'agent-8', name: 'gone', cli: 'claude', state: 'stopped' });
   boards.sessionCreated(sessions.get('agent-8'));
