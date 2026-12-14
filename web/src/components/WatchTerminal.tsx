@@ -27,12 +27,15 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
     term.open(box);
     term.textarea?.setAttribute('tabindex', '-1'); // never reachable by keyboard focus
 
-    // Fit the agent's columns into the card by font size (the grid is the agent's, not ours).
+    // Fit the agent's grid into the card by font size (the grid is the agent's,
+    // not ours): measure the rendered screen and scale the font to fill the box.
     const fitFont = () => {
-      const w = box.clientWidth;
-      if (!w || !term.cols) return;
-      const size = Math.max(6, Math.min(13, Math.floor((w - 8) / (term.cols * 0.6))));
-      if (term.options.fontSize !== size) term.options.fontSize = size;
+      const w = box.clientWidth - 8, h = box.clientHeight - 8;
+      const screen = box.querySelector('.xterm-screen') as HTMLElement | null;
+      if (w <= 0 || h <= 0 || !screen || !screen.offsetWidth || !screen.offsetHeight) return;
+      const cur = term.options.fontSize || 11;
+      const next = Math.max(6, Math.min(16, Math.floor(cur * Math.min(w / screen.offsetWidth, h / screen.offsetHeight) * 4) / 4));
+      if (Math.abs(next - cur) >= 0.25) term.options.fontSize = next;
     };
     const ro = new ResizeObserver(fitFont);
     ro.observe(box);
@@ -54,7 +57,7 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
               term.write('', () => {
                 if (m.reset) { term.reset(); term.clear(); }
                 if (term.cols !== m.cols || term.rows !== m.rows) term.resize(m.cols, m.rows);
-                fitFont();
+                requestAnimationFrame(() => { fitFont(); requestAnimationFrame(fitFont); });
               });
             }
           } catch { /* ignore */ }
