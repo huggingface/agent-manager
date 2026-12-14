@@ -142,6 +142,9 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   sessions.set('agent-7', { id: 'agent-7', name: 'racer', cli: 'claude', state: 'waiting' });
   const r7 = (await json('POST', '/api/boards/personal/links', { sessionId: 'agent-7' })).body;
   assert.notEqual(r7.principalId, raced.principalId);
+  // The first gets the plain name on the personal board; the second, whose name is taken, gets a suffix.
+  assert.equal(raced.name, 'racer');
+  assert.match(r7.name, /^racer-[0-9a-f]{6}$/);
   const tok6 = fs.readFileSync(path.join(cfg.tokenDir, 'personal', `${raced.principalId}.token`), 'utf8').trim();
   assert.equal((await json('GET', '/board/v1/me', null, { 'X-Msgboard-Token': tok6 })).status, 200);
   assert.ok(!boards._state.links.some((l) => l.sessionId === 'agent-9'), 'opted out of personal');

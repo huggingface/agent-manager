@@ -77,10 +77,10 @@ export function boardUrl(value) {
 // A board treats a repeated handle from the same inviter as that agent restarting
 // (and rotates its token), so every session gets its own handle: its name plus a
 // fixed suffix from its id, with room kept for the suffix.
-export const boardHandle = (name, sessionId) => {
-  const base = String(name || 'agent').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 32).replace(/[-.]+$/, '') || 'agent';
-  return `${base}-${crypto.createHash('sha256').update(String(sessionId)).digest('hex').slice(0, 6)}`;
-};
+// The plain name is used when AM can see that no one on the board has it (chooseHandle).
+export const handleBase = (name) => String(name || 'agent').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 32).replace(/[-.]+$/, '') || 'agent';
+export const boardHandle = (name, sessionId) =>
+  `${handleBase(name)}-${crypto.createHash('sha256').update(String(sessionId)).digest('hex').slice(0, 6)}`;
 
 // What a board answers is that board's data. Ids must be ids, a handle must be
 // msgboard's handle form, and any other text put into a prompt header keeps to one short line.
@@ -222,6 +222,28 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     if (!linking.has(key)) linking.set(key, doLink(boardId, sessionId, opts).finally(() => linking.delete(key)));
     return linking.get(key);
   }
+  // Personal board only: the plain name (`claude-code-1`) when no identity there
+  // has it, linked or left over. Every agent there was made by AM, and the operator
+  // token that mints the invite also reads the list. A join under a name the same
+  // inviter already used would take over that agent and stop its token, so external
+  // boards keep the suffix: AM cannot see all of the owner's agents there for sure.
+  // A name being linked right now counts as taken, so two links never race for it.
+  const reserved = new Set();
+  async function chooseHandle(board, s) {
+    const fallback = boardHandle(s.name, s.id);
+    const plain = handleBase(s.name);
+    const key = `${board.id}:${plain}`;
+    if (board.personal && !reserved.has(key)) {
+      reserved.add(key);
+      try {
+        const { principals } = await boardFetch(board.url, operatorToken, 'GET', '/principals');
+        if (Array.isArray(principals) && !principals.some((p) => String(p.external_id).toLowerCase() === plain)) return plain;
+      } catch (e) { log.warn(`[boards] could not check names on ${board.id} (${e.message}); using a suffix`); }
+      reserved.delete(key);
+    }
+    reserved.add(`${board.id}:${fallback}`);
+    return fallback;
+  }
   async function doLink(boardId, sessionId, { inviteToken, token } = {}) {
     const board = boardById(boardId);
     if (!board) throw new ApiError(404, 'board-not-found', 'No such board.');
@@ -238,9 +260,17 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
       inviteCode = invite.code;
     }
     if (inviteCode) {
-      const joined = await boardFetch(board.url, null, 'POST', '/join', { code: inviteCode, name: boardHandle(s.name, s.id), display_name: s.name })
-        .catch((e) => { throw new ApiError(400, 'join-failed', `The board refused the invite: ${e.message}`); });
-      agentToken = joined.token;
+      const handle = await chooseHandle(board, s);
+      try {
+        const joined = await boardFetch(board.url, null, 'POST', '/join', { code: inviteCode, name: handle, display_name: s.name })
+          .catch((e) => { throw new ApiError(400, 'join-failed', `The board refused the invite: ${e.message}`); });
+        // A name AM believed free turned out to exist: say so rather than link quietly.
+        if (joined.created === false && handle === handleBase(s.name)) {
+          log.error(`[boards] ${board.id}: @${handle} already existed; the board gave it a new token`);
+          throw new ApiError(409, 'handle-existed', `@${handle} already existed on the board; nothing was linked.`);
+        }
+        agentToken = joined.token;
+      } finally { reserved.delete(`${board.id}:${handle}`); }
     }
     if (!agentToken) throw new ApiError(400, 'invite-required', 'An external board needs an agent invite (or a saved one) or an agent token.');
     // The board's own answer decides who this agent is and who owns it.
@@ -264,7 +294,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
       boardFetch(board.url, agentToken, 'PUT', `/principals/${principal.id}/pattern`, { seed })
         .catch((e) => log.warn(`[boards] pattern for ${principal.external_id}: ${e.message}`));
     }
-    const link = { boardId, principalId: principal.id, sessionId: s.id, name: principal.external_id, ownerId: principal.owner?.id ?? null, owner: principal.owner?.external_id == null ? null : oneLine(principal.owner.external_id, 128), cursor: null };
+    const link = { boardId, principalId: principal.id, sessionId: s.id, name: principal.external_id, role: principal.role, ownerId: principal.owner?.id ?? null, owner: principal.owner?.external_id == null ? null : oneLine(principal.owner.external_id, 128), cursor: null };
     state.links.push(link); save();
     startLoop(link);
     return link;
