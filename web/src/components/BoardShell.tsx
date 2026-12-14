@@ -12,16 +12,11 @@ import type { BoardInfo, BoardLink, Cli, Session } from '../types';
 import { STATE_LABEL } from '../types';
 import BoardAgentModal from './BoardAgentModal';
 import ConversationView from './conversation/ConversationView';
+import Composer from './conversation/Composer';
+import WatchTerminal from './WatchTerminal';
 import StateLogo from './StateLogo';
 import { AM_MARK_ICON, AmMark, CloseGlyph, PlusGlyph } from './icons';
 
-// Strip ANSI escape sequences so raw terminal tail reads cleanly in the preview card.
-const ANSI_RE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
-function cleanTail(raw: string, maxLines = 120): string {
-  const lines = raw.replace(ANSI_RE, '').replace(/\r/g, '').split('\n');
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  return lines.slice(-maxLines).join('\n');
-}
 
 export interface PendingOpenDm {
   boardId: string;
@@ -102,10 +97,6 @@ export default function BoardShell({
   // AM-owned manual-open Reader / Tail preview (M5; rendered strictly on AM's own origin).
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
   const [previewMode, setPreviewMode] = useState<'reader' | 'tail'>('tail');
-  const [previewTail, setPreviewTail] = useState<string>('');
-  const [previewNote, setPreviewNote] = useState<string | null>(null);
-  const previewBodyRef = useRef<HTMLPreElement | null>(null);
-  const tailPinnedRef = useRef(true);
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const helloIdsRef = useRef<Set<string>>(new Set());
@@ -407,7 +398,6 @@ export default function BoardShell({
         const link = linksRef.current.find((l) => l.boardId === senderBoard!.id && l.principalId === d.principalId);
         if (link && sessionsRef.current.some((s) => s.id === link.sessionId)) {
           setAddBoardOpen(false);
-          tailPinnedRef.current = true;
           setPreviewMode('tail'); // the card opens on the terminal view
           setPreviewTarget({
             boardId: senderBoard.id,
@@ -431,40 +421,22 @@ export default function BoardShell({
     return () => window.removeEventListener('message', onMessage);
   }, [onOpenAm, onOpenSession, onPendingDmHandled, sendStateToBoard, setFrameSwitchVisible]);
 
-  // Poll live terminal tail directly from AM only while Tail mode is shown.
   const previewSession = useMemo(
     () => (active && previewTarget ? sessions.find((s) => s.id === previewTarget.sessionId) ?? null : null),
     [active, previewTarget, sessions],
   );
-  useEffect(() => {
-    if (!previewSession || previewMode !== 'tail') {
-      if (!previewSession) { setPreviewTail(''); setPreviewNote(null); }
-      return;
-    }
-    let cancelled = false;
-    const load = () => {
-      api.getAgentTail(previewSession.id, 120).then((res) => {
-        if (cancelled) return;
-        setPreviewTail(cleanTail(res.text || '', 120));
-        setPreviewNote(res.note || null);
-      }).catch(() => {});
-    };
-    load();
-    const timer = window.setInterval(load, 2000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [previewSession, previewMode]);
-
-  // Only stick to bottom in Tail mode if the operator hasn't scrolled up to read earlier lines.
-  useEffect(() => {
-    if (previewMode !== 'tail') return;
-    const el = previewBodyRef.current;
-    if (el && tailPinnedRef.current) el.scrollTop = el.scrollHeight;
-  }, [previewTail, previewSession?.id, previewMode]);
-
-  const handleTailScroll = () => {
-    const el = previewBodyRef.current;
-    if (!el) return;
-    tailPinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+  // The Terminal card's send box: an explicit Send only, through AM's usual prompt path.
+  const [termDraft, setTermDraft] = useState('');
+  const [termSending, setTermSending] = useState(false);
+  const [termSendErr, setTermSendErr] = useState<string | null>(null);
+  useEffect(() => { setTermDraft(''); setTermSendErr(null); }, [previewSession?.id]);
+  const sendFromCard = async () => {
+    const text = termDraft.trim();
+    if (!previewSession || !text || termSending) return;
+    setTermSending(true); setTermSendErr(null);
+    try { await api.sendInput(previewSession.id, text); setTermDraft(''); }
+    catch (e) { setTermSendErr((e as Error).message || 'Could not send'); }
+    finally { setTermSending(false); }
   };
 
   // Explicit user-click helper for guided Team setup: navigate active board to its invites view.
@@ -694,7 +666,7 @@ export default function BoardShell({
                   role="tab"
                   aria-selected={previewMode === 'tail'}
                   className={previewMode === 'tail' ? 'on' : ''}
-                  onClick={() => { tailPinnedRef.current = true; setPreviewMode('tail'); }}
+                  onClick={() => setPreviewMode('tail')}
                 >
                   Terminal
                 </button>
@@ -737,13 +709,17 @@ export default function BoardShell({
                 />
               </div>
             ) : (
-              <pre
-                ref={previewBodyRef}
-                className="am-term-preview-body mono"
-                onScroll={handleTailScroll}
-              >
-                {previewTail || (previewNote ? `(${previewNote})` : '(no terminal output yet)')}
-              </pre>
+              <div className="am-term-preview-live">
+                <WatchTerminal key={previewSession.id} sessionId={previewSession.id} />
+                <Composer
+                  className="am-term-preview-composer"
+                  draft={termDraft}
+                  sending={termSending}
+                  onChange={setTermDraft}
+                  onSend={sendFromCard}
+                />
+                {termSendErr && <div className="board-err" role="alert">{termSendErr}</div>}
+              </div>
             )}
           </div>
         )}

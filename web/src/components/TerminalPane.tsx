@@ -33,7 +33,7 @@ import {
   transferMayContainFile,
 } from '../lib/attachments';
 
-const THEMES: Record<'light' | 'dark', ITheme> = {
+export const THEMES: Record<'light' | 'dark', ITheme> = {
   dark: {
     background: '#0e1217', foreground: '#c6d0d8',
     cursor: '#43c98a', cursorAccent: '#0e1217',
@@ -115,7 +115,7 @@ function selectionText(term: Terminal): string {
 // setTimeout loses the activation that execCommand needs.
 // Server → client control frames (restore, shared-grid size) ride the terminal
 // socket with this leading NUL sentinel, which real pty output never begins with.
-const MODE_CTRL = '\x00\x00AM:';
+export const MODE_CTRL = '\x00\x00AM:';
 
 type TerminalPreview = { version: 1; at: number; cols: number; rows: string[] };
 const PREVIEW_PREFIX = 'am-terminal-preview:';

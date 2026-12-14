@@ -4395,6 +4395,8 @@ wss.on('connection', (ws, req) => {
   const id = url.searchParams.get('session');
   const cols = parseInt(url.searchParams.get('cols') || '80', 10);
   const rows = parseInt(url.searchParams.get('rows') || '24', 10);
+  // ?watch=1: look only (the board's Terminal card). No start, no control, no input.
+  const watchOnly = url.searchParams.get('watch') === '1';
 
   const session = id && store.get(id);
   if (!session) {
@@ -4418,7 +4420,7 @@ wss.on('connection', (ws, req) => {
   }
 
   try {
-    handle = attach(session, cols, rows);
+    handle = attach(session, cols, rows, { watch: watchOnly });
   } catch (e) {
     ws.send(`\r\n[failed to start: ${e.message}]\r\n`);
     if (e instanceof ApiError && e.statusCode >= 400 && e.statusCode < 500) {
@@ -4458,6 +4460,7 @@ wss.on('connection', (ws, req) => {
     if (revoked || !handle) return; // a frame already in flight when the lock landed
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
+    if (watchOnly) return; // a watcher sends nothing that reaches the agent
     if (msg.t === 'i') {
       const terminalReply = runstate.isTerminalReply(msg.d);
       handle.write(msg.d, { terminalReply });

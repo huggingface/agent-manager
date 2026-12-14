@@ -2616,3 +2616,12 @@ a.btn-ghost { text-decoration: none; }
 .board-link-card > .board-link-row { border: 0; background: transparent; padding-bottom: 2px; }
 .board-link-card .am-agent-channels-toggle { padding: 0 9px 3px 33px; }
 .board-link-card .am-agent-channels-box { margin: 3px 9px 6px; border: 0; border-radius: 0; padding: 0; background: transparent; }
+
+/* Terminal card: the agent's live screen (watch-only) with a send box below. */
+.am-term-preview-live { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term-bg); }
+.am-watch-term { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.am-watch-term-box { position: absolute; inset: 0; padding: 4px; overflow: hidden; }
+.am-watch-term-box .xterm-viewport { overflow-y: auto; }
+.am-watch-term-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 6px 10px; border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--border); color: var(--muted); font-size: 12px; white-space: nowrap; }
+.am-term-preview-live .am-term-preview-composer { flex: none; border-top: 1px solid var(--border); background: var(--panel); }
+.am-term-preview-live .board-err { padding: 0 10px 6px; background: var(--panel); margin: 0; }
