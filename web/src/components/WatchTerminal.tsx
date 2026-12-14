@@ -41,13 +41,23 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
       probe.remove();
       return r > 0.3 ? r : 0.62;
     };
+    // xterm rounds cells to whole pixels, so font size alone cannot fill the card.
+    // Pick a font a little too large, then scale the drawn screen down to fit.
+    const scaleToFit = () => {
+      const el = term.element, screen = box.querySelector('.xterm-screen') as HTMLElement | null;
+      if (!el || !screen || !screen.offsetWidth || !screen.offsetHeight) return;
+      const k = Math.min(1, (box.clientWidth - 8) / screen.offsetWidth, (box.clientHeight - 8) / screen.offsetHeight);
+      el.style.transformOrigin = '0 0';
+      el.style.transform = k < 1 ? `scale(${k})` : '';
+    };
     const fitFont = () => {
-      const w = box.clientWidth - 10, h = box.clientHeight - 10;
+      const w = box.clientWidth - 8, h = box.clientHeight - 8;
       if (w <= 0 || h <= 0 || !term.cols || !term.rows) return;
       const byW = w / (term.cols * charRatio());
       const byH = h / (term.rows * 1.2);
-      const next = Math.max(6, Math.min(16, Math.floor(Math.min(byW, byH) * 4) / 4));
+      const next = Math.max(6, Math.min(16, Math.ceil(Math.min(byW, byH) * 2) / 2 + 0.5));
       if (term.options.fontSize !== next) term.options.fontSize = next;
+      requestAnimationFrame(() => requestAnimationFrame(scaleToFit));
     };
     // Re-fit when the card resizes (and on each grid change below).
     const ro = new ResizeObserver(() => fitFont());
