@@ -2485,8 +2485,8 @@ a.btn-ghost { text-decoration: none; }
 .brand:has(.board-switch-btn) .logo { gap: 7px; }
 .brand:has(.board-switch-btn) .brand-actions { gap: 3px; }
 .brand:has(.board-switch-btn) .icon-btn { width: 27px; height: 28px; }
-.board-switch-btn { position: relative; color: var(--accent-fg) !important; background: var(--accent) !important; border: 1px solid var(--accent) !important; border-radius: var(--r-md); }
-.board-switch-btn:hover { opacity: 0.9; }
+.board-switch-btn { position: relative; color: var(--accent) !important; background: var(--panel) !important; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)) !important; border-radius: var(--r-md); }
+.board-switch-btn:hover { background: color-mix(in srgb, var(--accent) 10%, var(--panel)) !important; border-color: var(--accent) !important; }
 .board-switch-btn svg { width: 15px; height: 15px; }
 .brand-badge { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font: 600 9.5px/14px var(--font-mono); text-align: center; pointer-events: none; }
 
@@ -2594,3 +2594,22 @@ a.btn-ghost { text-decoration: none; }
 .am-modal-ok { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); font-size: 12.5px; }
 .am-existing-list { display: flex; flex-direction: column; gap: 12px; }
 .am-linked-group { display: flex; flex-direction: column; gap: 6px; }
+
+/* Channel picker: pills plus type-to-filter (scales to dozens of channels). */
+.am-chan-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); min-height: 34px; }
+.am-chan-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 999px; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--accent); font: 600 12px/1.4 var(--font-sans); }
+.am-chan-pill button { display: inline-flex; border: 0; background: transparent; color: inherit; padding: 1px; cursor: pointer; border-radius: 999px; }
+.am-chan-pill button svg { width: 11px; height: 11px; }
+.am-chan-pill button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.am-chan-search { position: relative; flex: 1 1 140px; min-width: 120px; }
+.am-chan-search input { width: 100%; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 12.5px; padding: 3px 2px; outline: none; }
+.am-chan-menu { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel); box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22); max-height: 220px; overflow-y: auto; }
+.am-chan-menu li { padding: 5px 8px; border-radius: var(--r-sm); font-size: 12.5px; color: var(--text); cursor: pointer; }
+.am-chan-menu li.on { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--accent); }
+.am-chan-none { padding: 6px 8px; font-size: 12px; color: var(--muted); }
+/* Existing-agent card: one row (handle, Open, Unlink), channels folded below. */
+.board-link-row-tight { flex-wrap: nowrap; }
+.board-link-handle-main { font-size: 12.5px; color: var(--text); font-weight: 500; margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.am-agent-channels-toggle { align-self: flex-start; border: 0; background: transparent; color: var(--muted); font: 500 12px/1.2 var(--font-sans); padding: 5px 9px 2px; cursor: pointer; }
+.am-agent-channels-toggle:hover { color: var(--text); }
+.board-link-card .am-agent-channels-box { border-top: 1px solid var(--border); border-radius: var(--r-md); margin-top: 4px; }

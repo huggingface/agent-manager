@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as api from '../api';
 import type { BoardChannelInfo } from '../api';
@@ -9,6 +9,7 @@ import FolderPicker from './FolderPicker';
 import LaunchField from './LaunchField';
 import Logo from './Logo';
 import StateLogo from './StateLogo';
+import ChannelPills from './ChannelPills';
 import { CloseGlyph } from './icons';
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -72,7 +73,6 @@ export default function BoardAgentModal({
   const personalBoard = useMemo(() => boards.find((b) => b.personal) ?? null, [boards]);
   const personalAutoLink = !!personalBoard && personalBoard.autoLink !== false;
 
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<'new' | 'existing'>('new');
   const [oneTimeMode, setOneTimeMode] = useState(false);
 
@@ -202,7 +202,8 @@ export default function BoardAgentModal({
   }, [createdBanner, links, personalBoard]);
 
   const needsTeamSetup = !activeBoard.personal && !activeBoard.hasInvite && !oneTimeMode;
-  const hasChannelPicker = channelsLoaded && boardChannels.length > 0;
+  // Once the board's list is known (even empty), the picker replaces the single checkbox.
+  const hasChannelPicker = channelsLoaded;
 
   const pickCli = (c: Cli) => {
     if (c.id !== cli) setLaunch({});
@@ -218,10 +219,10 @@ export default function BoardAgentModal({
     });
   };
 
-  const toggleSelectedChannel = (id: number) => {
+  const setChannelSelected = (id: number, on: boolean) => {
     setSelectedChannelIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (on) next.add(id); else next.delete(id);
       return next;
     });
   };
@@ -425,19 +426,6 @@ export default function BoardAgentModal({
     }
   };
 
-  const handleAddAnother = () => {
-    setCreatedBanner(null);
-    setFailedLinks(null);
-    setErr(null);
-    setBrief('');
-    setNameDirty(false);
-    if (sel) setName(nextDefaultName(sel, sessions));
-    window.setTimeout(() => {
-      nameInputRef.current?.focus();
-      nameInputRef.current?.select();
-    }, 0);
-  };
-
   const handleLinkExisting = async (sessionId: string) => {
     const k = `link:${sessionId}`;
     setErr(null);
@@ -530,22 +518,13 @@ export default function BoardAgentModal({
       return (
         <div className="w-field">
           <span className="w-label">{labelText}</span>
-          <div className="am-channel-picker" role="group" aria-label={labelText}>
-            {boardChannels.map((c) => {
-              const on = selectedChannelIds.has(c.id);
-              return (
-                <button
-                  type="button"
-                  key={c.id}
-                  className={`am-chan-chip${on ? ' on' : ''}`}
-                  aria-pressed={on}
-                  onClick={() => toggleSelectedChannel(c.id)}
-                >
-                  <span>#{c.name}</span>
-                </button>
-              );
-            })}
-          </div>
+          <ChannelPills
+            label={labelText}
+            channels={boardChannels}
+            selected={selectedChannelIds}
+            onAdd={(c) => setChannelSelected(c.id, true)}
+            onRemove={(c) => setChannelSelected(c.id, false)}
+          />
         </div>
       );
     }
@@ -607,13 +586,6 @@ export default function BoardAgentModal({
           <div className="am-modal-ok">
             <span><strong>{createdBanner.name}</strong> — {resolvedBannerNote}</span>
             <div className="am-modal-ok-actions">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={handleAddAnother}
-              >
-                Add another
-              </button>
               <button
                 type="button"
                 className="btn-ghost"
@@ -708,7 +680,6 @@ export default function BoardAgentModal({
                   <div className="w-field">
                     <span className="w-label">Name</span>
                     <input
-                      ref={nameInputRef}
                       autoFocus
                       placeholder="Agent name"
                       value={name}
@@ -863,18 +834,9 @@ export default function BoardAgentModal({
                             const chList = agentChannelsBySession[s.id];
                             return (
                               <div key={s.id} className="board-link-card">
-                                <div className="board-link-row">
+                                <div className="board-link-row board-link-row-tight">
                                   <StateLogo cli={s.cli} state={s.state} size={13} tint={cliMap[s.cli]?.color} />
-                                  <span className="board-link-name">{s.name}</span>
-                                  <span className="board-link-handle mono">@{link.name}</span>
-                                  <button
-                                    type="button"
-                                    className={`btn-ghost${isExpanded ? ' on' : ''}`}
-                                    aria-expanded={isExpanded}
-                                    onClick={() => toggleExpandAgentChannels(s.id)}
-                                  >
-                                    Channels
-                                  </button>
+                                  <span className="board-link-handle-main mono" title={s.name}>@{link.name}</span>
                                   <button
                                     type="button"
                                     className="btn-ghost"
@@ -891,27 +853,27 @@ export default function BoardAgentModal({
                                     Unlink
                                   </button>
                                 </div>
+                                <button
+                                  type="button"
+                                  className="am-agent-channels-toggle"
+                                  aria-expanded={isExpanded}
+                                  onClick={() => toggleExpandAgentChannels(s.id)}
+                                >
+                                  {isExpanded ? '▾' : '▸'} Channels
+                                </button>
                                 {isExpanded && (
                                   <div className="am-agent-channels-box">
                                     {loadingChannelsFor === s.id && !chList ? (
                                       <div className="s-help">Loading channels…</div>
-                                    ) : chList && chList.length > 0 ? (
-                                      <div className="am-channel-picker" role="group" aria-label={`Channels for ${s.name}`}>
-                                        {chList.map((c) => (
-                                          <button
-                                            type="button"
-                                            key={c.id}
-                                            className={`am-chan-chip${c.joined ? ' on' : ''}`}
-                                            aria-pressed={c.joined}
-                                            disabled={busyKey === `ch:${s.id}:${c.id}`}
-                                            onClick={() => handleToggleAgentChannel(s.id, c)}
-                                          >
-                                            <span>{c.joined ? '✓ ' : '+ '}#{c.name}</span>
-                                          </button>
-                                        ))}
-                                      </div>
                                     ) : (
-                                      <div className="s-help">No public channels available.</div>
+                                      <ChannelPills
+                                        label={`Channels for @${link.name}`}
+                                        channels={chList || []}
+                                        selected={new Set((chList || []).filter((c) => c.joined).map((c) => c.id))}
+                                        busyIds={busyKey?.startsWith(`ch:${s.id}:`) ? new Set([Number(busyKey.split(':')[2])]) : undefined}
+                                        onAdd={(c) => handleToggleAgentChannel(s.id, c)}
+                                        onRemove={(c) => handleToggleAgentChannel(s.id, c)}
+                                      />
                                     )}
                                   </div>
                                 )}

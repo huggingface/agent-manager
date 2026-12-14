@@ -101,7 +101,7 @@ export default function BoardShell({
 
   // AM-owned manual-open Reader / Tail preview (M5; rendered strictly on AM's own origin).
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
-  const [previewMode, setPreviewMode] = useState<'reader' | 'tail'>('reader');
+  const [previewMode, setPreviewMode] = useState<'reader' | 'tail'>('tail');
   const [previewTail, setPreviewTail] = useState<string>('');
   const [previewNote, setPreviewNote] = useState<string | null>(null);
   const previewBodyRef = useRef<HTMLPreElement | null>(null);
@@ -313,6 +313,7 @@ export default function BoardShell({
       label: 'AM',
       agentsModal: true,
       icon: AM_MARK_ICON,
+      color: '#0e7c86', // AM's accent; the board accepts exactly #rrggbb
     }, origin);
   }, []);
 
@@ -407,6 +408,7 @@ export default function BoardShell({
         if (link && sessionsRef.current.some((s) => s.id === link.sessionId)) {
           setAddBoardOpen(false);
           tailPinnedRef.current = true;
+          setPreviewMode('tail'); // the card opens on the terminal view
           setPreviewTarget({
             boardId: senderBoard.id,
             principalId: d.principalId,
@@ -676,7 +678,7 @@ export default function BoardShell({
         )}
 
         {previewSession && (
-          <div className="am-term-preview" role="region" aria-label={`Agent preview for ${previewSession.name}`}>
+          <div className="am-term-preview" role="region" aria-label={`Terminal for ${previewSession.name}`}>
             <div className="am-term-preview-head">
               <StateLogo
                 cli={previewSession.cli}
@@ -690,20 +692,20 @@ export default function BoardShell({
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={previewMode === 'tail'}
+                  className={previewMode === 'tail' ? 'on' : ''}
+                  onClick={() => { tailPinnedRef.current = true; setPreviewMode('tail'); }}
+                >
+                  Terminal
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={previewMode === 'reader'}
                   className={previewMode === 'reader' ? 'on' : ''}
                   onClick={() => setPreviewMode('reader')}
                 >
                   Reader
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={previewMode === 'tail'}
-                  className={previewMode === 'tail' ? 'on' : ''}
-                  onClick={() => { tailPinnedRef.current = true; setPreviewMode('tail'); }}
-                >
-                  Tail
                 </button>
               </div>
               <button
