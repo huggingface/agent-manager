@@ -588,8 +588,17 @@ Brief: ${note}`;
         for (const ext of ['', '-wal', '-shm']) if (fs.existsSync(db + ext)) fs.renameSync(db + ext, kept + ext);
         log.warn(`[boards] personal: using the bucket copy; the local database is kept as ${kept}`);
       } else {
+        // The bucket's newer copy is kept too, as a file next to the local database, so
+        // this choice loses nothing whoever makes it (old snapshots are pruned later).
+        const latest = JSON.parse(fs.readFileSync(path.join(cfg.replicaDir, 'LATEST.json'), 'utf8'));
+        const snap = path.join(cfg.replicaDir, String(latest.snapshot || ''));
+        if (!latest.snapshot || !snap.startsWith(cfg.replicaDir + path.sep) || !fs.existsSync(snap)) {
+          throw new ApiError(409, 'bucket-copy-missing', 'The bucket copy could not be found to keep; nothing was changed.');
+        }
+        const kept = path.join(cfg.liveDir, `bucket-copy-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+        fs.copyFileSync(snap, kept);
         fs.rmSync(path.join(cfg.liveDir, 'replica-base.json'), { force: true });
-        log.warn('[boards] personal: keeping the local copy; it will be saved over the bucket copy');
+        log.warn(`[boards] personal: keeping the local copy; the bucket's copy is kept as ${kept}`);
       }
       diverged = false;
       spawnBoard();

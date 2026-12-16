@@ -157,7 +157,7 @@ export default function BoardShell({
   const personalBoardReady = !!(personalBoard && personalBoard.ready);
   const [recovering, setRecovering] = useState(false);
   const recover = async (use: 'bucket' | 'local') => {
-    if (use === 'local' && !window.confirm('Keep this copy? It will be saved over the newer copy in storage, so the messages only that copy has will no longer be on the board.')) return;
+    if (use === 'local' && !window.confirm('Keep this copy? The board will show this copy, and the messages only the newer saved copy has will not be on the board (that copy is kept as a file on the Space).')) return;
     setRecovering(true); setPersonalErr(null);
     try { await api.recoverPersonalBoard(use); onBoardsChanged(); }
     catch (e) { setPersonalErr((e as Error).message || 'Could not restart the board'); }
@@ -590,8 +590,7 @@ export default function BoardShell({
                 <p>
                   While this board could not save, another copy of it saved newer messages to this
                   Space&apos;s storage. Saving now would overwrite them, so it waits for you to choose.
-                  Using the saved copy keeps this one as a file on the Space; keeping this copy
-                  replaces the saved one.
+                  Nothing is lost either way: the copy you don&apos;t pick is kept as a file on the Space.
                 </p>
                 <div className="board-diverged-actions">
                   <button type="button" className="btn-primary" disabled={recovering} onClick={() => recover('bucket')}>

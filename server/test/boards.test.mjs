@@ -229,4 +229,20 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   assert.equal(back.ready, true);
   assert.equal(back.error, undefined);
   assert.equal((await json('POST', '/api/boards/personal/recover', { use: 'bucket' })).status, 409, 'only while waiting for the choice');
+
+  // A second divergence; this time keep the local copy. The bucket's copy is kept as a file.
+  await json('PUT', `/api/boards/personal/links/agent-1/channels/${ch.id}`);
+  await waitFor(() => JSON.parse(fs.readFileSync(latestFile, 'utf8')).instance !== 'other', 30000);
+  const ours2 = JSON.parse(fs.readFileSync(latestFile, 'utf8'));
+  const theirs2 = { ...ours2, snapshot: ours2.snapshot.replace(/\.db$/, '-other2.db'), instance: 'other' };
+  fs.copyFileSync(path.join(cfg.replicaDir, ours2.snapshot), path.join(cfg.replicaDir, theirs2.snapshot));
+  fs.writeFileSync(path.join(cfg.replicaDir, 'LEASE.json'), JSON.stringify({ instance: 'other', heartbeat: Date.now() / 1000 - 5, released: false }));
+  fs.writeFileSync(latestFile, JSON.stringify(theirs2));
+  errors.length = 0;
+  await json('DELETE', `/api/boards/personal/links/agent-1/channels/${ch.id}`);
+  await waitFor(() => errors.some((e) => /newer copy/.test(e)), 40000);
+  const keep = await json('POST', '/api/boards/personal/recover', { use: 'local' });
+  assert.equal(keep.status, 200, JSON.stringify(keep.body));
+  assert.ok(fs.readdirSync(cfg.liveDir).some((f) => /^bucket-copy-.*\.db$/.test(f)), "the bucket's copy is kept");
+  assert.equal((await json('GET', '/api/boards')).body.boards.find((b) => b.id === 'personal').ready, true);
 });
