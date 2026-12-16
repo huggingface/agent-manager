@@ -574,6 +574,29 @@ Brief: ${note}`;
       if (!unlink(req.params.id, req.params.sessionId)) throw new ApiError(404, 'not-found', 'No such link.');
       res.json({ ok: true });
     });
+    // After the sidecar refused to resume over a newer bucket copy: the operator picks
+    // which copy to keep. 'bucket' sets the local database aside (kept, renamed) so the
+    // board restores the bucket's copy; 'local' drops the record of what the local copy
+    // last matched, so it starts and saves over the bucket's copy.
+    api.post('/api/boards/personal/recover', async (req, res) => {
+      const use = req.body?.use;
+      if (use !== 'bucket' && use !== 'local') throw new ApiError(400, 'invalid-input', "Send { use: 'bucket' | 'local' }.");
+      if (!diverged || child || stopping) throw new ApiError(409, 'not-diverged', 'The personal board is not waiting for this choice.');
+      const db = path.join(cfg.liveDir, 'board.db');
+      if (use === 'bucket') {
+        const kept = `${db}.kept-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+        for (const ext of ['', '-wal', '-shm']) if (fs.existsSync(db + ext)) fs.renameSync(db + ext, kept + ext);
+        log.warn(`[boards] personal: using the bucket copy; the local database is kept as ${kept}`);
+      } else {
+        fs.rmSync(path.join(cfg.liveDir, 'replica-base.json'), { force: true });
+        log.warn('[boards] personal: keeping the local copy; it will be saved over the bucket copy');
+      }
+      diverged = false;
+      spawnBoard();
+      if (!(await waitReady())) throw new ApiError(503, 'board-starting', 'The personal board did not come back; see the server log.');
+      ready = true;
+      res.json({ ok: true, use });
+    });
     api.put('/api/boards/personal', (req, res) => {
       if (typeof req.body?.autoLink !== 'boolean') throw new ApiError(400, 'invalid-input', 'Send { autoLink: true|false }.');
       state.autoLink = req.body.autoLink; save();

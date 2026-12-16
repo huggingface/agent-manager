@@ -1268,6 +1268,13 @@ export const unlinkBoardSession = (boardId: string, sessionId: string): Promise<
     method: 'DELETE',
   }).then(json);
 
+export const recoverPersonalBoard = (use: 'bucket' | 'local'): Promise<{ ok: boolean; use: string }> =>
+  fetch('/api/boards/personal/recover', {
+    method: 'POST',
+    headers: HEADERS,
+    body: JSON.stringify({ use }),
+  }).then(json);
+
 export const setPersonalBoardAutoLink = (autoLink: boolean): Promise<{ ok?: boolean; autoLink: boolean }> =>
   fetch('/api/boards/personal', {
     method: 'PUT',

@@ -249,6 +249,8 @@ export interface BoardInfo {
   ready: boolean;
   autoLink?: boolean;
   hasInvite?: boolean;
+  /** 'replica-diverged': the personal board stopped rather than save over a newer copy. */
+  error?: string;
 }
 
 export interface BoardLink {

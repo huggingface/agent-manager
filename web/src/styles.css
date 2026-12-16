@@ -2625,3 +2625,7 @@ a.btn-ghost { text-decoration: none; }
 .am-watch-term-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 6px 10px; border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--border); color: var(--muted); font-size: 12px; white-space: nowrap; }
 .am-term-preview-live .am-term-preview-composer { flex: none; border-top: 1px solid var(--border); background: var(--panel); }
 .am-term-preview-live .board-err { padding: 0 10px 6px; background: var(--panel); margin: 0; }
+
+.board-diverged { max-width: 460px; text-align: left; line-height: 1.5; }
+.board-diverged p { margin: 0 0 10px; }
+.board-diverged-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }

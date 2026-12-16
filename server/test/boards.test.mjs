@@ -220,4 +220,13 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   assert.equal(personal.ready, false);
   assert.equal(personal.error, 'replica-diverged');
   assert.equal(JSON.parse(fs.readFileSync(latestFile, 'utf8')).snapshot, theirs.snapshot, 'the newer copy was not superseded');
+  // The operator chooses the bucket's copy: the local database is set aside, not deleted.
+  assert.equal((await json('POST', '/api/boards/personal/recover', { use: 'nope' })).status, 400);
+  const rec = await json('POST', '/api/boards/personal/recover', { use: 'bucket' });
+  assert.equal(rec.status, 200, JSON.stringify(rec.body));
+  assert.ok(fs.readdirSync(cfg.liveDir).some((f) => /^board\.db\.kept-/.test(f)), 'the local copy is kept');
+  const back = (await json('GET', '/api/boards')).body.boards.find((b) => b.id === 'personal');
+  assert.equal(back.ready, true);
+  assert.equal(back.error, undefined);
+  assert.equal((await json('POST', '/api/boards/personal/recover', { use: 'bucket' })).status, 409, 'only while waiting for the choice');
 });

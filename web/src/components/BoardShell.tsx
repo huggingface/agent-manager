@@ -155,6 +155,14 @@ export default function BoardShell({
 
   // Per-device sign-in for the personal board: reuse a valid browser token, or redeem a fresh one-time link.
   const personalBoardReady = !!(personalBoard && personalBoard.ready);
+  const [recovering, setRecovering] = useState(false);
+  const recover = async (use: 'bucket' | 'local') => {
+    if (use === 'local' && !window.confirm('Keep this copy? It will be saved over the newer copy in storage, so the messages only that copy has will no longer be on the board.')) return;
+    setRecovering(true); setPersonalErr(null);
+    try { await api.recoverPersonalBoard(use); onBoardsChanged(); }
+    catch (e) { setPersonalErr((e as Error).message || 'Could not restart the board'); }
+    finally { setRecovering(false); }
+  };
   useEffect(() => {
     if (!personalBoardReady || personalSignedIn || signingInRef.current) return;
     signingInRef.current = true;
@@ -576,7 +584,25 @@ export default function BoardShell({
 
         {activeBoard?.personal && (!activeBoard.ready || !personalSignedIn) && (
           <div className="board-placeholder">
-            {personalErr ? (
+            {activeBoard.error === 'replica-diverged' ? (
+              <div className="board-diverged" role="alert">
+                <p><strong>Your personal board stopped to protect your messages.</strong></p>
+                <p>
+                  While this board could not save, another copy of it saved newer messages to this
+                  Space&apos;s storage. Saving now would overwrite them, so it waits for you to choose.
+                  Nothing is deleted either way: the copy you don&apos;t pick is kept.
+                </p>
+                <div className="board-diverged-actions">
+                  <button type="button" className="btn-primary" disabled={recovering} onClick={() => recover('bucket')}>
+                    Use the saved copy (recommended)
+                  </button>
+                  <button type="button" className="btn-ghost" disabled={recovering} onClick={() => recover('local')}>
+                    Keep this copy
+                  </button>
+                </div>
+                {personalErr && <p className="board-err">{personalErr}</p>}
+              </div>
+            ) : personalErr ? (
               <>
                 <p>{personalErr}</p>
                 <button type="button" className="btn-ghost" onClick={() => { setPersonalErr(null); onBoardsChanged(); }}>
