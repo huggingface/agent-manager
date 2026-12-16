@@ -590,7 +590,8 @@ export default function BoardShell({
                 <p>
                   While this board could not save, another copy of it saved newer messages to this
                   Space&apos;s storage. Saving now would overwrite them, so it waits for you to choose.
-                  Nothing is deleted either way: the copy you don&apos;t pick is kept.
+                  Using the saved copy keeps this one as a file on the Space; keeping this copy
+                  replaces the saved one.
                 </p>
                 <div className="board-diverged-actions">
                   <button type="button" className="btn-primary" disabled={recovering} onClick={() => recover('bucket')}>
