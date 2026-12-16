@@ -203,4 +203,21 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   await waitFor(() => errors.some((e) => /fenced/.test(e)), 30000);
   await waitFor(() => JSON.parse(fs.readFileSync(path.join(cfg.replicaDir, 'LEASE.json'), 'utf8')).instance !== 'intruder', 30000);
   await waitFor(async () => (await json('GET', '/api/boards')).body.boards.find((b) => b.id === 'personal').ready, 30000);
+
+  // Now another writer really saves while this board is fenced: the bucket moves on.
+  // The restarted sidecar must not push over it: it stays down and AM says why.
+  const latestFile = path.join(cfg.replicaDir, 'LATEST.json');
+  await json('DELETE', `/api/boards/personal/links/agent-1/channels/${ch.id}`); // a write for the restarted board to save
+  await waitFor(() => fs.existsSync(latestFile), 30000);
+  const ours = JSON.parse(fs.readFileSync(latestFile, 'utf8'));
+  const theirs = { ...ours, snapshot: ours.snapshot.replace(/\.db$/, '-other.db'), instance: 'other' };
+  fs.copyFileSync(path.join(cfg.replicaDir, ours.snapshot), path.join(cfg.replicaDir, theirs.snapshot));
+  fs.writeFileSync(path.join(cfg.replicaDir, 'LEASE.json'), JSON.stringify({ instance: 'other', heartbeat: Date.now() / 1000 - 5, released: false }));
+  fs.writeFileSync(latestFile, JSON.stringify(theirs));
+  await json('PUT', `/api/boards/personal/links/agent-1/channels/${ch.id}`);
+  await waitFor(() => errors.some((e) => /newer copy/.test(e)), 40000);
+  const personal = (await json('GET', '/api/boards')).body.boards.find((b) => b.id === 'personal');
+  assert.equal(personal.ready, false);
+  assert.equal(personal.error, 'replica-diverged');
+  assert.equal(JSON.parse(fs.readFileSync(latestFile, 'utf8')).snapshot, theirs.snapshot, 'the newer copy was not superseded');
 });

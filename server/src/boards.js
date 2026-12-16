@@ -170,6 +170,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   // on fenced, say so and restart the sidecar: its local database stays, and the
   // new process takes the lease (once free) and saves again.
   let replicaTimer = null;
+  let diverged = false; // set when the sidecar refused to resume over a newer bucket copy
   function watchReplica() {
     if (replicaTimer) return;
     replicaTimer = setInterval(async () => {
@@ -193,6 +194,13 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     child.on('exit', (code, sig) => {
       child = null; ready = false;
       if (stopping) return;
+      if (code === 3) {
+        // The bucket copy moved on (another writer saved) since this board's database
+        // last matched it. Resuming would push over that newer copy, so stay down.
+        diverged = true;
+        log.error('[boards] personal board stopped: the bucket holds a newer copy than this one (another instance saved). Both are kept; it will not restart on its own. See the msgboard error above to choose one.');
+        return;
+      }
       log.warn(`[boards] personal board exited (${code ?? sig}); restarting in 3s`);
       setTimeout(async () => {
         if (stopping) return;
@@ -486,7 +494,7 @@ Brief: ${note}`;
     api.get('/api/boards', (_req, res) => {
       res.json({
         boards: boards().map(({ id, name, url, personal }) => (personal
-          ? { id, name, personal, url: '/board/', ready, autoLink: state.autoLink }
+          ? { id, name, personal, url: '/board/', ready, autoLink: state.autoLink, ...(diverged ? { error: 'replica-diverged' } : {}) }
           : { id, name, personal, url, ready: true, hasInvite: fs.existsSync(inviteFile(id)) })),
         links: state.links.map(({ boardId, principalId, sessionId, name, owner }) => ({ boardId, principalId, sessionId, name, owner })),
       });
