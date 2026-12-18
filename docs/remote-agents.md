@@ -46,6 +46,8 @@ Three constraints decide almost everything:
    That is exactly the posture of the agent-to-agent API already (`index.js:270`: *"Not
    authentication (there is none inside the container) — honest labelling"*), and it is why there
    is no pane key: a second secret next to the HF token would buy nothing except a thing to lose.
+   Note that linking a remote agent to an external/team msgboard sends that board's messages to
+   another machine, and the only gate on the remote route is access to this Space.
 3. **The operator wants to read it like a terminal.** The value is not a chat product; it is that
    an agent on another machine shows up in the same sidebar, with the same light, next to the
    local ones.
