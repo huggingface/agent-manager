@@ -3,9 +3,11 @@ import type { CSSProperties } from 'react';
 import * as api from '../api';
 import {
   boardEmbedUrl,
+  boardInputKeyStatus,
   boardOrigin,
   normalizedBoardUrl,
   parseBoardInput,
+  type PendingBoardAuthorize,
   type PendingBoardSignIn,
 } from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
@@ -51,6 +53,8 @@ export default function BoardShell({
   onPendingDmHandled,
   pendingSignIn,
   onPendingSignInHandled,
+  pendingAuthorize = null,
+  onPendingAuthorizeHandled,
 }: {
   active: boolean;
   boards: BoardInfo[];
@@ -72,6 +76,8 @@ export default function BoardShell({
   onPendingDmHandled: () => void;
   pendingSignIn: PendingBoardSignIn | null;
   onPendingSignInHandled: () => void;
+  pendingAuthorize?: PendingBoardAuthorize | null;
+  onPendingAuthorizeHandled?: () => void;
 }) {
   const [personalSignedIn, setPersonalSignedIn] = useState(false);
   const [personalErr, setPersonalErr] = useState<string | null>(null);
@@ -83,6 +89,12 @@ export default function BoardShell({
   // Tracks frames whose own in-board switch button is currently visible (#app shown).
   // Whenever the active frame is loading, errored, signed out, or older, AM shows a single fallback button.
   const [switchVisibleIds, setSwitchVisibleIds] = useState<Set<string>>(() => new Set());
+  // Tracks frames whose signed-in user can authorize a 1-click member agent invite (am:request-agent-invite).
+  const [authorizeCapableIds, setAuthorizeCapableIds] = useState<Set<string>>(() => new Set());
+  const authorizeCapableRef = useRef<Set<string>>(authorizeCapableIds);
+  authorizeCapableRef.current = authorizeCapableIds;
+  const pendingAuthRef = useRef<{ boardId: string; nonce: string; openModal: boolean; channelId: number | null } | null>(null);
+  const [modalAuthNote, setModalAuthNote] = useState<string | null>(null);
 
   // Inline "+ Add board" popover anchored from the tab bar's + button (M1).
   const [addBoardOpen, setAddBoardOpen] = useState(false);
@@ -120,13 +132,50 @@ export default function BoardShell({
     [boards, activeBoardId],
   );
 
-  const setFrameSwitchVisible = useCallback((boardId: string, visible: boolean) => {
+  const setFrameSwitchVisible = useCallback((boardId: string, visible: boolean, canAuthorizeInvite?: boolean) => {
     setSwitchVisibleIds((prev) => {
       if (prev.has(boardId) === visible) return prev;
       const next = new Set(prev);
       if (visible) next.add(boardId); else next.delete(boardId);
       return next;
     });
+    if (typeof canAuthorizeInvite === 'boolean') {
+      setAuthorizeCapableIds((prev) => {
+        const allow = visible && canAuthorizeInvite;
+        if (prev.has(boardId) === allow) return prev;
+        const next = new Set(prev);
+        if (allow) next.add(boardId); else next.delete(boardId);
+        return next;
+      });
+    } else if (!visible) {
+      setAuthorizeCapableIds((prev) => {
+        if (!prev.has(boardId)) return prev;
+        const next = new Set(prev);
+        next.delete(boardId);
+        return next;
+      });
+    }
+  }, []);
+
+  const requestBoardAuthorize = useCallback((boardId: string, opts?: { openModal?: boolean; channelId?: number | null }) => {
+    const b = boardsRef.current.find((x) => x.id === boardId);
+    if (!b || b.personal) return false;
+    const frame = iframeRefs.current.get(b.id);
+    const origin = boardOrigin(b);
+    if (!frame?.contentWindow || !origin || !helloIdsRef.current.has(b.id)) return false;
+    const nonce = (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    pendingAuthRef.current = {
+      boardId: b.id,
+      nonce,
+      openModal: !!opts?.openModal,
+      channelId: opts?.channelId ?? null,
+    };
+    setAgentModal(null);
+    setModalAuthNote(null);
+    frame.contentWindow.postMessage({ type: 'am:request-agent-invite', nonce }, origin);
+    return true;
   }, []);
 
   // L1 browser-only one-shot sign-in: keep iframe `src` permanently clean and
@@ -244,6 +293,14 @@ export default function BoardShell({
       }
       return changed ? next : prev;
     });
+    setAuthorizeCapableIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id); else changed = true;
+      }
+      return changed ? next : prev;
+    });
     setUnreadMap((prev) => {
       let changed = false;
       const next: Record<string, number> = {};
@@ -269,7 +326,18 @@ export default function BoardShell({
   useEffect(() => {
     setPreviewTarget(null);
     setAgentModal(null);
+    setModalAuthNote(null);
   }, [active, activeBoardId]);
+
+  // Flush a 1-click authorize request triggered from Settings -> Boards once the frame is ready.
+  useEffect(() => {
+    if (!pendingAuthorize || !active) return;
+    if (activeBoardId !== pendingAuthorize.boardId) return;
+    if (!authorizeCapableIds.has(pendingAuthorize.boardId)) return;
+    if (requestBoardAuthorize(pendingAuthorize.boardId, { openModal: false })) {
+      onPendingAuthorizeHandled?.();
+    }
+  }, [pendingAuthorize, active, activeBoardId, authorizeCapableIds, requestBoardAuthorize, onPendingAuthorizeHandled]);
 
   useEffect(() => {
     if (!active) setAddBoardOpen(false);
@@ -374,7 +442,11 @@ export default function BoardShell({
         return;
       }
       if (d.type === 'am:switch-visible' && typeof d.visible === 'boolean') {
-        setFrameSwitchVisible(senderBoard.id, d.visible);
+        setFrameSwitchVisible(
+          senderBoard.id,
+          d.visible,
+          typeof d.canAuthorizeInvite === 'boolean' ? d.canAuthorizeInvite : undefined,
+        );
         return;
       }
       if (d.type === 'msgboard:unread' && Number.isInteger(d.count) && d.count >= 0) {
@@ -400,7 +472,43 @@ export default function BoardShell({
         const chId = Number.isSafeInteger(d.channelId) && d.channelId > 0 ? d.channelId : null;
         setPreviewTarget(null);
         setAddBoardOpen(false);
+        setModalAuthNote(null);
+        if (!senderBoard.personal && !senderBoard.hasInvite && authorizeCapableRef.current.has(senderBoard.id)) {
+          if (requestBoardAuthorize(senderBoard.id, { openModal: true, channelId: chId })) return;
+        }
         setAgentModal({ boardId: senderBoard.id, channelId: chId });
+        return;
+      }
+      if (d.type === 'am:agent-invite' && typeof d.code === 'string' && d.code.trim()) {
+        const pending = pendingAuthRef.current;
+        if (!pending || pending.boardId !== senderBoard.id || (pending.nonce && d.nonce !== pending.nonce)) return;
+        pendingAuthRef.current = null;
+        const boardId = senderBoard.id;
+        api.setBoardInvite(boardId, d.code.trim())
+          .then(() => {
+            onBoardsChanged();
+            if (pending.openModal) {
+              setModalAuthNote(null);
+              setAgentModal({ boardId, channelId: pending.channelId });
+            }
+          })
+          .catch((err) => {
+            setModalAuthNote((err as Error).message || 'Could not save the board invite.');
+            setAgentModal({ boardId, channelId: pending.channelId });
+          });
+        return;
+      }
+      if (d.type === 'am:agent-invite-denied') {
+        const pending = pendingAuthRef.current;
+        if (!pending || pending.boardId !== senderBoard.id || (pending.nonce && d.nonce !== pending.nonce)) return;
+        pendingAuthRef.current = null;
+        if (d.reason === 'not-allowed') {
+          setModalAuthNote('Your account on this board cannot create member agent invites (for example, guest or viewer accounts). Paste a member invite below if you have one.');
+          setAgentModal({ boardId: senderBoard.id, channelId: pending.channelId });
+        } else if (d.reason === 'signed-out') {
+          setModalAuthNote('Sign in to this board first, then click + Agents again.');
+          setAgentModal({ boardId: senderBoard.id, channelId: pending.channelId });
+        }
         return;
       }
       if (d.type === 'am:open-session' && Number.isInteger(d.principalId)) {
@@ -438,7 +546,7 @@ export default function BoardShell({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [onOpenAm, onOpenSession, onPendingDmHandled, sendStateToBoard, setFrameSwitchVisible]);
+  }, [onBoardsChanged, onOpenAm, onOpenSession, onPendingDmHandled, requestBoardAuthorize, sendStateToBoard, setFrameSwitchVisible]);
 
   const previewSession = useMemo(
     () => (active && previewTarget ? sessions.find((s) => s.id === previewTarget.sessionId) ?? null : null),
@@ -577,6 +685,11 @@ export default function BoardShell({
                 onChange={(e) => setAddUrl(e.target.value)}
                 required
               />
+              {boardInputKeyStatus(addUrl) === 'no-key' && (
+                <div className="board-key-warn" role="status">
+                  No <code>?invite=</code> sign-in key in this link — you&apos;ll need to sign in on the board tab after adding it, or paste a <em>Sign in on another device</em> link to sign in right away.
+                </div>
+              )}
               {addErr && <div className="board-err" role="alert">{addErr}</div>}
               <div className="am-add-board-foot">
                 <button
@@ -664,7 +777,10 @@ export default function BoardShell({
             cliMap={cliMap}
             defaultPath={defaultPath}
             channelId={agentModal.channelId}
-            onClose={() => setAgentModal(null)}
+            canAuthorize={authorizeCapableIds.has(modalBoard.id)}
+            onAuthorizeBoard={() => requestBoardAuthorize(modalBoard.id, { openModal: true, channelId: agentModal.channelId })}
+            authNote={modalAuthNote}
+            onClose={() => { setAgentModal(null); setModalAuthNote(null); }}
             onOpenSession={onOpenSession}
             onOpenBoardInvites={openActiveBoardInvites}
             onRefreshTree={onRefreshTree}

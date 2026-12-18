@@ -7,11 +7,17 @@ export interface PendingBoardSignIn {
   seq: number;
 }
 
+export interface PendingBoardAuthorize {
+  boardId: string;
+  seq: number;
+}
+
 export interface ParsedBoardInput {
   ok: true;
   cleanUrl: string;
   origin: string;
   inviteCode: string | null;
+  hasKey: boolean;
 }
 
 export interface ParsedBoardInputError {
@@ -58,7 +64,20 @@ export function parseBoardInput(raw: string): ParsedBoardInput | ParsedBoardInpu
   let cleanPath = u.pathname.replace(/\/+$/, '');
   if (cleanPath.endsWith('/embed')) cleanPath = cleanPath.slice(0, -'/embed'.length);
   const cleanUrl = `${u.origin}${cleanPath}`;
-  return { ok: true, cleanUrl, origin: u.origin, inviteCode };
+  return { ok: true, cleanUrl, origin: u.origin, inviteCode, hasKey: inviteCode !== null };
+}
+
+export type BoardInputKeyStatus = 'empty' | 'invalid' | 'with-key' | 'no-key';
+
+/**
+ * Check whether an Add-board input string is a valid board URL with or without
+ * a `?invite=` sign-in key attached.
+ */
+export function boardInputKeyStatus(raw: string): BoardInputKeyStatus {
+  if (!String(raw || '').trim()) return 'empty';
+  const parsed = parseBoardInput(raw);
+  if (!parsed.ok) return 'invalid';
+  return parsed.hasKey ? 'with-key' : 'no-key';
 }
 
 export function boardOrigin(b: BoardInfo): string | null {

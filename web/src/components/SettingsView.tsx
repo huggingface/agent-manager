@@ -220,7 +220,7 @@ export function PushRow() {
 
 export default function SettingsView({
   page, onClose, theme, onToggleTheme, clis, onClisChanged, info, onShowWelcome, demoMode, onToggleDemo,
-  onOpenSharedTrace, boards = [], boardLinks = [], sessions = [], onBoardsChanged, onSignInBoard,
+  onOpenSharedTrace, boards = [], boardLinks = [], sessions = [], onBoardsChanged, onSignInBoard, onAuthorizeBoard,
 }: {
   page: Page;
   /** Closing from inside a page (a shared trace opened). The shell owns the tabs. */
@@ -241,6 +241,7 @@ export default function SettingsView({
   sessions?: Session[];
   onBoardsChanged?: () => void;
   onSignInBoard?: (req: Omit<PendingBoardSignIn, 'seq'>) => void;
+  onAuthorizeBoard?: (boardId: string) => void;
 }) {
   const [relaunch, setRelaunch] = useState<{ busy?: boolean; msg?: string; confirm?: boolean }>({});
   const [sharedTrace, setSharedTrace] = useState('');
@@ -887,6 +888,7 @@ export default function SettingsView({
                 cliMap={Object.fromEntries(clis.map((c) => [c.id, c]))}
                 onChanged={onBoardsChanged || (() => {})}
                 onSignInBoard={onSignInBoard || (() => {})}
+                onAuthorizeBoard={onAuthorizeBoard}
               />
             )} />
           </div>
