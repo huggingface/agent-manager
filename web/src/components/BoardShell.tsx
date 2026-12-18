@@ -9,9 +9,10 @@ import {
   type PendingBoardSignIn,
 } from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
-import { STATE_LABEL } from '../types';
+import { isRemote, REMOTE_STATE_LABEL, STATE_LABEL } from '../types';
 import BoardAgentModal from './BoardAgentModal';
 import ConversationView from './conversation/ConversationView';
+import WatchRemoteLog from './WatchRemoteLog';
 import WatchTerminal from './WatchTerminal';
 import StateLogo from './StateLogo';
 import { AM_MARK_ICON, AmMark, CloseGlyph, PlusGlyph } from './icons';
@@ -671,7 +672,9 @@ export default function BoardShell({
           />
         )}
 
-        {previewSession && (
+        {previewSession && (() => {
+          const previewRemote = isRemote(previewSession.cli);
+          return (
           <div className="am-term-preview" role="region" aria-label={`Terminal for ${previewSession.name}`}>
             <div className="am-term-preview-head">
               <StateLogo
@@ -681,27 +684,31 @@ export default function BoardShell({
                 tint={cliMap[previewSession.cli]?.color}
               />
               <span className="am-term-preview-name">{previewSession.name}</span>
-              <span className="am-term-preview-state">{STATE_LABEL[previewSession.state]}</span>
-              <div className="am-preview-seg" role="tablist" aria-label="Preview mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={previewMode === 'tail'}
-                  className={previewMode === 'tail' ? 'on' : ''}
-                  onClick={() => setPreviewMode('tail')}
-                >
-                  Terminal
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={previewMode === 'reader'}
-                  className={previewMode === 'reader' ? 'on' : ''}
-                  onClick={() => setPreviewMode('reader')}
-                >
-                  Reader
-                </button>
-              </div>
+              <span className="am-term-preview-state">
+                {previewRemote ? REMOTE_STATE_LABEL[previewSession.state] : STATE_LABEL[previewSession.state]}
+              </span>
+              {!previewRemote && (
+                <div className="am-preview-seg" role="tablist" aria-label="Preview mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={previewMode === 'tail'}
+                    className={previewMode === 'tail' ? 'on' : ''}
+                    onClick={() => setPreviewMode('tail')}
+                  >
+                    Terminal
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={previewMode === 'reader'}
+                    className={previewMode === 'reader' ? 'on' : ''}
+                    onClick={() => setPreviewMode('reader')}
+                  >
+                    Reader
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 className="am-term-preview-open"
@@ -718,7 +725,11 @@ export default function BoardShell({
                 <CloseGlyph />
               </button>
             </div>
-            {previewMode === 'reader' ? (
+            {previewRemote ? (
+              <div className="am-term-preview-live">
+                <WatchRemoteLog key={previewSession.id} session={previewSession} />
+              </div>
+            ) : previewMode === 'reader' ? (
               <div
                 className="am-term-preview-reader"
                 style={{ '--cx-base': '12px' } as CSSProperties}
@@ -737,7 +748,8 @@ export default function BoardShell({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

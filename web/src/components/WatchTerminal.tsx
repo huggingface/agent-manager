@@ -97,6 +97,7 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
         if (closed || sock !== ws) return;
         if (/not running/.test(e.reason || '')) { setNote('The agent is stopped. Open it in AM to start it.'); return; }
         if (e.code === 4000) { setNote('The agent exited.'); return; }
+        if (e.code === 4004) { setNote(e.reason || 'Terminal unavailable.'); return; }
         setNote('Reconnecting…');
         retry = setTimeout(connect, 3000);
       };

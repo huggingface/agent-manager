@@ -487,8 +487,8 @@ export const getMetaOne = (id: string): Promise<{ id: string; digest: MetaDigest
 // ---------- remote agents ----------
 // The pane polls this at the app's usual 2 s cadence. since=0 returns the tail;
 // a cursor returns only the delta.
-export const getRemoteLog = (id: string, since = 0): Promise<RemoteInfo & { messages: RemoteMessage[] }> =>
-  fetch(`/api/sessions/${id}/remote?since=${since}`).then(json);
+export const getRemoteLog = (id: string, since = 0, signal?: AbortSignal): Promise<RemoteInfo & { messages: RemoteMessage[] }> =>
+  fetch(`/api/sessions/${encodeURIComponent(id)}/remote?since=${since}`, signal ? { signal } : undefined).then(json);
 
 // The operator's turn goes through the same route a local agent's does, so the
 // server's deliver() shim decides what "typing at it" means.
