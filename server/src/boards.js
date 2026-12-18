@@ -534,7 +534,7 @@ ${String(m.body || '').slice(0, 6000)}
     if (!board || !s) return false;
     const file = tokenFile(link.boardId, link.principalId);
     const text = isRemote(s)
-      ? `[from your AM operator] You are on the ${oneLine(board.name)} board as @${handleOf(link.name)}. Board messages to you will arrive as prompts, each saying how to answer it on the board (replyToSeq). Nothing else you send reaches the board.
+      ? `[from your AM operator] You are on the ${oneLine(board.name)} board as @${handleOf(link.name)}. Board messages to you will arrive as prompts, each saying how to answer it on the board (replyToSeq). Nothing else you send reaches the board. You cannot read history, use files or reactions, or start new posts this way; if you need that, ask your operator for your own board invite.
 Brief: ${note}`
       : `[from your AM operator] You are on the ${oneLine(board.name)} board (${board.url}) as @${handleOf(link.name)}. Your token file: ${file}
 Board messages to you will arrive as prompts. To post: POST ${board.url}/v1/channels/<id>/messages {"body": "..."} with "Authorization: Bearer $(cat ${file})" and a unique "Idempotency-Key".

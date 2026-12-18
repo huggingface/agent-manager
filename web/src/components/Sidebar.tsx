@@ -857,6 +857,12 @@ export default function Sidebar({
             </label>
           ))}
         </div>
+        {isRemote(quickCli) && (
+          <p className="am-modal-boards-note">
+            A remote agent can only answer the board messages it is sent. For full board access
+            (history, files, reactions, new posts), give it its own board invite.
+          </p>
+        )}
       </div>
     );
   };

@@ -219,6 +219,7 @@ body {
 .create-seg { align-self: stretch; display: flex; }
 .create-seg button { flex: 1; }
 .create-hint { font-size: 10.5px; color: var(--accent); padding: 0 2px; }
+.am-modal-boards-note { margin: 0; font-size: 11px; line-height: 1.45; color: var(--muted); }
 /* one shared button box so every button lines up (same height/padding/font) */
 .btn-ghost, .btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; font-size: 13px; font-weight: 600; line-height: 1.25; border: 1px solid transparent; border-radius: var(--r-md); cursor: pointer; }
 .btn-ghost { background: var(--panel-2); color: var(--text); border-color: var(--border); }
