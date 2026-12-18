@@ -1135,7 +1135,7 @@ export default function App() {
       rememberPath(g.path ?? path);
       for (const { cli, count } of cart || []) {
         const base = cliMap[cli]?.label || cli;
-        const promptableLocal = cli !== 'shell' && !isPassive(cli) && !isRemote(cli);
+        const boardLinkable = cli !== 'shell' && !isPassive(cli);
         for (let i = 0; i < count; i++) {
           const s = await api.createSession(
             count > 1 ? `${base} ${i + 1}` : base,
@@ -1143,10 +1143,10 @@ export default function App() {
             g.id,
             path,
             undefined,
-            promptableLocal ? boardsParam : undefined,
+            boardLinkable ? boardsParam : undefined,
           );
           rememberPath(s.path);
-          if (promptableLocal) createdAgents.push({ id: s.id, name: s.name });
+          if (boardLinkable) createdAgents.push({ id: s.id, name: s.name });
         }
       }
       await refresh();

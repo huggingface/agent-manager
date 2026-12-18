@@ -483,9 +483,10 @@ export default function Sidebar({
     // never the picker's.
     if (isRemote(quickCli)) {
       setQuickSending(true);
+      setQuickError(null);
       try {
-        await onQuickStart(quickCli, p, quickName.trim(), '.');
-        setQuickPrompt(''); setQuickName(''); completePanel();
+        await onQuickStart(quickCli, p, quickName.trim(), '.', undefined, undefined, buildBoardChoice());
+        setQuickPrompt(''); setQuickName(''); setQuickBoardIds(defaultBoardIds()); completePanel();
       } catch (error) {
         setQuickError(error instanceof Error ? error.message : 'could not create the remote agent');
       } finally { setQuickSending(false); }
@@ -494,8 +495,8 @@ export default function Sidebar({
     setQuickSending(true);
     setQuickError(null);
     try {
-      const isPromptableLocal = quickCli !== 'shell' && !isPassive(quickCli) && !isRemote(quickCli);
-      const boardChoice = isPromptableLocal ? buildBoardChoice() : undefined;
+      const isBoardLinkable = quickCli !== 'shell' && !isPassive(quickCli);
+      const boardChoice = isBoardLinkable ? buildBoardChoice() : undefined;
       await onQuickStart(
         quickCli, p, quickName.trim(), quickLoc,
         quickSessionId || quickImages.length ? {
@@ -1046,7 +1047,7 @@ export default function Sidebar({
                       onRemove={removeQuickImage}
                       onRetry={retryQuickImage}
                     />
-                    {quickCli && quickCli !== 'shell' && !isPassive(quickCli) && !isRemote(quickCli) && renderBoardsStrip()}
+                    {quickCli && quickCli !== 'shell' && !isPassive(quickCli) && renderBoardsStrip()}
                     <div className="widget-actions">
                       <button className="btn-primary" onClick={submitQuick} disabled={quickSending || quickFilesBlocked}>{quickSending ? 'Starting…' : `Create${quickPrompt.trim() || quickImages.length ? ' & send' : ''}`}</button>
                       <button className="btn-ghost" onClick={closePanel} disabled={quickSending}>Cancel</button>

@@ -67,7 +67,7 @@ export default function BoardAgentModal({
     [clis],
   );
   const promptable = useMemo(
-    () => sessions.filter((s) => !isPassive(s.cli) && s.cli !== 'shell' && !isRemote(s.cli) && !s.archivedAt),
+    () => sessions.filter((s) => !isPassive(s.cli) && s.cli !== 'shell' && !s.archivedAt),
     [sessions],
   );
   const personalBoard = useMemo(() => boards.find((b) => b.personal) ?? null, [boards]);
