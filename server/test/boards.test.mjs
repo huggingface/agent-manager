@@ -42,7 +42,7 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
       if (text.includes('busy now') && !failedOnce.has(requestId)) { failedOnce.add(requestId); throw new Error('input-not-ready'); }
       delivered.push({ id: s.id, text, requestId }); return true;
     },
-    isLocked: () => false, admissionFailure, policy, admitClient: () => () => {}, log: { log() {}, warn() {}, error: (m) => errors.push(String(m)) },
+    isLocked: () => false, admissionFailure, policy, admitClient: () => () => {}, isRemote: (s) => s.cli === 'remote', log: { log() {}, warn() {}, error: (m) => errors.push(String(m)) },
   });
   const app = express();
   app.use('/board', (req, res) => boards.proxy(req, res));
@@ -85,6 +85,25 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   assert.equal(got.id, 'agent-1');
   assert.match(got.text, /hello agent/);
   assert.match(got.text, /is your owner\./);
+
+  // A remote agent can't reach the board: its prompt says so, and AM posts its answer
+  // to the thread for it (once; NO-BOARD-REPLY keeps one off the board).
+  sessions.set('remote-1', { id: 'remote-1', name: 'laptop', cli: 'remote', state: 'waiting' });
+  const rlink = (await json('POST', '/api/boards/personal/links', { sessionId: 'remote-1' })).body;
+  const rdm = (await B('POST', '/dms', { with: rlink.principalId }, owner)).body;
+  const ask = (await B('POST', `/channels/${rdm.id}/messages`, { body: 'are you there?' }, owner)).body;
+  const rgot = await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${ask.id}`));
+  assert.match(rgot.text, /cannot reach the board/);
+  assert.ok(!rgot.text.includes('token'), 'no token path for a remote agent');
+  assert.equal(await boards.remoteAnswered('remote-1', 'yes, here', 1), true);
+  assert.equal(await boards.remoteAnswered('remote-1', 'a second answer', 2), false, 'only the next answer');
+  const thread = (await B('GET', `/channels/${rdm.id}/messages`, null, owner)).body.messages;
+  const answer = thread.find((x) => x.body === 'yes, here');
+  assert.equal(answer.sender.id, rlink.principalId);
+  assert.ok(!thread.some((x) => x.body === 'a second answer'));
+  const ask2 = (await B('POST', `/channels/${rdm.id}/messages`, { body: 'private?' }, owner)).body;
+  await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${ask2.id}`));
+  assert.equal(await boards.remoteAnswered('remote-1', 'NO-BOARD-REPLY just thinking', 3), false);
 
   // A busy agent that misses a prompt gets it again on the next try.
   const busy = (await B('POST', `/channels/${dm.id}/messages`, { body: 'busy now' }, owner)).body;

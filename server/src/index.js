@@ -266,6 +266,7 @@ const boards = createBoards(boardsConfig(process.env, { dataDir: DATA_DIR, state
   promptable: (s) => promptable(s),
   sessionState: (s) => deriveState(s, agentInfo().get(s.id)),
   deliver: (...args) => deliver(...args),
+  isRemote: (s) => isRemote(s.cli),
   isLocked: () => isLocked(),
   admissionFailure, policy: requestPolicy,
   admitClient: (revoke) => admitClient(revoke),
@@ -1755,6 +1756,8 @@ api.post('/api/remote/:name/messages', promptBody, (req, res) => {
   if (remote.rateLimited(name)) return res.status(429).json({ error: 'too many messages — slow down to under 60/min' });
   remote.noteSeen(name);
   const msg = remote.append(name, { role: 'agent', from: name, text: text.slice(0, remote.MAX_TEXT) });
+  // An answer to a board message goes to that board's thread (the agent cannot reach it).
+  boards.remoteAnswered(s.id, text, msg.seq).catch(() => {});
   res.json({ ok: true, seq: msg.seq, truncated: text.length > remote.MAX_TEXT });
 });
 
