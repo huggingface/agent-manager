@@ -560,7 +560,7 @@ export default function BoardShell({
                 </button>
               </div>
               <div className="s-help">
-                Paste a board URL or a <em>Sign in on another device</em> link (<code>?invite=…</code> stays in this browser).
+                Paste a board URL, or a <em>Sign in on another device</em> link (<code>?invite=…</code> stays in this browser) to sign in right away. On that board, find it in <strong>Settings → Personal</strong> (or click your name in the bottom left).
               </div>
               <input
                 type="text"
