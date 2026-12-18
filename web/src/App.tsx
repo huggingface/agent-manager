@@ -580,6 +580,9 @@ export default function App() {
     const t = window.setInterval(refreshBoards, 2500);
     return () => window.clearInterval(t);
   }, [personalStarting, refreshBoards]);
+  // One top bar for AM and the boards: AM is its first tab, and the sidebar's logo,
+  // settings and light/dark buttons live there. Desktop only; phones keep the old layout.
+  const unifiedBar = boards.length > 0 && !isMobile;
   const openBoardsView = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setViewMode('board');
@@ -1555,6 +1558,13 @@ export default function App() {
     {boards.length > 0 && (
       <BoardShell
         active={viewMode === 'board' && !settingsOpen}
+        unified={unifiedBar}
+        amActive={viewMode === 'am'}
+        settingsOpen={settingsOpen}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenBoard={(id) => { setActiveBoardId(id); openBoardsView(); }}
         boards={boards}
         links={boardLinks}
         sessions={tree.sessions}
@@ -1580,7 +1590,7 @@ export default function App() {
         onPendingSignInHandled={() => setPendingBoardSignIn(null)}
       />
     )}
-    <div className={`app${settingsOpen ? ' app-suspended' : ''}${isMobile ? (mobileStage ? ' m-stage' : ' m-home') : ''}`}>
+    <div className={`app${unifiedBar ? ' with-topbar' : ''}${settingsOpen ? ' app-suspended' : ''}${isMobile ? (mobileStage ? ' m-stage' : ' m-home') : ''}`}>
       {showBucket ? (
         <BucketPrompt waiting={bucketWaiting} onAttached={() => setBucketWaiting(true)} onSkip={skipBucket} />
       ) : showWelcome && (
@@ -1679,6 +1689,7 @@ export default function App() {
         onOpenBoards={boards.length > 0 ? openBoardsView : undefined}
         boardUnread={boardUnread}
         boards={boards}
+        unifiedBar={unifiedBar}
       />
 
       <div className="main">

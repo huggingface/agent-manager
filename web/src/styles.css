@@ -2495,6 +2495,19 @@ a.btn-ghost { text-decoration: none; }
 .board-shell.board-hidden { visibility: hidden; pointer-events: none; z-index: -1; }
 .board-tabs-bar { height: 34px; flex: none; display: flex; align-items: stretch; background: var(--panel); border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .board-tabs-bar::-webkit-scrollbar { display: none; }
+/* Unified top bar: one bar above AM and the boards. AM is the first tab; the buttons on
+   the right belong to the view in front. */
+:root { --topbar-h: 36px; }
+.board-tabs-bar.am-topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 36; height: var(--topbar-h); }
+.am-topbar .board-tab-am { background: transparent; padding: 0 14px; }
+.am-topbar .board-tab-am .board-tab-ico { width: 16px; height: 13.7px; color: var(--accent); }
+.am-topbar .board-tab-am.on { background: var(--bg); }
+.am-topbar .board-tab-action { padding: 0 11px; }
+.am-topbar .board-tab-action.on { box-shadow: none; color: var(--accent); }
+.board-shell.under-topbar { top: var(--topbar-h); }
+.app.with-topbar { height: calc(100% - var(--topbar-h)); margin-top: var(--topbar-h); }
+.brand.brand-slim { padding: 8px 14px; }
+.brand .brand-label { font: 600 11px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .board-tabs-list { display: flex; align-items: stretch; min-width: 0; flex: 1; }
 .board-tabs-right { display: flex; align-items: stretch; flex: none; margin-left: auto; border-left: 1px solid var(--border); }
 .board-tab { border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--muted); padding: 0 12px; font: 500 12.5px/1 var(--font-sans); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

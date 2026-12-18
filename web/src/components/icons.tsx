@@ -316,6 +316,11 @@ export const EyeOffGlyph = ({ className }: { className?: string }) => (
   </G>
 );
 
+export const BarsGlyph = ({ className }: { className?: string }) => (
+  <G className={className}>
+    <path d="M2 14h12M4.5 11.5V8M8 11.5V3.5M11.5 11.5V6" />
+  </G>
+);
 export const InfoGlyph = ({ className }: { className?: string }) => (
   <G className={className}>
     <circle cx="8" cy="8" r="6.2" />

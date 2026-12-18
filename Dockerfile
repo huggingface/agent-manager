@@ -174,8 +174,8 @@ RUN PW="$(node -p 'require("/tmp/web-package.json").devDependencies.playwright.r
       || echo "playwright chromium install failed"
 
 # The personal msgboard AM runs on 127.0.0.1 and serves at /board/ (server/src/boards.js).
-# Its own venv, so agents' Python environments can't break it. MSGBOARD_REF pins the version (a commit of msgboard's main branch).
-ARG MSGBOARD_REF=8d0d0c083479af43a56089ff1fe8571de19499ff
+# Its own venv, so agents' Python environments can't break it. MSGBOARD_REF pins the version (test branch: a commit of msgboard's am-unified-topbar branch).
+ARG MSGBOARD_REF=e22b1bb0a7d18ad1584bc4dfe942f87c8f058617
 RUN uv venv /opt/msgboard --python /usr/bin/python3 \
       && uv pip install --python /opt/msgboard/bin/python "msgboard @ git+https://github.com/huggingface/msgboard@${MSGBOARD_REF}" \
       && chmod -R a+rX /opt/msgboard \

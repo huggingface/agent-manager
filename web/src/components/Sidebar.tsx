@@ -55,7 +55,7 @@ export default function Sidebar({
   onAbandonQuickStart,
   archived, retired, showArchived, onToggleArchived,
   overviewHidden, onToggleOverviewHidden, onPinSession, onPinGroup,
-  onOpenBoards, boardUnread = 0, boards = [],
+  onOpenBoards, boardUnread = 0, boards = [], unifiedBar = false,
 }: {
   clis: Cli[];
   tree: Tree;
@@ -95,6 +95,8 @@ export default function Sidebar({
   onToggleTheme: () => void;
   onOpenBoards?: () => void;
   boardUnread?: number;
+  /** The unified top bar holds the logo, settings, light/dark and the board switch. */
+  unifiedBar?: boolean;
   boards?: BoardInfo[];
   onQuickStart: (cli: string, prompt: string, name?: string, path?: string, attachmentOptions?: QuickStartAttachmentOptions, launch?: LaunchChoice, boardChoice?: BoardCreateChoice) => Promise<void>;
   // Creating a session up front so an attachment has somewhere to go (#76).
@@ -870,20 +872,22 @@ export default function Sidebar({
   return (
     <aside className="sidebar">
       {/* With the preview row after it, the divider moves below that row (CSS :has). */}
-      <div className="brand">
+      <div className={`brand${unifiedBar ? ' brand-slim' : ''}`}>
+        {unifiedBar ? <span className="brand-label">Agents</span> : (
         <div className="logo">
           <AmMark className="am-mark" />
           <h1>Agent Manager</h1>
         </div>
+        )}
         <div className="brand-actions">
           <button
             className={`icon-btn add-btn bolt-btn${panel === 'quick' ? ' on' : ''}`}
             onClick={() => (panel === 'quick' ? closePanel() : openQuick())}
             title="New agent or group"
           ><PlusGlyph /></button>
-          <button className="icon-btn" onClick={onOpenSettings} title="Settings"><SlidersGlyph /></button>
-          <button className="icon-btn" onClick={onToggleTheme} title="Toggle light / dark">{theme === 'dark' ? <MoonGlyph /> : <SunGlyph />}</button>
-          {onOpenBoards && (
+          {!unifiedBar && <button className="icon-btn" onClick={onOpenSettings} title="Settings"><SlidersGlyph /></button>}
+          {!unifiedBar && <button className="icon-btn" onClick={onToggleTheme} title="Toggle light / dark">{theme === 'dark' ? <MoonGlyph /> : <SunGlyph />}</button>}
+          {onOpenBoards && !unifiedBar && (
             <button
               className="icon-btn board-switch-btn"
               onClick={onOpenBoards}
