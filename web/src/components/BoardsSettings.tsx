@@ -202,7 +202,7 @@ export default function BoardsSettings({
             {showSignInForm && (
               <form className="board-sub-box" onSubmit={(e) => handleExistingBoardSignIn(b, e)}>
                 <div className="s-help">
-                  Open <strong>{b.name}</strong> in a normal tab → Profile → <em>Sign in on another device</em>, then paste the link here. The code stays in this browser only.
+                  Open <strong>{b.name}</strong> in a normal tab → <strong>Settings → Personal</strong> (or click your name in the bottom left) → <em>Sign in on another device</em>, then paste the link here. The code stays in this browser only.
                 </div>
                 <div className="board-link-ext">
                   <input
@@ -289,7 +289,7 @@ export default function BoardsSettings({
       <section className="board-settings-card">
         <h3>Add external board</h3>
         <p className="s-help">
-          Paste a board URL — or paste a <em>Sign in on another device</em> link (with <code>?invite=…</code>) to add the board and sign in here in one step. The sign-in code stays in this browser only and is never sent to AM&apos;s server.
+          Paste a board URL — or paste a <em>Sign in on another device</em> link (with <code>?invite=…</code>) to add the board and sign in here in one step. On that board, find it in <strong>Settings → Personal</strong> (or click your name in the bottom left). The sign-in code stays in this browser only and is never sent to AM&apos;s server.
         </p>
         <form className="board-add-inline" onSubmit={submitAddBoard}>
           <input
