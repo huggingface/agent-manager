@@ -79,6 +79,14 @@ try {
   });
   check('a name the operator typed is honoured', named.body?.name === 'chosen-by-hand', JSON.stringify(named.body?.name));
 
+  // ---- a remote agent's fixed address counts, even after a rename ----
+  const r1 = await mkNameless('remote');
+  check('a nameless remote gets the first free name', r1.body?.name === 'remote-agent-1', JSON.stringify(r1.body?.name));
+  const ren = await api(`/api/sessions/${r1.body?.id}`, { method: 'PUT', body: JSON.stringify({ name: 'laptop' }) });
+  check('the rename took', ren.body?.name === 'laptop', JSON.stringify(ren.body?.name));
+  const r2 = await mkNameless('remote');
+  check('a renamed remote still holds its address', r2.body?.name === 'remote-agent-2', `${r2.status} ${JSON.stringify(r2.body)}`);
+
   // ---- bad input ----
   const unknown = await hint('not-a-cli');
   check('an unknown cli is a 400, not a guessed name', unknown.status === 400, `status ${unknown.status}`);

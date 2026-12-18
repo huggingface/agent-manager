@@ -2433,8 +2433,12 @@ export function ensureRunning(session, cols = 120, rows = 34) {
  * history followed by a styled visible-screen repaint. It never replays an
  * arbitrary suffix of old PTY bytes at a new geometry.
  */
-export function attach(session, cols, rows) {
-  ensureRunning(session, cols, rows);
+// `watch`: a viewer that only looks (the board's Terminal card). It never starts
+// a stopped session, never controls the grid and never types.
+export function attach(session, cols, rows, { watch = false } = {}) {
+  if (watch) {
+    if (!hosts.get(session.id)) throw new ApiError(409, 'not-running', 'the agent is not running');
+  } else ensureRunning(session, cols, rows);
   const host = hosts.get(session.id);
   if (!host) throw new ApiError(409, 'input-not-ready', 'session failed to start');
 
@@ -2443,9 +2447,10 @@ export function attach(session, cols, rows) {
     onExit: () => {},
     onGrid: () => {},
     want: preferredGrid(cols, rows, host),
+    watch,
   };
   host.subs.add(sub);
-  if (!host.controller) host.controller = sub;
+  if (!host.controller && !watch) host.controller = sub;
   // Existing viewers need to know that the session is now shared. The new
   // viewer receives the same role/count in its restore frame below.
   notifyGrid(host, false);
@@ -2482,7 +2487,7 @@ export function attach(session, cols, rows) {
       if (host.controller === sub) scheduleGrid(host);
     },
     claim: () => {
-      if (!host.subs.has(sub) || host.controller === sub) return;
+      if (watch || !host.subs.has(sub) || host.controller === sub) return;
       host.controller = sub;
       notifyGrid(host, false);
       scheduleGrid(host);
@@ -2502,7 +2507,7 @@ export function attach(session, cols, rows) {
     kill: () => {
       const controlled = host.controller === sub;
       host.subs.delete(sub);
-      if (controlled) host.controller = host.subs.values().next().value || null;
+      if (controlled) host.controller = [...host.subs].find((x) => !x.watch) || null;
       notifyGrid(host, false);
       if (controlled && host.controller) scheduleGrid(host);
     },

@@ -81,7 +81,7 @@ function allowedHost(value, policy) {
 
 // null means admitted; otherwise return only a bounded reason code. Do not log
 // caller strings, query parameters, credentials or rejected request contents.
-export function admissionFailure(req, policy, { websocket = false } = {}) {
+export function admissionFailure(req, policy, { websocket = false, marker = true, hostOnly = false } = {}) {
   const names = ['host', 'origin', REQUEST_HEADER, 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'sec-fetch-user'];
   const headers = {};
   for (const name of names) {
@@ -90,6 +90,7 @@ export function admissionFailure(req, policy, { websocket = false } = {}) {
     headers[name] = header.value;
   }
   if (!allowedHost(headers.host, policy)) return 'untrusted-target';
+  if (hostOnly) return null; // page loads and reads of the /board proxy (boards.js)
   const origin = headers.origin;
   if (origin !== undefined && !policy.origins.has(normalizeOrigin(origin))) return 'untrusted-origin';
 
@@ -104,7 +105,7 @@ export function admissionFailure(req, policy, { websocket = false } = {}) {
   // native clients have no metadata; same-origin browser GET fetches may omit
   // Origin. Neither same-site nor cross-site evidence grants a native exception.
   if (origin === undefined && site !== undefined && site !== 'same-origin') return 'origin-required';
-  if (!websocket || origin === undefined) {
+  if (marker && (!websocket || origin === undefined)) {
     if (headers[REQUEST_HEADER] !== REQUEST_VALUE) return 'request-marker-required';
   }
   return null;

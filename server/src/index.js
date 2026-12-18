@@ -16,7 +16,8 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import express from 'express';
 import { WebSocketServer } from 'ws';
-import { createRequestPolicy, requestAdmission, terminalUpgrade, REQUEST_HEADERS } from './request-admission.js';
+import { createRequestPolicy, requestAdmission, terminalUpgrade, REQUEST_HEADERS, admissionFailure } from './request-admission.js';
+import { boardsConfig, createBoards } from './boards.js';
 import { frameAncestors, frameAncestorOrigins } from './framing.js';
 import {
   PORT, BIND_HOST, INTERNAL_HOST, PUBLIC_DIR, DATA_DIR, WORKSPACES_DIR, SKILLS_DIR, STATE_DIR,
@@ -243,7 +244,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, async () => {
     if (shutdownStarted) return;
     shutdownStarted = true;
-    try { await stopAll(); } catch {}
+    try { await Promise.all([stopAll(), boards.stop()]); } catch {}
     process.exit(0);
   });
 }
@@ -254,6 +255,19 @@ process.on('uncaughtException', (e) => console.error('[uncaughtException]', e));
 const app = express();
 // Framing policy first: every response, refusals and errors included, says who may embed the app.
 app.use(frameAncestors(FRAME_ANCESTORS));
+// The personal msgboard, proxied before admission: see boards.js for why the
+// X-AM-Request marker is the one check skipped there.
+const boards = createBoards(boardsConfig(process.env, { dataDir: DATA_DIR, stateDir: STATE_DIR }), {
+  getSession: (id) => store.get(id),
+  promptable: (s) => promptable(s),
+  sessionState: (s) => deriveState(s, agentInfo().get(s.id)),
+  deliver: (...args) => deliver(...args),
+  isRemote: (s) => isRemote(s.cli),
+  isLocked: () => isLocked(),
+  admissionFailure, policy: requestPolicy,
+  admitClient: (revoke) => admitClient(revoke),
+});
+app.use('/board', (req, res) => boards.proxy(req, res));
 // Admission precedes body parsing, upload streaming and operations capture.
 app.use(requestAdmission(requestPolicy));
 const api = apiRoutes(app, createValidator({ cliExists: cliById, sessionExists: store.get, groupExists: groups.get }));
@@ -966,7 +980,10 @@ async function deliverInner(session, { text, attachments }, from, { cancelled, s
     // Delivery does NOT un-pause: a disconnected agent isn't listening, so the
     // message waits in the folder and lands on its next poll — the same
     // at-least-once guarantee a reconnect after a dropped socket gets.
-    remote.append(name, { role: 'user', from: from || operatorName(), text });
+    const msg = remote.append(name, { role: 'user', from: from || operatorName(), text });
+    // A board message: remember which thread this prompt (by seq) came from, so the
+    // agent can answer it explicitly (replyToSeq on its POST).
+    if (requestId) boards.remoteDelivered(session.id, requestId, msg.seq);
     return false;
   }
   const prompt = formatAttachmentDelivery(session.cli, text, attachments);
@@ -1331,6 +1348,8 @@ api.get('/api/agents/:id', async (req, res) => {
 
 // A peer's screen (plus scrollback) — watch progress without spending a turn on
 // either side. This is the cheap way to answer "how far has it got?".
+boards.routes(api);
+
 api.get('/api/agents/:id/tail', async (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
@@ -1735,8 +1754,18 @@ api.post('/api/remote/:name/messages', promptBody, (req, res) => {
   if (!text) return res.status(400).json({ error: 'empty message — send the markdown as the request body' });
   if (remote.rateLimited(name)) return res.status(429).json({ error: 'too many messages — slow down to under 60/min' });
   remote.noteSeen(name);
-  const msg = remote.append(name, { role: 'agent', from: name, text: text.slice(0, remote.MAX_TEXT) });
-  res.json({ ok: true, seq: msg.seq, truncated: text.length > remote.MAX_TEXT });
+  const record = (board) => {
+    const msg = remote.append(name, { role: 'agent', from: name, text: text.slice(0, remote.MAX_TEXT) });
+    res.json({ ok: true, seq: msg.seq, truncated: text.length > remote.MAX_TEXT, ...(board ? { board } : {}) });
+  };
+  // An explicit answer to a board prompt: posted to the thread AM recorded for that
+  // prompt, and only then kept in the log. Plain messages stay private.
+  const rawSeq = req.query.replyToSeq ?? (req.is('application/json') ? req.body?.replyToSeq : undefined);
+  if (rawSeq === undefined) return record(null);
+  const seq = Number(rawSeq);
+  if (!Number.isSafeInteger(seq) || seq < 1) return res.status(400).json({ error: 'replyToSeq must be the seq of a message you received' });
+  boards.replyRemote(s.id, seq, text).then(record, (e) =>
+    res.status(e.statusCode || 500).json({ error: e.message, code: e.code, board: { posted: false } }));
 });
 
 // The thing the operator copies. Contains no secret — just a URL and a name.
@@ -3485,6 +3514,10 @@ function nextName(cli) {
     // or a plain nameless creation could take over a cron's exact-name target.
     const m = normalizeName(s.name).match(re);
     if (m) max = Math.max(max, parseInt(m[1], 10));
+    // A remote agent's slug is fixed at creation and must stay unique even after
+    // its display name is changed, so count those too.
+    const r = s.remote?.name && String(s.remote.name).match(re);
+    if (r) max = Math.max(max, parseInt(r[1], 10));
   }
   return `${base}-${max + 1}`;
 }
@@ -3506,7 +3539,7 @@ api.get('/api/next-name', (req, res) => {
 // Create a session and (optionally) start it on an initial prompt. Shared by
 // the UI's POST /api/sessions and the agent API's spawn — one creation path, so
 // quickstart behaves identically whoever asked. Returns null for a bad path.
-function createSession({ name, cli, groupId, path: reqPath, prompt, model, effort }) {
+function createSession({ name, cli, groupId, path: reqPath, prompt, model, effort, boardsPersonal = true }) {
   assertLegacyCodexCreationAllowed(cli);
   assertCreatable(cli);
   // Checked before anything is created: a refused model leaves no session.
@@ -3566,6 +3599,7 @@ function createSession({ name, cli, groupId, path: reqPath, prompt, model, effor
       })();
     }
   }
+  boards.sessionCreated(s, { personal: boardsPersonal });
   return s;
 }
 
@@ -3604,7 +3638,8 @@ api.post('/api/sessions', async (req, res) => {
     const s=await codexCreation.create({requestId:req.body.requestId,name,path:chosen,groupId,prompt},{signal:res.locals.lockSignal});
     await sessionRuntime.refresh(s);return res.status(201).json({...s,codexShared:true,terminalRunning:isRunning(s.id),...sessionRuntime.presentation(s)});
   }
-  const s = createSession({ name, cli, groupId, path: reqPath, prompt, model, effort });
+  // `boards: {personal: false}` keeps this one session off the personal board.
+  const s = createSession({ name, cli, groupId, path: reqPath, prompt, model, effort, boardsPersonal: req.body?.boards?.personal !== false });
   if (!s) return res.status(400).json({ error: 'bad path' });
   if (s.error) return res.status(400).json({ error: s.error });
   res.status(201).json({ ...s, running: false, state: 'stopped' });
@@ -4175,6 +4210,7 @@ api.delete('/api/sessions/:id', async (req, res) => {
   if (isRemote(s.cli) && s.remote?.name) remote.forget(s.remote.name);
   groups.detachSession(s.id);
   order.drop(`s:${s.id}`);
+  boards.sessionRemoved(s.id);
   store.remove(s.id);
   terminalAttachmentInsertions.delete(s.id);
   try { await removeSessionAttachments(s.id); } catch (e) { console.error('[attachments.remove]', e && e.message); }
@@ -4373,6 +4409,8 @@ wss.on('connection', (ws, req) => {
   const id = url.searchParams.get('session');
   const cols = parseInt(url.searchParams.get('cols') || '80', 10);
   const rows = parseInt(url.searchParams.get('rows') || '24', 10);
+  // ?watch=1: look only (the board's Terminal card). No start, no control, no input.
+  const watchOnly = url.searchParams.get('watch') === '1';
 
   const session = id && store.get(id);
   if (!session) {
@@ -4396,7 +4434,7 @@ wss.on('connection', (ws, req) => {
   }
 
   try {
-    handle = attach(session, cols, rows);
+    handle = attach(session, cols, rows, { watch: watchOnly });
   } catch (e) {
     ws.send(`\r\n[failed to start: ${e.message}]\r\n`);
     if (e instanceof ApiError && e.statusCode >= 400 && e.statusCode < 500) {
@@ -4436,6 +4474,7 @@ wss.on('connection', (ws, req) => {
     if (revoked || !handle) return; // a frame already in flight when the lock landed
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
+    if (watchOnly) return; // a watcher sends nothing that reaches the agent
     if (msg.t === 'i') {
       const terminalReply = runstate.isTerminalReply(msg.d);
       handle.write(msg.d, { terminalReply });
@@ -4507,6 +4546,7 @@ setTimeout(() => {
 }, 8000);
 
 server.listen(PORT, BIND_HOST, () => {
+  boards.start().catch((e) => console.error('[boards] start failed', e));
   console.log(`Agent Manager ${BIND_HOST}:${PORT}  engine=libghostty${ghosttyReady() ? '' : ' (UNAVAILABLE)'}  data=${DATA_DIR}`);
   console.log('⚠  No authentication: this app trusts whoever can reach it.');
   console.log('   Keep this Space PRIVATE — a public instance gives anyone a shell + your logged-in agents.');

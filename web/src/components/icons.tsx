@@ -275,11 +275,16 @@ export const PlusGlyph = ({ className }: { className?: string }) => (
   </G>
 );
 
+export const AM_MARK_ICON = {
+  viewBox: '0 0 28 24',
+  d: 'M0 0H28V24H24V4H20V24H16V4H12V24H8V14H4V24H0ZM4 4H8V10H4Z',
+};
+
 // The AM ligature: rectangular A and M sharing their middle stroke under one
 // continuous roof. One 4-unit stroke, 4-unit counters.
 export const AmMark = ({ className }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 28 24" fill="currentColor" aria-label="Agent Manager">
-    <path fillRule="evenodd" d="M0 0H28V24H24V4H20V24H16V4H12V24H8V14H4V24H0ZM4 4H8V10H4Z" />
+  <svg className={className} viewBox={AM_MARK_ICON.viewBox} fill="currentColor" aria-label="Agent Manager">
+    <path fillRule="evenodd" d={AM_MARK_ICON.d} />
   </svg>
 );
 
@@ -349,4 +354,18 @@ export const SendGlyph = ({ className }: { className?: string }) => (
     <path d="M8 12.8V3.6" />
     <path d="M4.1 7.4 8 3.4l3.9 4" />
   </svg>
+);
+
+// Msgboard's real geometric speech-bubble mark (matches dashboard.html favicon).
+export const BoardGlyph = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path fillRule="evenodd" d="M2 3h20v13H10.5L6 20.5V16H2V3zm4 4v2h12V7H6zm0 4v2h8v-2H6z" />
+  </svg>
+);
+
+export const TerminalGlyph = ({ className }: { className?: string }) => (
+  <G className={className}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.6" />
+    <path d="M4.6 6.2 7 8 4.6 9.8M8.4 9.8h3" />
+  </G>
 );
