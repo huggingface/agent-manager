@@ -157,7 +157,7 @@ export default function BoardsSettings({
       {err && <div className="board-err" role="alert">{err}</div>}
       {boards.map((b) => {
         const linkedCount = links.filter((l) => l.boardId === b.id).length;
-        const showReusableForm = !b.personal && (!b.hasInvite || !!editingReusableBoard[b.id]);
+        const showReusableForm = !b.personal && !!editingReusableBoard[b.id];
         const showSignInForm = !b.personal && signInOpenBoard === b.id;
         return (
           <section key={b.id} className="board-settings-card">
