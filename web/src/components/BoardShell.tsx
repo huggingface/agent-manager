@@ -537,7 +537,11 @@ export default function BoardShell({
 
   // Unified: the bar sits above both AM and the boards, AM is its first tab, and the
   // buttons on the right belong to whichever view is in front.
-  const chrome = unified && !amActive && activeBoard ? chromeMap[activeBoard.id] : undefined;
+  // Only while that board's page is really on screen: a stopped Personal board has no frame,
+  // and its last report would leave buttons that press nothing.
+  const frameLive = !!activeBoard && mountedIds.includes(activeBoard.id)
+    && (!activeBoard.personal || (activeBoard.ready && personalSignedIn));
+  const chrome = unified && !amActive && activeBoard && frameLive ? chromeMap[activeBoard.id] : undefined;
   const pressBoardButton = (target: 'welcome' | 'analytics' | 'settings') => {
     if (!activeBoard) return;
     const origin = boardOrigin(activeBoard);

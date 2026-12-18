@@ -2504,6 +2504,12 @@ a.btn-ghost { text-decoration: none; }
 .am-topbar .board-tab-am.on { background: var(--bg); }
 .am-topbar .board-tab-action { padding: 0 11px; }
 .am-topbar .board-tab-action.on { box-shadow: none; color: var(--accent); }
+/* Many boards or a narrow window: the tabs scroll in their own strip and never slide under the buttons on the right. */
+.board-tabs-bar.am-topbar { overflow: hidden; }
+.am-topbar .board-tab { flex: none; }
+.am-topbar .board-tabs-list { overflow-x: auto; scrollbar-width: none; }
+.am-topbar .board-tabs-list::-webkit-scrollbar { display: none; }
+.am-topbar .board-tabs-right { background: var(--panel); }
 .board-shell.under-topbar { top: var(--topbar-h); }
 .app.with-topbar { height: calc(100% - var(--topbar-h)); margin-top: var(--topbar-h); }
 .brand.brand-slim { padding: 8px 14px; }
