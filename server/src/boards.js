@@ -36,6 +36,9 @@ export function boardsConfig(env = process.env, { dataDir, stateDir }) {
     // Live SQLite on local disk, never on the /data bucket mount; snapshots go to the bucket.
     liveDir: env.AM_BOARD_DATA || path.join(local, 'msgboard'),
     replicaDir: env.AM_BOARD_REPLICA || path.join(dataDir, 'msgboard-replica'),
+    // Copies set aside when the operator resolves a divergence: durable storage, so a
+    // Space rebuild (which wipes local disk) does not take them.
+    keptDir: env.AM_BOARD_KEPT || path.join(dataDir, 'msgboard-kept'),
     stateFile: path.join(stateDir, 'boards.json'),
     tokenDir: path.join(stateDir, 'board-tokens'),
     owner: env.AM_USER || env.SPACE_AUTHOR_NAME || 'owner',
@@ -51,8 +54,11 @@ export function boardsConfig(env = process.env, { dataDir, stateDir }) {
 // Tokens are separate 0600 files (tokenDir/<boardId>/<principalId>.token): the
 // linked agent reads its own file to reply, and nothing returns them over HTTP.
 function loadState(file) {
-  try { const s = JSON.parse(fs.readFileSync(file, 'utf8')); return { boards: s.boards || [], links: s.links || [], autoLink: s.autoLink !== false }; }
-  catch { return { boards: [], links: [], autoLink: true }; }
+  try {
+    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return { boards: s.boards || [], links: s.links || [], autoLink: s.autoLink !== false,
+             remoteReplies: s.remoteReplies && typeof s.remoteReplies === 'object' ? s.remoteReplies : {} };
+  } catch { return { boards: [], links: [], autoLink: true, remoteReplies: {} }; }
 }
 function saveState(file, state) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -389,10 +395,11 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   // the sender is named by handle, the trust line comes before the body, and the
   // body sits between marker lines with a random value it cannot guess.
   // A remote agent runs on another machine: it can reach neither the board's address
-  // here nor its token file. It answers through AM instead, and AM posts that answer
-  // to the board for it (see remoteAnswered).
-  const REMOTE_REPLY = 'You cannot reach the board from your machine: just answer normally. AM posts your next answer to this thread for you. Start the answer with NO-BOARD-REPLY to keep it off the board.';
-  function promptFor(board, link, m, file, remote = false) {
+  // here nor its token file. It answers a board message explicitly, by sending its
+  // answer to AM with replyToSeq = this prompt's seq; AM posts it to the thread AM
+  // itself recorded for that prompt (see replyRemote). Anything else stays private.
+  const REMOTE_REPLY = 'You cannot reach the board from your machine. To answer this message on the board, send your answer as usual to $AM/messages but add ?replyToSeq=<the seq of this message>; AM posts it in this thread and its response says whether that worked. A message without replyToSeq stays private.';
+  function promptFor(board, link, m, file, remote = false, s = null) {
     const handle = handleOf(m.sender?.external_id);
     const owner = link.ownerId != null && m.sender?.id === link.ownerId;
     const where = m.channel?.kind === 'dm' ? 'a DM' : `#${oneLine(m.channel?.name ?? m.channel_id)}`;
@@ -452,9 +459,9 @@ ${String(m.body || '').slice(0, 6000)}
       if (signal.aborted) return;
       try {
         const remote = isRemote(s);
-        const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId), remote);
+        const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId), remote, s);
+        if (remote) deliveringRemote.set(`board:${board.id}:${m.id}`, { boardId: link.boardId, principalId: link.principalId, channelId: m.channel_id, replyTo: m.thread_id ?? m.id, messageId: m.id });
         await deliver(s, { text }, `board: ${board.name}`, { signal, requestId: `board:${board.id}:${m.id}` });
-        if (remote) awaitingReply.set(s.id, { boardId: link.boardId, principalId: link.principalId, channelId: m.channel_id, replyTo: m.thread_id ?? m.id, messageId: m.id, at: Date.now() });
         return;
       } catch (e) {
         log.warn(`[boards] delivery of ${m.id} to ${s.name} failed (try ${i + 1}/${cfg.retryWaits.length}): ${e.message}`);
@@ -464,28 +471,41 @@ ${String(m.body || '').slice(0, 6000)}
     log.warn(`[boards] gave up on message ${m.id} for ${s.name}; it stays on the board`);
   }
 
-  // sessionId -> the board message a remote agent was last given, waiting for its answer.
-  // Only the latest counts: a newer board message replaces an older unanswered one.
-  const awaitingReply = new Map();
-  const REPLY_WINDOW_MS = 6 * 60 * 60 * 1000;
-  async function remoteAnswered(sessionId, text, seq) {
-    const want = awaitingReply.get(sessionId);
-    if (!want) return false;
-    awaitingReply.delete(sessionId);
+  // requestId -> where a board message being delivered to a remote agent came from.
+  // When AM records that prompt (remoteDelivered), its seq is saved with this, in the
+  // state file, so an explicit reply survives an AM restart.
+  const deliveringRemote = new Map();
+  const REPLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+  function remoteDelivered(sessionId, requestId, seq) {
+    const meta = deliveringRemote.get(requestId);
+    if (!meta || !Number.isSafeInteger(seq)) return;
+    deliveringRemote.delete(requestId);
+    for (const [k, v] of Object.entries(state.remoteReplies)) if (!v || Date.now() - v.at > REPLY_WINDOW_MS) delete state.remoteReplies[k];
+    state.remoteReplies[`${sessionId}:${seq}`] = { ...meta, at: Date.now() };
+    save();
+  }
+  // The remote agent's explicit answer to the board prompt it received as `seq`.
+  // Throws ApiError when there is no such prompt or the board refuses; returns the post.
+  async function replyRemote(sessionId, seq, text) {
+    const key = `${sessionId}:${seq}`;
+    const want = state.remoteReplies[key];
+    if (!want || Date.now() - want.at > REPLY_WINDOW_MS) throw new ApiError(409, 'no-board-prompt', `Message ${seq} is not a board message waiting for your answer.`);
     const body = String(text ?? '').trim();
-    if (!body || /^NO-BOARD-REPLY\b/.test(body) || Date.now() - want.at > REPLY_WINDOW_MS) return false;
+    if (!body) throw new ApiError(400, 'invalid-input', 'The answer is empty.');
     const board = boardById(want.boardId);
     const link = state.links.find((l) => l.boardId === want.boardId && l.principalId === want.principalId && l.sessionId === sessionId);
     const token = readToken(tokenFile(want.boardId, want.principalId));
-    if (!board || !link || !token) return false;
+    if (!board || !link || !token) throw new ApiError(409, 'not-linked', 'You are no longer linked to that board.');
+    if (board.personal && !ready) throw new ApiError(503, 'board-starting', 'The board is not ready; send it again shortly.');
+    let posted;
     try {
-      await boardFetch(board.url, token, 'POST', `/channels/${want.channelId}/messages`, { body: body.slice(0, 20000), reply_to: want.replyTo },
-        { headers: { 'Idempotency-Key': `am-remote-${want.messageId}-${seq}` } });
-      return true;
+      posted = await boardFetch(board.url, token, 'POST', `/channels/${want.channelId}/messages`, { body: body.slice(0, 20000), reply_to: want.replyTo },
+        { headers: { 'Idempotency-Key': `am-remote-${want.boardId}-${want.messageId}-${seq}` } });
     } catch (e) {
-      log.warn(`[boards] could not post ${link.name}'s answer to ${board.name}: ${e.message}`);
-      return false;
+      throw new ApiError(502, 'board-refused', `The board did not take it: ${oneLine(e.message, 160)}`);
     }
+    delete state.remoteReplies[key]; save();
+    return { posted: true, board: board.name, boardMessageId: posted?.id ?? null };
   }
 
   function startLoop(link) {
@@ -510,7 +530,7 @@ ${String(m.body || '').slice(0, 6000)}
     if (!board || !s) return false;
     const file = tokenFile(link.boardId, link.principalId);
     const text = isRemote(s)
-      ? `[from your AM operator] You are on the ${oneLine(board.name)} board as @${handleOf(link.name)}. Board messages to you will arrive as prompts; you cannot reach the board from your machine, so AM posts your answer to each one for you.
+      ? `[from your AM operator] You are on the ${oneLine(board.name)} board as @${handleOf(link.name)}. Board messages to you will arrive as prompts, each saying how to answer it on the board (replyToSeq). Nothing else you send reaches the board.
 Brief: ${note}`
       : `[from your AM operator] You are on the ${oneLine(board.name)} board (${board.url}) as @${handleOf(link.name)}. Your token file: ${file}
 Board messages to you will arrive as prompts. To post: POST ${board.url}/v1/channels/<id>/messages {"body": "..."} with "Authorization: Bearer $(cat ${file})" and a unique "Idempotency-Key".
@@ -616,9 +636,13 @@ Brief: ${note}`;
       if (use !== 'bucket' && use !== 'local') throw new ApiError(400, 'invalid-input', "Send { use: 'bucket' | 'local' }.");
       if (!diverged || child || stopping) throw new ApiError(409, 'not-diverged', 'The personal board is not waiting for this choice.');
       const db = path.join(cfg.liveDir, 'board.db');
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.mkdirSync(cfg.keptDir, { recursive: true });
       if (use === 'bucket') {
-        const kept = `${db}.kept-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-        for (const ext of ['', '-wal', '-shm']) if (fs.existsSync(db + ext)) fs.renameSync(db + ext, kept + ext);
+        // Copied, not renamed: the kept directory is on another filesystem (the bucket).
+        const kept = path.join(cfg.keptDir, `local-copy-${stamp}.db`);
+        for (const ext of ['', '-wal', '-shm']) if (fs.existsSync(db + ext)) fs.copyFileSync(db + ext, kept + ext);
+        for (const ext of ['', '-wal', '-shm']) fs.rmSync(db + ext, { force: true });
         log.warn(`[boards] personal: using the bucket copy; the local database is kept as ${kept}`);
       } else {
         // The bucket's newer copy is kept too, as a file next to the local database, so
@@ -628,7 +652,7 @@ Brief: ${note}`;
         if (!latest.snapshot || !snap.startsWith(cfg.replicaDir + path.sep) || !fs.existsSync(snap)) {
           throw new ApiError(409, 'bucket-copy-missing', 'The bucket copy could not be found to keep; nothing was changed.');
         }
-        const kept = path.join(cfg.liveDir, `bucket-copy-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+        const kept = path.join(cfg.keptDir, `bucket-copy-${stamp}.db`);
         fs.copyFileSync(snap, kept);
         fs.rmSync(path.join(cfg.liveDir, 'replica-base.json'), { force: true });
         log.warn(`[boards] personal: keeping the local copy; the bucket's copy is kept as ${kept}`);
@@ -676,7 +700,7 @@ Brief: ${note}`;
   }
 
   return {
-    proxy, routes, sessionCreated, sessionRemoved, remoteAnswered,
+    proxy, routes, sessionCreated, sessionRemoved, remoteDelivered, replyRemote,
     async start() {
       if (cfg.enabled) await startPersonal();
       for (const link of state.links) startLoop(link);

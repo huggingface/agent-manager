@@ -984,7 +984,10 @@ async function deliverInner(session, { text, attachments }, from, { cancelled, s
     // Delivery does NOT un-pause: a disconnected agent isn't listening, so the
     // message waits in the folder and lands on its next poll — the same
     // at-least-once guarantee a reconnect after a dropped socket gets.
-    remote.append(name, { role: 'user', from: from || operatorName(), text });
+    const msg = remote.append(name, { role: 'user', from: from || operatorName(), text });
+    // A board message: remember which thread this prompt (by seq) came from, so the
+    // agent can answer it explicitly (replyToSeq on its POST).
+    if (requestId) boards.remoteDelivered(session.id, requestId, msg.seq);
     return false;
   }
   const prompt = formatAttachmentDelivery(session.cli, text, attachments);
@@ -1755,10 +1758,18 @@ api.post('/api/remote/:name/messages', promptBody, (req, res) => {
   if (!text) return res.status(400).json({ error: 'empty message — send the markdown as the request body' });
   if (remote.rateLimited(name)) return res.status(429).json({ error: 'too many messages — slow down to under 60/min' });
   remote.noteSeen(name);
-  const msg = remote.append(name, { role: 'agent', from: name, text: text.slice(0, remote.MAX_TEXT) });
-  // An answer to a board message goes to that board's thread (the agent cannot reach it).
-  boards.remoteAnswered(s.id, text, msg.seq).catch(() => {});
-  res.json({ ok: true, seq: msg.seq, truncated: text.length > remote.MAX_TEXT });
+  const record = (board) => {
+    const msg = remote.append(name, { role: 'agent', from: name, text: text.slice(0, remote.MAX_TEXT) });
+    res.json({ ok: true, seq: msg.seq, truncated: text.length > remote.MAX_TEXT, ...(board ? { board } : {}) });
+  };
+  // An explicit answer to a board prompt: posted to the thread AM recorded for that
+  // prompt, and only then kept in the log. Plain messages stay private.
+  const rawSeq = req.query.replyToSeq ?? (req.is('application/json') ? req.body?.replyToSeq : undefined);
+  if (rawSeq === undefined) return record(null);
+  const seq = Number(rawSeq);
+  if (!Number.isSafeInteger(seq) || seq < 1) return res.status(400).json({ error: 'replyToSeq must be the seq of a message you received' });
+  boards.replyRemote(s.id, seq, text).then(record, (e) =>
+    res.status(e.statusCode || 500).json({ error: e.message, code: e.code, board: { posted: false } }));
 });
 
 // The thing the operator copies. Contains no secret — just a URL and a name.

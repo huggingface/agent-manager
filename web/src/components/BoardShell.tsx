@@ -196,11 +196,22 @@ export default function BoardShell({
     return () => { cancelled = true; };
   }, [personalBoardReady, personalSignedIn]);
 
+  // When the personal board goes down, forget its sign-in and its frame's own switch:
+  // the placeholder shows AM's switch, and the browser signs in again when it returns.
+  useEffect(() => {
+    if (personalBoardReady || !personalBoard) return;
+    setPersonalSignedIn(false);
+    setFrameSwitchVisible(personalBoard.id, false);
+  }, [personalBoardReady, personalBoard, setFrameSwitchVisible]);
+
   // Mount active board (once ready) and drop frames for boards that were removed.
   useEffect(() => {
     const valid = new Set(boards.map((b) => b.id));
     setMountedIds((prev) => {
-      let next = prev.filter((id) => valid.has(id));
+      // A personal board that is no longer ready (stopped, restarting) loses its frame:
+      // the old page would cover the placeholder and keep showing the previous data.
+      const personalDown = !!personalBoard && !personalBoard.ready;
+      let next = prev.filter((id) => valid.has(id) && !(personalDown && id === personalBoard?.id));
       const want = activeBoard;
       if (want && (!want.personal || (want.ready && personalSignedIn)) && !next.includes(want.id)) {
         next = [...next, want.id];
@@ -590,7 +601,7 @@ export default function BoardShell({
                 <p>
                   While this board could not save, another copy of it saved newer messages to this
                   Space&apos;s storage. Saving now would overwrite them, so it waits for you to choose.
-                  Nothing is lost either way: the copy you don&apos;t pick is kept as a file on the Space.
+                  Nothing is lost either way: the copy you don&apos;t pick is kept as a file in this Space&apos;s storage.
                 </p>
                 <div className="board-diverged-actions">
                   <button type="button" className="btn-primary" disabled={recovering} onClick={() => recover('bucket')}>

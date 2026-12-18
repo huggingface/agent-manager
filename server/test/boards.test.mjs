@@ -35,12 +35,15 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   const sessions = new Map([['agent-1', { id: 'agent-1', name: 'helper', cli: 'claude', state: 'waiting' }],
                             ['shell-1', { id: 'shell-1', name: 'sh', cli: 'shell', state: 'idle' }]]);
   const delivered = [], failedOnce = new Set(), errors = [];
+  let remoteSeq = 0;
   const policy = createRequestPolicy({ PORT: '7999' }, '127.0.0.1');
   const boards = createBoards(cfg, {
     getSession: (id) => sessions.get(id), promptable: (s) => s.cli !== 'shell', sessionState: (s) => s.state,
     deliver: async (s, { text }, from, { requestId }) => {
       if (text.includes('busy now') && !failedOnce.has(requestId)) { failedOnce.add(requestId); throw new Error('input-not-ready'); }
-      delivered.push({ id: s.id, text, requestId }); return true;
+      delivered.push({ id: s.id, text, requestId });
+      if (s.cli === 'remote') { const seq = ++remoteSeq; delivered[delivered.length - 1].seq = seq; boards.remoteDelivered(s.id, requestId, seq); }
+      return true;
     },
     isLocked: () => false, admissionFailure, policy, admitClient: () => () => {}, isRemote: (s) => s.cli === 'remote', log: { log() {}, warn() {}, error: (m) => errors.push(String(m)) },
   });
@@ -86,24 +89,31 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   assert.match(got.text, /hello agent/);
   assert.match(got.text, /is your owner\./);
 
-  // A remote agent can't reach the board: its prompt says so, and AM posts its answer
-  // to the thread for it (once; NO-BOARD-REPLY keeps one off the board).
+  // A remote agent can't reach the board. It answers a board prompt explicitly, by its
+  // seq; AM posts that to the thread it recorded for the prompt. Plain messages stay private.
   sessions.set('remote-1', { id: 'remote-1', name: 'laptop', cli: 'remote', state: 'waiting' });
   const rlink = (await json('POST', '/api/boards/personal/links', { sessionId: 'remote-1' })).body;
   const rdm = (await B('POST', '/dms', { with: rlink.principalId }, owner)).body;
-  const ask = (await B('POST', `/channels/${rdm.id}/messages`, { body: 'are you there?' }, owner)).body;
-  const rgot = await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${ask.id}`));
-  assert.match(rgot.text, /cannot reach the board/);
-  assert.ok(!rgot.text.includes('token'), 'no token path for a remote agent');
-  assert.equal(await boards.remoteAnswered('remote-1', 'yes, here', 1), true);
-  assert.equal(await boards.remoteAnswered('remote-1', 'a second answer', 2), false, 'only the next answer');
-  const thread = (await B('GET', `/channels/${rdm.id}/messages`, null, owner)).body.messages;
-  const answer = thread.find((x) => x.body === 'yes, here');
-  assert.equal(answer.sender.id, rlink.principalId);
-  assert.ok(!thread.some((x) => x.body === 'a second answer'));
-  const ask2 = (await B('POST', `/channels/${rdm.id}/messages`, { body: 'private?' }, owner)).body;
-  await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${ask2.id}`));
-  assert.equal(await boards.remoteAnswered('remote-1', 'NO-BOARD-REPLY just thinking', 3), false);
+  const rch = (await B('POST', '/channels', { name: 'remote-pub' }, owner)).body;
+  await json('PUT', `/api/boards/personal/links/remote-1/channels/${rch.id}`);
+  const ask = (await B('POST', `/channels/${rdm.id}/messages`, { body: 'private question' }, owner)).body;
+  const dmPrompt = await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${ask.id}`));
+  const pub = (await B('POST', `/channels/${rch.id}/messages`, { body: `@${rlink.name} public question` }, owner)).body;
+  const pubPrompt = await waitFor(() => delivered.find((d) => d.requestId === `board:personal:${pub.id}`));
+  assert.match(dmPrompt.text, /replyToSeq/);
+  assert.ok(!dmPrompt.text.includes('token file'), 'no token path for a remote agent');
+  assert.equal(JSON.parse(fs.readFileSync(cfg.stateFile, 'utf8')).remoteReplies[`remote-1:${dmPrompt.seq}`].channelId, rdm.id, 'saved for restarts');
+  // Answering the DM after the public mention arrived goes to the DM, not the channel.
+  const r1 = await boards.replyRemote('remote-1', dmPrompt.seq, 'private answer');
+  assert.equal(r1.posted, true);
+  const dmThread = (await B('GET', `/channels/${rdm.id}/messages`, null, owner)).body.messages;
+  assert.equal(dmThread.find((x) => x.body === 'private answer').sender.id, rlink.principalId);
+  const pubThread = (await B('GET', `/channels/${rch.id}/messages`, null, owner)).body.messages;
+  assert.ok(!pubThread.some((x) => x.body === 'private answer'), 'nothing leaks into the public channel');
+  await assert.rejects(boards.replyRemote('remote-1', dmPrompt.seq, 'again'), { code: 'no-board-prompt' });
+  await assert.rejects(boards.replyRemote('remote-1', 99999, 'x'), { code: 'no-board-prompt' });
+  await assert.rejects(boards.replyRemote('agent-1', pubPrompt.seq, 'x'), { code: 'no-board-prompt' }, 'only its own prompts');
+  assert.equal((await boards.replyRemote('remote-1', pubPrompt.seq, 'public answer')).posted, true);
 
   // A busy agent that misses a prompt gets it again on the next try.
   const busy = (await B('POST', `/channels/${dm.id}/messages`, { body: 'busy now' }, owner)).body;
@@ -243,7 +253,7 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   assert.equal((await json('POST', '/api/boards/personal/recover', { use: 'nope' })).status, 400);
   const rec = await json('POST', '/api/boards/personal/recover', { use: 'bucket' });
   assert.equal(rec.status, 200, JSON.stringify(rec.body));
-  assert.ok(fs.readdirSync(cfg.liveDir).some((f) => /^board\.db\.kept-/.test(f)), 'the local copy is kept');
+  assert.ok(fs.readdirSync(cfg.keptDir).some((f) => /^local-copy-.*\.db$/.test(f)), 'the local copy is kept, on durable storage');
   const back = (await json('GET', '/api/boards')).body.boards.find((b) => b.id === 'personal');
   assert.equal(back.ready, true);
   assert.equal(back.error, undefined);
@@ -262,6 +272,6 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   await waitFor(() => errors.some((e) => /newer copy/.test(e)), 40000);
   const keep = await json('POST', '/api/boards/personal/recover', { use: 'local' });
   assert.equal(keep.status, 200, JSON.stringify(keep.body));
-  assert.ok(fs.readdirSync(cfg.liveDir).some((f) => /^bucket-copy-.*\.db$/.test(f)), "the bucket's copy is kept");
+  assert.ok(fs.readdirSync(cfg.keptDir).some((f) => /^bucket-copy-.*\.db$/.test(f)), "the bucket's copy is kept, on durable storage");
   assert.equal((await json('GET', '/api/boards')).body.boards.find((b) => b.id === 'personal').ready, true);
 });
