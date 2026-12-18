@@ -3518,6 +3518,10 @@ function nextName(cli) {
     // or a plain nameless creation could take over a cron's exact-name target.
     const m = normalizeName(s.name).match(re);
     if (m) max = Math.max(max, parseInt(m[1], 10));
+    // A remote agent's slug is fixed at creation and must stay unique even after
+    // its display name is changed, so count those too.
+    const r = s.remote?.name && String(s.remote.name).match(re);
+    if (r) max = Math.max(max, parseInt(r[1], 10));
   }
   return `${base}-${max + 1}`;
 }

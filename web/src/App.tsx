@@ -1137,8 +1137,10 @@ export default function App() {
         const base = cliMap[cli]?.label || cli;
         const boardLinkable = cli !== 'shell' && !isPassive(cli);
         for (let i = 0; i < count; i++) {
+          // A remote agent's name becomes its fixed address, so let the server pick
+          // a free one rather than reusing "Remote agent 1" from an earlier group.
           const s = await api.createSession(
-            count > 1 ? `${base} ${i + 1}` : base,
+            isRemote(cli) ? '' : count > 1 ? `${base} ${i + 1}` : base,
             cli,
             g.id,
             path,
