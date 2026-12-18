@@ -153,7 +153,7 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     await ms(['init', '--data-dir', cfg.liveDir]);
     const file = path.join(cfg.liveDir, 'operator.token');
     // Restored from a snapshot: the database came back, the secret file did not. Issue a new one (written to `file`).
-    if (!readToken(file)) await ms(['rotate-operator-token', '--data-dir', cfg.liveDir]);
+    if (!readToken(file)) await ms(['rotate-operator-token', '--data-dir', cfg.liveDir, '--allow-admin']);
     operatorToken = readToken(file);
     if (!operatorToken) throw new Error('the personal board has no operator token');
   }
