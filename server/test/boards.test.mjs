@@ -114,6 +114,15 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   await assert.rejects(boards.replyRemote('remote-1', 99999, 'x'), { code: 'no-board-prompt' });
   await assert.rejects(boards.replyRemote('agent-1', pubPrompt.seq, 'x'), { code: 'no-board-prompt' }, 'only its own prompts');
   assert.equal((await boards.replyRemote('remote-1', pubPrompt.seq, 'public answer')).posted, true);
+  // Two remote agents mentioned in one post can each answer it.
+  sessions.set('remote-2', { id: 'remote-2', name: 'gpu-box', cli: 'remote', state: 'waiting' });
+  const rlink2 = (await json('POST', '/api/boards/personal/links', { sessionId: 'remote-2' })).body;
+  await json('PUT', `/api/boards/personal/links/remote-2/channels/${rch.id}`);
+  const both = (await B('POST', `/channels/${rch.id}/messages`, { body: `@${rlink.name} @${rlink2.name} both of you` }, owner)).body;
+  const p1 = await waitFor(() => delivered.find((d) => d.id === 'remote-1' && d.requestId === `board:personal:${both.id}`));
+  const p2 = await waitFor(() => delivered.find((d) => d.id === 'remote-2' && d.requestId === `board:personal:${both.id}`));
+  assert.equal((await boards.replyRemote('remote-1', p1.seq, 'one')).posted, true);
+  assert.equal((await boards.replyRemote('remote-2', p2.seq, 'two')).posted, true);
 
   // A busy agent that misses a prompt gets it again on the next try.
   const busy = (await B('POST', `/channels/${dm.id}/messages`, { body: 'busy now' }, owner)).body;

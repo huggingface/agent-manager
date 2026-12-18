@@ -460,8 +460,12 @@ ${String(m.body || '').slice(0, 6000)}
       try {
         const remote = isRemote(s);
         const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId), remote, s);
-        if (remote) deliveringRemote.set(`board:${board.id}:${m.id}`, { boardId: link.boardId, principalId: link.principalId, channelId: m.channel_id, replyTo: m.thread_id ?? m.id, messageId: m.id });
-        await deliver(s, { text }, `board: ${board.name}`, { signal, requestId: `board:${board.id}:${m.id}` });
+        const requestId = `board:${board.id}:${m.id}`;
+        // Keyed by session too: the same board message can go to several agents.
+        const pendingKey = `${s.id}|${requestId}`;
+        if (remote) deliveringRemote.set(pendingKey, { boardId: link.boardId, principalId: link.principalId, channelId: m.channel_id, replyTo: m.thread_id ?? m.id, messageId: m.id });
+        try { await deliver(s, { text }, `board: ${board.name}`, { signal, requestId }); }
+        finally { deliveringRemote.delete(pendingKey); } // recorded, duplicate or failed: no longer needed
         return;
       } catch (e) {
         log.warn(`[boards] delivery of ${m.id} to ${s.name} failed (try ${i + 1}/${cfg.retryWaits.length}): ${e.message}`);
@@ -477,9 +481,9 @@ ${String(m.body || '').slice(0, 6000)}
   const deliveringRemote = new Map();
   const REPLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
   function remoteDelivered(sessionId, requestId, seq) {
-    const meta = deliveringRemote.get(requestId);
+    const meta = deliveringRemote.get(`${sessionId}|${requestId}`);
     if (!meta || !Number.isSafeInteger(seq)) return;
-    deliveringRemote.delete(requestId);
+    deliveringRemote.delete(`${sessionId}|${requestId}`);
     for (const [k, v] of Object.entries(state.remoteReplies)) if (!v || Date.now() - v.at > REPLY_WINDOW_MS) delete state.remoteReplies[k];
     state.remoteReplies[`${sessionId}:${seq}`] = { ...meta, at: Date.now() };
     save();
