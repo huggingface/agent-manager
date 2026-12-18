@@ -42,6 +42,9 @@ export default function BoardAgentModal({
   cliMap,
   defaultPath,
   channelId,
+  canAuthorize = false,
+  onAuthorizeBoard,
+  authNote = null,
   onClose,
   onOpenSession,
   onOpenBoardInvites,
@@ -56,6 +59,9 @@ export default function BoardAgentModal({
   cliMap: Record<string, Cli>;
   defaultPath: string;
   channelId: number | null;
+  canAuthorize?: boolean;
+  onAuthorizeBoard?: () => void;
+  authNote?: string | null;
   onClose: () => void;
   onOpenSession: (sessionId: string) => void;
   onOpenBoardInvites: () => void;
@@ -79,6 +85,7 @@ export default function BoardAgentModal({
   // 1-time guided reusable member invite setup for external boards.
   const [setupInvite, setSetupInvite] = useState('');
   const [savingSetup, setSavingSetup] = useState(false);
+  const [manualSetupOpen, setManualSetupOpen] = useState(false);
 
   // New agent form state.
   const [cli, setCli] = useState(() => agents[0]?.id || '');
@@ -600,32 +607,57 @@ export default function BoardAgentModal({
         {needsTeamSetup ? (
           <form className="am-team-setup" onSubmit={handleSaveSetupInvite}>
             <div className="am-team-setup-title">One-time setup for {activeBoard.name}</div>
+            {authNote && <div className="board-key-warn" role="status">{authNote}</div>}
             <p className="s-help">
-              Save a reusable member agent invite once so adding AM agents to <strong>{activeBoard.name}</strong> is always one click.
+              {canAuthorize && onAuthorizeBoard
+                ? <>Allow Agent Manager to add member agents to <strong>{activeBoard.name}</strong> under your account — one click, no copy-pasting.</>
+                : <>Save a reusable member agent invite once so adding AM agents to <strong>{activeBoard.name}</strong> is always one click.</>}
             </p>
-            <div className="am-team-setup-actions">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={onOpenBoardInvites}
-              >
-                Open {activeBoard.name} invites ↗
-              </button>
-            </div>
-            <div className="board-link-ext">
-              <input
-                type="password"
-                autoComplete="off"
-                value={setupInvite}
-                onChange={(e) => setSetupInvite(e.target.value)}
-                placeholder="Paste reusable member agent invite link or code"
-                aria-label={`Reusable member agent invite for ${activeBoard.name}`}
-                required
-              />
-              <button type="submit" className="btn-primary" disabled={savingSetup}>
-                {savingSetup ? 'Saving…' : 'Save invite'}
-              </button>
-            </div>
+            {canAuthorize && onAuthorizeBoard && (
+              <div className="am-team-setup-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={onAuthorizeBoard}
+                >
+                  Allow in {activeBoard.name} (1 click)
+                </button>
+                <button
+                  type="button"
+                  className="am-drawer-link-btn"
+                  onClick={() => setManualSetupOpen((v) => !v)}
+                >
+                  {manualSetupOpen ? 'Hide manual paste' : 'Or paste an invite manually'}
+                </button>
+              </div>
+            )}
+            {(!canAuthorize || !onAuthorizeBoard || manualSetupOpen) && (
+              <>
+                <div className="am-team-setup-actions">
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={onOpenBoardInvites}
+                  >
+                    Open {activeBoard.name} invites ↗
+                  </button>
+                </div>
+                <div className="board-link-ext">
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={setupInvite}
+                    onChange={(e) => setSetupInvite(e.target.value)}
+                    placeholder="Paste reusable member agent invite link or code"
+                    aria-label={`Reusable member agent invite for ${activeBoard.name}`}
+                    required
+                  />
+                  <button type="submit" className="btn-primary" disabled={savingSetup}>
+                    {savingSetup ? 'Saving…' : 'Save invite'}
+                  </button>
+                </div>
+              </>
+            )}
             <button
               type="button"
               className="am-drawer-link-btn"

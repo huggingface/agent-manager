@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import Sidebar from './components/Sidebar';
 import type { BoardCreateChoice, QuickStartAttachmentOptions } from './components/Sidebar';
 import BoardShell, { type PendingOpenDm } from './components/BoardShell';
-import type { PendingBoardSignIn } from './lib/boardLink';
+import type { PendingBoardAuthorize, PendingBoardSignIn } from './lib/boardLink';
 import TerminalPane from './components/TerminalPane';
 import PaneFilePreview from './components/PaneFilePreview';
 import { retainFileViewer } from './lib/fileViewer';
@@ -555,6 +555,8 @@ export default function App() {
   const dmSeqRef = useRef(0);
   const [pendingBoardSignIn, setPendingBoardSignIn] = useState<PendingBoardSignIn | null>(null);
   const signInSeqRef = useRef(0);
+  const [pendingBoardAuthorize, setPendingBoardAuthorize] = useState<PendingBoardAuthorize | null>(null);
+  const authSeqRef = useRef(0);
   const boardsReqSeqRef = useRef(0);
   const refreshBoards = useCallback(() => {
     const seq = ++boardsReqSeqRef.current;
@@ -602,6 +604,13 @@ export default function App() {
   const startBoardSignIn = useCallback((req: Omit<PendingBoardSignIn, 'seq'>) => {
     setPendingBoardSignIn({ ...req, seq: ++signInSeqRef.current });
     setActiveBoardId(req.boardId);
+    setSettingsOpen(false);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    setViewMode('board');
+  }, []);
+  const startBoardAuthorize = useCallback((boardId: string) => {
+    setPendingBoardAuthorize({ boardId, seq: ++authSeqRef.current });
+    setActiveBoardId(boardId);
     setSettingsOpen(false);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setViewMode('board');
@@ -1544,6 +1553,7 @@ export default function App() {
             sessions={tree.sessions}
             onBoardsChanged={refreshBoards}
             onSignInBoard={startBoardSignIn}
+            onAuthorizeBoard={startBoardAuthorize}
           />
         )} />
       </SettingsShell>
@@ -1578,6 +1588,8 @@ export default function App() {
         onPendingDmHandled={() => setPendingOpenDm(null)}
         pendingSignIn={pendingBoardSignIn}
         onPendingSignInHandled={() => setPendingBoardSignIn(null)}
+        pendingAuthorize={pendingBoardAuthorize}
+        onPendingAuthorizeHandled={() => setPendingBoardAuthorize(null)}
       />
     )}
     <div className={`app${settingsOpen ? ' app-suspended' : ''}${isMobile ? (mobileStage ? ' m-stage' : ' m-home') : ''}`}>

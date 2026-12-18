@@ -2546,6 +2546,9 @@ a.btn-ghost { text-decoration: none; }
 .board-settings-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .board-autolink-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
 .board-sub-box { display: flex; flex-direction: column; gap: 8px; padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2); }
+.board-sub-box .board-link-ext,
+.am-team-setup .board-link-ext { flex: 0 0 auto; }
+.board-key-warn { font-size: 12px; line-height: 1.4; color: var(--text); padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--panel-2); }
 .board-reusable-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .board-reusable-form { display: flex; flex-direction: column; gap: 8px; }
 

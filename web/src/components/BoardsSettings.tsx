@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import * as api from '../api';
-import { extractBoardInviteToken, normalizedBoardUrl, parseBoardInput, type PendingBoardSignIn } from '../lib/boardLink';
+import {
+  boardInputKeyStatus,
+  extractBoardInviteToken,
+  normalizedBoardUrl,
+  parseBoardInput,
+  type PendingBoardSignIn,
+} from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
 
 export default function BoardsSettings({
@@ -8,6 +14,7 @@ export default function BoardsSettings({
   links,
   onChanged,
   onSignInBoard,
+  onAuthorizeBoard,
 }: {
   boards: BoardInfo[];
   links: BoardLink[];
@@ -15,6 +22,7 @@ export default function BoardsSettings({
   cliMap?: Record<string, Cli>;
   onChanged: () => void;
   onSignInBoard: (req: Omit<PendingBoardSignIn, 'seq'>) => void;
+  onAuthorizeBoard?: (boardId: string) => void;
 }) {
   const [autoLinkPending, setAutoLinkPending] = useState<boolean | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -221,10 +229,37 @@ export default function BoardsSettings({
 
             {!b.personal && (
               <div className="board-sub-box">
-                {b.hasInvite && !showReusableForm ? (
+                {showReusableForm ? (
+                  <form onSubmit={(e) => handleSaveReusableInvite(b, e)} className="board-reusable-form">
+                    <div className="s-help">
+                      <strong>Manual member agent invite</strong> — fallback for older boards or manual setup. Paste a reusable member agent invite created by your account on {b.name}.
+                    </div>
+                    <div className="board-link-ext">
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={reusableInputByBoard[b.id] || ''}
+                        onChange={(e) => setReusableInputByBoard((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                        placeholder="Paste reusable agent invite link or code"
+                        aria-label={`Reusable agent invite for ${b.name}`}
+                        required
+                      />
+                      <button type="submit" className="btn-primary" disabled={busyKey === `inv:${b.id}`}>
+                        Save invite
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => setEditingReusableBoard((prev) => ({ ...prev, [b.id]: false }))}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : b.hasInvite ? (
                   <div className="board-reusable-row">
                     <span className="s-help">
-                      Reusable member agent invite saved — 1-click linking is enabled. Clear forgets it in AM (revoking it on {b.name} is separate).
+                      1-click agent linking enabled. Clear forgets the saved invite in AM (revoking it on {b.name} is separate).
                     </span>
                     <div className="board-settings-actions">
                       <button
@@ -245,34 +280,29 @@ export default function BoardsSettings({
                     </div>
                   </div>
                 ) : (
-                  <form onSubmit={(e) => handleSaveReusableInvite(b, e)} className="board-reusable-form">
-                    <div className="s-help">
-                      <strong>Reusable member agent invite</strong> — paste a multi-use agent invite created by your account on {b.name} for 1-click linking.
-                    </div>
-                    <div className="board-link-ext">
-                      <input
-                        type="password"
-                        autoComplete="off"
-                        value={reusableInputByBoard[b.id] || ''}
-                        onChange={(e) => setReusableInputByBoard((prev) => ({ ...prev, [b.id]: e.target.value }))}
-                        placeholder="Paste reusable agent invite link or code"
-                        aria-label={`Reusable agent invite for ${b.name}`}
-                        required
-                      />
-                      <button type="submit" className="btn-primary" disabled={busyKey === `inv:${b.id}`}>
-                        Save invite
-                      </button>
-                      {b.hasInvite && (
+                  <div className="board-reusable-row">
+                    <span className="s-help">
+                      1-click agent linking not set up yet — allow it in one click on {b.name}, or click <strong>+ Agents</strong> there.
+                    </span>
+                    <div className="board-settings-actions">
+                      {onAuthorizeBoard && (
                         <button
                           type="button"
-                          className="btn-ghost"
-                          onClick={() => setEditingReusableBoard((prev) => ({ ...prev, [b.id]: false }))}
+                          className="btn-primary"
+                          onClick={() => onAuthorizeBoard(b.id)}
                         >
-                          Cancel
+                          Allow in {b.name}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => setEditingReusableBoard((prev) => ({ ...prev, [b.id]: true }))}
+                      >
+                        Paste invite manually
+                      </button>
                     </div>
-                  </form>
+                  </div>
                 )}
               </div>
             )}
@@ -310,6 +340,11 @@ export default function BoardsSettings({
             {addBusy ? 'Adding…' : 'Add board'}
           </button>
         </form>
+        {boardInputKeyStatus(addUrl) === 'no-key' && (
+          <div className="board-key-warn" role="status">
+            No <code>?invite=</code> sign-in key in this link — the board will be added, and you&apos;ll sign in on its tab (or paste a <em>Sign in on another device</em> link to sign in in one step).
+          </div>
+        )}
         {addErr && <div className="board-err" role="alert">{addErr}</div>}
       </section>
     </div>
