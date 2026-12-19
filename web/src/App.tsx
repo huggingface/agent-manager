@@ -1560,6 +1560,7 @@ export default function App() {
         active={viewMode === 'board' && !settingsOpen}
         unified={unifiedBar}
         amActive={viewMode === 'am'}
+        amUnread={unread.size}
         settingsOpen={settingsOpen}
         theme={theme}
         onToggleTheme={toggleTheme}

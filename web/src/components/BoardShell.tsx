@@ -33,6 +33,16 @@ interface BoardChrome {
   view: string;
 }
 
+// Two looks for the unified bar's tabs, kept side by side while the design is being chosen:
+// connected (the tab in front joins the page below) or detached (separate rounded tabs).
+const TAB_LOOK_KEY = 'am:topbar-tabs';
+function saveTabLook(detached: boolean) {
+  try { window.localStorage.setItem(TAB_LOOK_KEY, detached ? 'detached' : 'connected'); } catch { /* storage denied */ }
+}
+function initialTabLook(): boolean {
+  try { return window.localStorage.getItem(TAB_LOOK_KEY) === 'detached'; } catch { return false; }
+}
+
 interface PreviewTarget {
   boardId: string;
   principalId: number;
@@ -43,6 +53,7 @@ export default function BoardShell({
   active,
   unified,
   amActive,
+  amUnread,
   settingsOpen,
   theme,
   onToggleTheme,
@@ -72,6 +83,8 @@ export default function BoardShell({
   /** One top bar for AM and the boards (desktop). Off: the bar is drawn in the board view only. */
   unified: boolean;
   amActive: boolean;
+  /** Agents with output not yet read, shown on the AM tab while a board is in front. */
+  amUnread: number;
   settingsOpen: boolean;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -108,6 +121,7 @@ export default function BoardShell({
   // Whenever the active frame is loading, errored, signed out, or older, AM shows a single fallback button.
   const [switchVisibleIds, setSwitchVisibleIds] = useState<Set<string>>(() => new Set());
   const [chromeMap, setChromeMap] = useState<Record<string, BoardChrome>>({});
+  const [detachedTabs, setDetachedTabs] = useState(initialTabLook);
 
   // Inline "+ Add board" popover anchored from the tab bar's + button (M1).
   const [addBoardOpen, setAddBoardOpen] = useState(false);
@@ -549,19 +563,25 @@ export default function BoardShell({
     if (origin && frame?.contentWindow) frame.contentWindow.postMessage({ type: 'am:chrome-open', target }, origin);
   };
   const showBar = unified ? !settingsOpen : !tabsHidden;
+  const barStyle = `${unified ? ' am-topbar' : ''}${unified && detachedTabs ? ' tabs-detached' : ''}`;
   const tabsBar = showBar && (
-    <div className={`board-tabs-bar${unified ? ' am-topbar' : ''}`} role="tablist" aria-label={unified ? 'Agent Manager and boards' : 'Boards'}>
+    <div className={`board-tabs-bar${barStyle}`} role="tablist" aria-label={unified ? 'Agent Manager and boards' : 'Boards'}>
       {unified ? (
         <button
           type="button"
           role="tab"
           aria-selected={amActive}
           className={`board-tab board-tab-am${amActive ? ' on' : ''}`}
-          onClick={() => { setAddBoardOpen(false); onOpenAm(); }}
+          onClick={(e) => {
+            // Test switch between the two tab looks: shift-click the logo. The choice is remembered in this browser.
+            if (e.shiftKey) { setDetachedTabs((v) => { saveTabLook(!v); return !v; }); return; }
+            setAddBoardOpen(false); onOpenAm();
+          }}
           title="Agent Manager"
+          aria-label={!amActive && amUnread > 0 ? `Agent Manager, ${amUnread} unread` : 'Agent Manager'}
         >
           <AmMark className="board-tab-ico" />
-          <span>Agent Manager</span>
+          {!amActive && amUnread > 0 && <span className="board-tab-badge">{amUnread > 99 ? '99+' : amUnread}</span>}
         </button>
       ) : showFallbackAm && (
         <button

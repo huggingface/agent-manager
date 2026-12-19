@@ -2502,6 +2502,16 @@ a.btn-ghost { text-decoration: none; }
 .am-topbar .board-tab-am { background: transparent; padding: 0 14px; }
 .am-topbar .board-tab-am .board-tab-ico { width: 16px; height: 13.7px; color: var(--accent); }
 .am-topbar .board-tab-am.on { background: var(--bg); }
+/* The tab in front is marked by its background and weight alone: no underline. */
+.am-topbar .board-tab.on { box-shadow: none; }
+/* Detached look: separate rounded tabs that do not join the page below. */
+.am-topbar.tabs-detached { align-items: center; padding: 0 6px; gap: 2px; }
+.am-topbar.tabs-detached .board-tabs-list { align-items: center; gap: 2px; }
+.am-topbar.tabs-detached .board-tabs-right { align-items: center; gap: 2px; border-left: 0; }
+.am-topbar.tabs-detached .board-tab { height: 26px; border: 0; border-radius: var(--r-md); padding: 0 10px; }
+.am-topbar.tabs-detached .board-tab.on { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--border); }
+.am-topbar.tabs-detached .board-tab-action { padding: 0 8px; }
+.am-topbar.tabs-detached .board-tab-action.on { box-shadow: none; background: transparent; }
 .am-topbar .board-tab-action { padding: 0 11px; }
 .am-topbar .board-tab-action.on { box-shadow: none; color: var(--accent); }
 /* Many boards or a narrow window: the tabs scroll in their own strip and never slide under the buttons on the right. */
