@@ -2520,6 +2520,14 @@ a.btn-ghost { text-decoration: none; }
 .board-shell.under-topbar { top: var(--topbar-h); }
 .app.with-topbar { height: calc(100% - var(--topbar-h)); margin-top: var(--topbar-h); }
 .brand.brand-slim { padding: 8px 14px; }
+/* Phones: a taller bar for fingers. The app follows the visual viewport (see the phone block
+   above), so the bar's height comes off its top and its height, not off a margin. */
+@media (max-width: 720px) {
+  :root { --topbar-h: 40px; }
+  .app.with-topbar { top: calc(var(--vv-top, 0px) + var(--topbar-h)); height: calc(var(--vvh, 100dvh) - var(--topbar-h)); margin-top: 0; }
+  .am-topbar .board-tab-am { padding: 0 13px; }
+  .am-topbar .board-tab-action { padding: 0 10px; }
+}
 .brand .brand-label { font: 600 11px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .board-tabs-list { display: flex; align-items: stretch; min-width: 0; flex: 1; }
 .board-tabs-right { display: flex; align-items: stretch; flex: none; margin-left: auto; border-left: 1px solid var(--border); }

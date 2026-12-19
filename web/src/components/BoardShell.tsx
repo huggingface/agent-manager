@@ -42,6 +42,7 @@ interface PreviewTarget {
 export default function BoardShell({
   active,
   unified,
+  barHidden,
   amActive,
   amUnread,
   settingsOpen,
@@ -72,6 +73,8 @@ export default function BoardShell({
   active: boolean;
   /** One top bar for AM and the boards (desktop). Off: the bar is drawn in the board view only. */
   unified: boolean;
+  /** Phone, with an agent on screen: the unified bar steps aside. */
+  barHidden: boolean;
   amActive: boolean;
   /** Agents with output not yet read, shown on the AM tab while a board is in front. */
   amUnread: number;
@@ -551,7 +554,7 @@ export default function BoardShell({
     const frame = iframeRefs.current.get(activeBoard.id);
     if (origin && frame?.contentWindow) frame.contentWindow.postMessage({ type: 'am:chrome-open', target }, origin);
   };
-  const showBar = unified ? !settingsOpen : !tabsHidden;
+  const showBar = unified ? !settingsOpen && !barHidden : !tabsHidden;
   const barStyle = `${unified ? ' am-topbar' : ''}`;
   const tabsBar = showBar && (
     <div className={`board-tabs-bar${barStyle}`} role="tablist" aria-label={unified ? 'Agent Manager and boards' : 'Boards'}>
