@@ -1,11 +1,12 @@
+import { BoardLinkHelp, BoardSignIn, MissingBoardCode, linkLabel } from './BoardSignIn';
+import type { SignInNotices } from '../lib/boardSignIn';
 import { useState } from 'react';
 import * as api from '../api';
 import {
   boardInputKeyStatus,
   extractBoardInviteToken,
-  normalizedBoardUrl,
   parseBoardInput,
-  type PendingBoardSignIn,
+  type BoardSignInRequest,
 } from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
 
@@ -14,6 +15,8 @@ export default function BoardsSettings({
   links,
   onChanged,
   onSignInBoard,
+  signInNotices,
+  onCancelSignIn,
   onAuthorizeBoard,
 }: {
   boards: BoardInfo[];
@@ -21,7 +24,9 @@ export default function BoardsSettings({
   sessions?: Session[];
   cliMap?: Record<string, Cli>;
   onChanged: () => void;
-  onSignInBoard: (req: Omit<PendingBoardSignIn, 'seq'>) => void;
+  signInNotices: SignInNotices;
+  onCancelSignIn: (id: string) => void;
+  onSignInBoard: (req: BoardSignInRequest) => void;
   onAuthorizeBoard?: (boardId: string) => void;
 }) {
   const [autoLinkPending, setAutoLinkPending] = useState<boolean | null>(null);
@@ -31,11 +36,6 @@ export default function BoardsSettings({
   // Reusable member invite per external board (write-only; never read back from server).
   const [reusableInputByBoard, setReusableInputByBoard] = useState<Record<string, string>>({});
   const [editingReusableBoard, setEditingReusableBoard] = useState<Record<string, boolean>>({});
-
-  // Browser-only L1 sign-in with link for an already-added external board.
-  const [signInOpenBoard, setSignInOpenBoard] = useState<string | null>(null);
-  const [signInLinkInput, setSignInLinkInput] = useState('');
-  const [signInErr, setSignInErr] = useState<string | null>(null);
 
   const [addName, setAddName] = useState('');
   const [addUrl, setAddUrl] = useState('');
@@ -92,25 +92,6 @@ export default function BoardsSettings({
     }
   };
 
-  const handleExistingBoardSignIn = (board: BoardInfo, e: React.FormEvent) => {
-    e.preventDefault();
-    setSignInErr(null);
-    const parsed = parseBoardInput(signInLinkInput);
-    if ('error' in parsed) { setSignInErr(parsed.error); return; }
-    if (!parsed.inviteCode) {
-      setSignInErr('Paste the full "Sign in on another device" link (with ?invite=…).');
-      return;
-    }
-    const expected = normalizedBoardUrl(board);
-    if (!expected || parsed.cleanUrl !== expected) {
-      setSignInErr(`That link is for ${parsed.cleanUrl}, not ${board.name} (${expected || board.url}).`);
-      return;
-    }
-    setSignInLinkInput('');
-    setSignInOpenBoard(null);
-    onSignInBoard({ boardId: board.id, cleanUrl: parsed.cleanUrl, code: parsed.inviteCode });
-  };
-
   const handleRemoveBoard = async (board: BoardInfo) => {
     if (board.personal) return;
     setErr(null);
@@ -129,7 +110,7 @@ export default function BoardsSettings({
     e.preventDefault();
     setAddErr(null);
     if (/[?&]invite=/i.test(addName)) {
-      setAddErr('Paste the sign-in link in the address field, not the label.');
+      setAddErr('Paste the join or sign-in link in the address field, not the label.');
       return;
     }
     const parsed = parseBoardInput(addUrl);
@@ -158,7 +139,6 @@ export default function BoardsSettings({
       {boards.map((b) => {
         const linkedCount = links.filter((l) => l.boardId === b.id).length;
         const showReusableForm = !b.personal && !!editingReusableBoard[b.id];
-        const showSignInForm = !b.personal && signInOpenBoard === b.id;
         return (
           <section key={b.id} className="board-settings-card">
             <div className="board-settings-head">
@@ -172,17 +152,6 @@ export default function BoardsSettings({
               </div>
               {!b.personal && (
                 <div className="board-settings-actions">
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => {
-                      setSignInErr(null);
-                      setSignInLinkInput('');
-                      setSignInOpenBoard((cur) => (cur === b.id ? null : b.id));
-                    }}
-                  >
-                    Sign in with link
-                  </button>
                   <button
                     type="button"
                     className="btn-ghost"
@@ -207,24 +176,9 @@ export default function BoardsSettings({
               </label>
             )}
 
-            {showSignInForm && (
-              <form className="board-sub-box" onSubmit={(e) => handleExistingBoardSignIn(b, e)}>
-                <div className="s-help">
-                  Open <strong>{b.name}</strong> in a normal tab → <strong>Settings → Personal</strong> (or click your name in the bottom left) → <em>Sign in on another device</em>, then paste the link here. The code stays in this browser only.
-                </div>
-                <div className="board-link-ext">
-                  <input
-                    type="url"
-                    value={signInLinkInput}
-                    onChange={(e) => setSignInLinkInput(e.target.value)}
-                    placeholder={`${b.url.replace(/\/+$/, '')}/?invite=…`}
-                    aria-label={`Sign-in link for ${b.name}`}
-                    required
-                  />
-                  <button type="submit" className="btn-primary">Sign in</button>
-                </div>
-                {signInErr && <div className="board-err">{signInErr}</div>}
-              </form>
+            {!b.personal && (
+              <BoardSignIn key={signInNotices.get(b.id)} board={b} notice={signInNotices.get(b.id)} settings
+                onSignIn={onSignInBoard} onCancel={onCancelSignIn} />
             )}
 
             {!b.personal && (
@@ -317,10 +271,8 @@ export default function BoardsSettings({
       })}
 
       <section className="board-settings-card">
-        <h3>Add external board</h3>
-        <p className="s-help">
-          Paste a board URL — or paste a <em>Sign in on another device</em> link (with <code>?invite=…</code>) to add the board and sign in here in one step. On that board, find it in <strong>Settings → Personal</strong> (or click your name in the bottom left). The sign-in code stays in this browser only and is never sent to AM&apos;s server.
-        </p>
+        <h3>{linkLabel}</h3>
+        <BoardLinkHelp />
         <form className="board-add-inline" onSubmit={submitAddBoard}>
           <input
             type="text"
@@ -331,7 +283,7 @@ export default function BoardsSettings({
           />
           <input
             type="url"
-            placeholder="https://… or https://…/?invite=…"
+            placeholder="Board URL or full link" aria-label="Board URL or full link" autoComplete="off" spellCheck={false}
             value={addUrl}
             onChange={(e) => setAddUrl(e.target.value)}
             required
@@ -340,11 +292,7 @@ export default function BoardsSettings({
             {addBusy ? 'Adding…' : 'Add board'}
           </button>
         </form>
-        {boardInputKeyStatus(addUrl) === 'no-key' && (
-          <div className="board-key-warn" role="status">
-            No <code>?invite=</code> sign-in key in this link — the board will be added, and you&apos;ll sign in on its tab (or paste a <em>Sign in on another device</em> link to sign in in one step).
-          </div>
-        )}
+        {boardInputKeyStatus(addUrl) === 'no-key' && <MissingBoardCode />}
         {addErr && <div className="board-err" role="alert">{addErr}</div>}
       </section>
     </div>
