@@ -2504,16 +2504,13 @@ a.btn-ghost { text-decoration: none; }
 .am-topbar .board-tab-am.on { background: var(--bg); }
 /* The tab in front is marked by its background and weight alone: no underline. */
 .am-topbar .board-tab.on { box-shadow: none; }
-/* Detached look: separate rounded tabs that do not join the page below. */
-.am-topbar.tabs-detached { align-items: center; padding: 0 6px; gap: 2px; }
-.am-topbar.tabs-detached .board-tabs-list { align-items: center; gap: 2px; }
-.am-topbar.tabs-detached .board-tabs-right { align-items: center; gap: 2px; border-left: 0; }
-.am-topbar.tabs-detached .board-tab { height: 26px; border: 0; border-radius: var(--r-md); padding: 0 10px; }
-.am-topbar.tabs-detached .board-tab.on { background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--border); }
-.am-topbar.tabs-detached .board-tab-action { padding: 0 8px; }
-.am-topbar.tabs-detached .board-tab-action.on { box-shadow: none; background: transparent; }
-.am-topbar .board-tab-action { padding: 0 11px; }
-.am-topbar .board-tab-action.on { box-shadow: none; color: var(--accent); }
+/* Separated look: the same tabs, but the bar is its own strip with a gap to the application below. */
+:root:has(.am-topbar.tabs-detached) { --topbar-gap: 8px; }
+.am-topbar.tabs-detached { border: 1px solid var(--border); border-radius: var(--r-lg); top: 6px; left: 6px; right: 6px; box-sizing: border-box; }
+:root:has(.am-topbar.tabs-detached) .board-shell.under-topbar { top: calc(var(--topbar-h) + 6px + var(--topbar-gap)); border-top: 1px solid var(--border); }
+:root:has(.am-topbar.tabs-detached) .app.with-topbar { height: calc(100% - var(--topbar-h) - 6px - var(--topbar-gap)); margin-top: calc(var(--topbar-h) + 6px + var(--topbar-gap)); border-top: 1px solid var(--border); box-sizing: border-box; }
+/* Unread count on a tab: a small tinted rectangle like AM's other tags, set on the text's line, never a round pill. */
+.am-topbar .board-tab-badge { min-width: 0; height: 15px; padding: 0 4px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font: 600 10.5px/15px var(--font-mono); }
 /* Many boards or a narrow window: the tabs scroll in their own strip and never slide under the buttons on the right. */
 .board-tabs-bar.am-topbar { overflow: hidden; }
 .am-topbar .board-tab { flex: none; }
