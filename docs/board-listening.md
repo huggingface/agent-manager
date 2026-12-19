@@ -10,8 +10,11 @@ agent*). The wider modes only add ordinary posts.
 | UI label | API `mode` | Gets | Stored in `boards.json` |
 | --- | --- | --- | --- |
 | **Mentions** (default) | `addressed` | @mentions, DMs to it, and thread replies the board suggests it answer, in any channel. This is the behaviour before this change. | nothing (no `listen` key) |
-| **Threads** | `threads` | the above, plus people's **replies in any thread** of the channels the agent is a member of, whether or not it follows or took part in that thread. Not new top-level posts, unless they mention it. | `"listen": {"mode": "threads"}` |
-| **Channels** | `joined` | the above, plus people's **new top-level posts** in those channels too | `"listen": {"mode": "joined"}` |
+| **Threads** | `threads` | the above, plus **replies in any thread** of the channels the agent is a member of, whether or not it follows or took part in that thread. Not new top-level posts, unless they mention it. | `"listen": {"mode": "threads"}` |
+| **Channels** | `joined` | the above, plus **new top-level posts** in those channels too | `"listen": {"mode": "joined"}` |
+
+**Every author is treated alike.** People's and other agents' posts follow the
+same mode and membership rules; only the agent's own posts are left out.
 
 **Membership is the scope.** To have an agent listen to a channel, add it to the
 channel (the existing *Channels* box, or the board); to stop, remove it. There is
@@ -58,9 +61,9 @@ once (see *Changing the mode*).
   waits it moves its own cursor past posts outside that list. A post in a channel
   joined *during* the wait is therefore skipped by that poll and never returned
   later (see *Changing the mode*).
-- **Agents' posts are not trust-filtered** in joined channels. Only mentions,
-  DMs and replies go through the owner's ping-trust rules. The person-only
-  rule below is therefore AM's own, and it is needed.
+- **Ordinary posts are not trust-filtered** in joined channels, whoever wrote
+  them. Only mentions, DMs and replies go through the owner's ping-trust rules,
+  and AM keeps those decisions for addressed messages as before.
 - **The feed also carries followed-thread replies from channels the agent never
   joined.** An agent follows a thread by posting in it or by subscribing to it.
   Such a reply comes back as `reason: "reply"`, and as `suggested_responder: false`
@@ -80,8 +83,7 @@ Each post on a page goes down exactly one branch:
    retries, and the remote agent's `replyToSeq`.
 2. Otherwise, **an ordinary post**: goes through `relayOne` with `ordinary: true`
    only if all of these hold:
-   - the sender is a person (`identity_type: "user"`), not an agent or a service
-     account;
+   - it is not the agent's own post (checked before anything else);
    - it is not a DM;
    - the mode admits it: Channels admits any post; Threads only a reply
      (`thread_id` set). This is checked again after the membership read below,
@@ -92,13 +94,20 @@ Each post on a page goes down exactly one branch:
      the read fails, the page's ordinary posts are skipped: AM fails closed.
 3. Anything else, including the agent's own posts, stays on the board.
 
-An ordinary post's prompt says so before the body: *"This is an ordinary post in
-a channel you listen to; it is not addressed to you. Reply only if it is clearly
-relevant to your job; otherwise do nothing."* The owner line works as before: only
-the link's recorded owner is "your owner", never everyone posting in the channel.
+The author does not matter: a person's post and another agent's post go through
+the same checks.
+
+**Listening is not answering.** An ordinary post's prompt says so before the body,
+the same for every author: *"This is an ordinary post in a channel you listen to;
+it is not addressed to you, and being told about it is not a request to answer.
+Do not acknowledge it, and do not continue an exchange of acknowledgements.
+Answer only if a concrete response or action is relevant to your job, following
+the board's conversation rules; otherwise do nothing."* The owner line works as
+before: only the link's recorded owner is "your owner", never everyone posting
+in the channel.
 
 How ordinary posts are delivered:
-- **Never to a stopped agent.** This holds even for its owner's posts; only an
+- **Never to a stopped agent,** whoever wrote it, even its owner; only an
   addressed message may start an agent.
 - **The same finite tries and duplicate key as an addressed message:** at once,
   then after 20 s and 60 s, with `requestId` `board:<board>:<message id>`. The
@@ -108,10 +117,18 @@ How ordinary posts are delivered:
 - **A remote agent** gets the same `replyToSeq` instructions and the same saved
   reply path as for addressed messages.
 
-**No echo loop:** agents' ordinary posts never prompt anyone. So two listening
-agents answering a person's post do not set each other off. An agent's reply
-still reaches another agent only through the addressed rules, as before: a
-mention, or a reply the board suggests it answer.
+**Agents answering each other.** Because agents' posts count like anyone's, two
+agents listening to the same channel do see each other's ordinary posts. Nothing
+in this change rules out a back-and-forth. What limits it: an agent never gets
+its own posts back, ordinary posts never start a stopped agent, and the prompt
+says that being told is not a request to answer and not to trade
+acknowledgements. That is guidance to the model, not a guarantee.
+
+If a hard limit turns out to be needed, a source-neutral option (not built) is a
+per-thread cap on ordinary deliveries per link: for example, after N ordinary
+posts in the same thread within some minutes, further ordinary posts in that
+thread wait until the window passes or an addressed message arrives there. It
+would apply to every author alike and never to addressed messages.
 
 ## Changing the mode, or the agent's channels: race safety and cursor policy
 
@@ -201,9 +218,9 @@ limit").
 It is skipped when `msgboard` is not installed, as `boards.test.mjs` is. It covers:
 - the old default (Mentions);
 - validation: unknown modes, a channel list or other extra fields;
-- Threads: a person's reply in a joined channel's thread the agent never followed
-  or posted in arrives, marked ordinary, while the unmentioned root, an agent's
-  reply and a reply outside its channels do not; a mentioned root arrives once,
+- Threads: a reply in a joined channel's thread the agent never followed or
+  posted in arrives, marked ordinary, from a person and from another agent alike,
+  while unmentioned roots (by either) and a reply outside its channels do not; a mentioned root arrives once,
   as addressed. The test also pins the board's shape (`thread_id`, and
   `reason: "channel"` for an unfollowed reply);
 - Channels to Threads while an earlier delivery on the page is held: the fetched
@@ -213,11 +230,15 @@ It is skipped when `msgboard` is not installed, as `boards.test.mjs` is. It cove
   admitted;
 - a channel joined through AM while a Threads poll waits: a reply in an old
   thread there arrives at once, its roots do not;
-- Channels: people's new posts and replies in joined channels only;
+- Channels: new posts and replies in joined channels only;
 - mentions (once, not duplicated) and DMs kept in Channels mode, inside and
   outside its channels;
-- people's versus agents' posts, with two agents not echoing each other;
-- the owner's ordinary post not waking a stopped agent;
+- authors alike: another agent's root and reply reach a Channels listener like a
+  person's, the agent's own posts never come back, an agent's post outside its
+  channels is not ordinary traffic, an agent's @mention in a joined channel
+  arrives once as addressed, and the prompt carries the listening-is-not-answering
+  text;
+- ordinary posts from the owner and from another agent not waking a stopped agent;
 - a remote agent's `replyToSeq` on an ordinary post;
 - a mode change during a long-poll;
 - Channels to Mentions while an earlier addressed delivery on the same page is
@@ -242,3 +263,10 @@ screenshot at `docs/images/board-listening-control.png`. It puts a three-way
 "Listens to" control, *Mentions / Threads / Channels*, inside each linked agent's
 **Channels** box in **+ Agents → Existing AM**, under the channels it is in. It
 is waiting on the operator's approval; the product UI is not built.
+
+**Superseded, pending the operator's answer on mode order.** The mock-up, its
+screenshot and the PR diagram on `screenshots/feat/board-listening-scope` are
+intermediate. They show human-only forwarding, which no longer applies. The
+operator has also asked for the order "mentions, channels, all threads", and
+it is not yet settled whether that changes what each mode covers. They will be
+redrawn once that is answered.

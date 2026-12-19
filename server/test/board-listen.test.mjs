@@ -1,8 +1,9 @@
 // What a linked agent listens to on a board (link.listen), end to end against a real
 // msgboard process: the default ("Mentions") stays addressed-only, `joined` ("Channels")
-// adds people's ordinary posts and replies in the channels the agent is a member of,
+// adds ordinary posts and replies in the channels the agent is a member of,
 // `threads` ("Threads") only the replies, in any thread there, followed or not,
-// agents' ordinary posts never prompt, the setting survives a restart, and changing it
+// people's and agents' posts follow the same rules (own posts never come back), an
+// ordinary post never starts a stopped agent, the setting survives a restart, and changing it
 // mid-poll or mid-page loses and repeats nothing.
 // Also pins the existing busy-delivery limit (a message every try missed is gone).
 // Skipped when the `msgboard` command is not installed. Offline: a local board only.
@@ -146,7 +147,7 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
     assert.deepEqual(await listenView('a'), { mode: 'addressed' }, 'a refused change changes nothing');
   });
 
-  await t.test('Channels: people\'s new posts and thread replies in joined channels only', async () => {
+  await t.test('Channels: new posts and thread replies in joined channels only', async () => {
     const r = await listen('a', 'joined');
     assert.deepEqual(r.body, { boardId: 'personal', sessionId: 'a', listen: { mode: 'joined' } });
     const inTeam = await post(carol, team.id, 'deploy is done');
@@ -174,26 +175,40 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
     for (const m of [inTeam, inOther, dmMsg]) assert.ok(!forMsg(m.id, 'a')[0].text.includes('ordinary post'));
   });
 
-  await t.test('agents\' ordinary posts never prompt: two listening agents do not echo', async () => {
+  await t.test('authors alike: agents\' posts follow the same rules as people\'s; own posts never come back', async () => {
     await listen('b', 'joined');
     const human = await post(carol, team.id, 'anyone seen the build fail?');
-    await waitFor(() => forMsg(human.id, 'a').length && forMsg(human.id, 'b').length);
-    const fromA = await post(tokA, team.id, 'alpha: yes, looking', { reply_to: human.id });
-    const fromB = await post(tokB, team.id, 'beta: me too');
+    const agentRoot = await post(tokB, team.id, 'beta: build 42 failed on lint');
+    const agentReply = await post(tokA, team.id, 'alpha: looking at it', { reply_to: agentRoot.id });
+    const agentMention = await post(tokB, team.id, '@alpha can you take the flaky test?');
+    const outside = await post(tokB, other.id, 'beta in #other, where alpha is not a member');
+    await waitFor(() => forMsg(human.id, 'a').length && forMsg(human.id, 'b').length && forMsg(agentRoot.id, 'a').length
+      && forMsg(agentReply.id, 'b').length && forMsg(agentMention.id, 'a').length);
     await settle();
-    assert.equal(forMsg(human.id, 'a').length, 1);
+    for (const m of [human, agentRoot, agentMention]) assert.equal(forMsg(m.id, 'a').length, 1, 'once each');
     assert.equal(forMsg(human.id, 'b').length, 1);
-    assert.equal(forMsg(fromA.id).length, 0, 'beta is not prompted by alpha\'s ordinary post');
-    assert.equal(forMsg(fromB.id).length, 0, 'alpha is not prompted by beta\'s ordinary post');
+    assert.equal(forMsg(agentReply.id, 'b').length, 1, 'an agent\'s reply reaches another Channels listener');
+    assert.equal(forMsg(agentRoot.id, 'b').length, 0, 'own post never comes back');
+    assert.equal(forMsg(agentReply.id, 'a').length, 0, 'own post never comes back');
+    assert.equal(forMsg(outside.id, 'a').length, 0, 'an agent post outside its channels is not ordinary traffic');
+    assert.ok(!forMsg(agentMention.id, 'a')[0].text.includes('ordinary post'), 'mention + channel overlap: once, as addressed');
+    const text = forMsg(agentRoot.id, 'a')[0].text;
+    assert.match(text, /being told about it is not a request to answer/);
+    assert.match(text, /do not continue an exchange of acknowledgements/);
+    assert.match(text, /@beta is not your owner/);
   });
 
   await t.test('ordinary posts never start a stopped agent, even the owner\'s', async () => {
     sessions.get('a').state = 'stopped';
     const ownPost = await post(owner, team.id, 'owner talking in the channel');
+    const agentPost = await post(tokB, team.id, 'beta talking in the channel');
+    const agentReply = await post(tokB, team.id, 'beta replying in the channel', { reply_to: ownPost.id });
     const ping = await post(owner, team.id, '@alpha wake up please');
     await waitFor(() => forMsg(ping.id, 'a').length);
     await settle();
     assert.equal(forMsg(ownPost.id, 'a').length, 0);
+    assert.equal(forMsg(agentPost.id, 'a').length, 0, 'an agent\'s ordinary post does not start it');
+    assert.equal(forMsg(agentReply.id, 'a').length, 0);
     sessions.get('a').state = 'waiting';
   });
 
@@ -267,15 +282,17 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
     assert.equal(seen.find((x) => x.id === reply.id)?.thread_id, root.id);
     assert.equal(seen.find((x) => x.id === reply.id)?.reason, 'channel');
     const fromAgent = await post(tokB, team.id, 'beta replies in the thread', { reply_to: root.id });
+    const agentRoot = await post(tokB, team.id, 'beta starts a new topic');
     const mentionedRoot = await post(carol, team.id, '@alpha a new topic for you');
     const outside = await post(carol, other.id, 'root outside its channels');
     const outsideReply = await post(carol, other.id, 'reply outside its channels', { reply_to: outside.id });
-    await waitFor(() => forMsg(reply.id, 'a').length && forMsg(mentionedRoot.id, 'a').length);
+    await waitFor(() => forMsg(reply.id, 'a').length && forMsg(mentionedRoot.id, 'a').length && forMsg(fromAgent.id, 'a').length);
     await settle();
     assert.match(forMsg(reply.id, 'a')[0].text, /ordinary post/);
     assert.equal(forMsg(reply.id, 'a').length, 1);
     assert.equal(forMsg(root.id, 'a').length, 0, 'an unmentioned root is not a Threads post');
-    assert.equal(forMsg(fromAgent.id, 'a').length, 0, 'an agent\'s ordinary reply never prompts');
+    assert.equal(forMsg(fromAgent.id, 'a').length, 1, 'an agent\'s reply follows the same Threads rule');
+    assert.equal(forMsg(agentRoot.id, 'a').length, 0, 'an agent\'s unmentioned root is not a Threads post either');
     assert.equal(forMsg(mentionedRoot.id, 'a').length, 1, 'a mentioned root is still addressed, once');
     assert.ok(!forMsg(mentionedRoot.id, 'a')[0].text.includes('ordinary post'));
     assert.equal(forMsg(outsideReply.id, 'a').length, 0, 'not a member: not delivered');
