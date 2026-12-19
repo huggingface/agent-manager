@@ -1,7 +1,8 @@
+import type { SignInNotices } from '../lib/boardSignIn';
 import CodexSharedSessions from './CodexSharedSessions';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isPassive, isRemote, type BoardInfo, type BoardLink, type Cli, type Session } from '../types';
-import type { PendingBoardSignIn } from '../lib/boardLink';
+import type { BoardSignInRequest } from '../lib/boardLink';
 import * as api from '../api';
 import { appRootUrl } from '../lib/appUrl';
 import { useSaverState } from '../lib/saveQueue';
@@ -220,7 +221,7 @@ export function PushRow() {
 
 export default function SettingsView({
   page, onClose, theme, onToggleTheme, clis, onClisChanged, info, onShowWelcome, demoMode, onToggleDemo,
-  onOpenSharedTrace, boards = [], boardLinks = [], sessions = [], onBoardsChanged, onSignInBoard, onAuthorizeBoard,
+  onOpenSharedTrace, boards = [], boardLinks = [], sessions = [], onBoardsChanged, onSignInBoard, onAuthorizeBoard, signInNotices, onCancelSignIn,
 }: {
   page: Page;
   /** Closing from inside a page (a shared trace opened). The shell owns the tabs. */
@@ -240,7 +241,9 @@ export default function SettingsView({
   boardLinks?: BoardLink[];
   sessions?: Session[];
   onBoardsChanged?: () => void;
-  onSignInBoard?: (req: Omit<PendingBoardSignIn, 'seq'>) => void;
+  signInNotices: SignInNotices;
+  onCancelSignIn: (id: string) => void;
+  onSignInBoard?: (req: BoardSignInRequest) => void;
   onAuthorizeBoard?: (boardId: string) => void;
 }) {
   const [relaunch, setRelaunch] = useState<{ busy?: boolean; msg?: string; confirm?: boolean }>({});
@@ -887,6 +890,8 @@ export default function SettingsView({
                 sessions={sessions}
                 cliMap={Object.fromEntries(clis.map((c) => [c.id, c]))}
                 onChanged={onBoardsChanged || (() => {})}
+                signInNotices={signInNotices}
+                onCancelSignIn={onCancelSignIn}
                 onSignInBoard={onSignInBoard || (() => {})}
                 onAuthorizeBoard={onAuthorizeBoard}
               />

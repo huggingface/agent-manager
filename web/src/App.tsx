@@ -1,8 +1,9 @@
+import { BoardSignIns, type SignInNotices } from './lib/boardSignIn';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Sidebar from './components/Sidebar';
 import type { BoardCreateChoice, QuickStartAttachmentOptions } from './components/Sidebar';
 import BoardShell, { type PendingOpenDm } from './components/BoardShell';
-import type { PendingBoardAuthorize, PendingBoardSignIn } from './lib/boardLink';
+import type { PendingBoardAuthorize, BoardSignInRequest } from './lib/boardLink';
 import TerminalPane from './components/TerminalPane';
 import PaneFilePreview from './components/PaneFilePreview';
 import { retainFileViewer } from './lib/fileViewer';
@@ -553,8 +554,9 @@ export default function App() {
   const [boardUnread, setBoardUnread] = useState(0);
   const [pendingOpenDm, setPendingOpenDm] = useState<PendingOpenDm | null>(null);
   const dmSeqRef = useRef(0);
-  const [pendingBoardSignIn, setPendingBoardSignIn] = useState<PendingBoardSignIn | null>(null);
-  const signInSeqRef = useRef(0);
+  const [signInNotices, setSignInNotices] = useState<SignInNotices>(new Map());
+  const [signIns] = useState(() => new BoardSignIns(setSignInNotices));
+  useEffect(() => signIns.dispose, [signIns]);
   const [pendingBoardAuthorize, setPendingBoardAuthorize] = useState<PendingBoardAuthorize | null>(null);
   const authSeqRef = useRef(0);
   const boardsReqSeqRef = useRef(0);
@@ -601,13 +603,13 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setViewMode('board');
   }, [boardLinkBySession]);
-  const startBoardSignIn = useCallback((req: Omit<PendingBoardSignIn, 'seq'>) => {
-    setPendingBoardSignIn({ ...req, seq: ++signInSeqRef.current });
+  const startBoardSignIn = useCallback((req: BoardSignInRequest) => {
+    signIns.start(req);
     setActiveBoardId(req.boardId);
     setSettingsOpen(false);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setViewMode('board');
-  }, []);
+  }, [signIns]);
   const startBoardAuthorize = useCallback((boardId: string) => {
     setPendingBoardAuthorize({ boardId, seq: ++authSeqRef.current });
     setActiveBoardId(boardId);
@@ -1552,6 +1554,8 @@ export default function App() {
             boardLinks={boardLinks}
             sessions={tree.sessions}
             onBoardsChanged={refreshBoards}
+            signInNotices={signInNotices}
+            onCancelSignIn={signIns.cancel}
             onSignInBoard={startBoardSignIn}
             onAuthorizeBoard={startBoardAuthorize}
           />
@@ -1586,8 +1590,8 @@ export default function App() {
         onSignInBoard={startBoardSignIn}
         pendingOpenDm={pendingOpenDm}
         onPendingDmHandled={() => setPendingOpenDm(null)}
-        pendingSignIn={pendingBoardSignIn}
-        onPendingSignInHandled={() => setPendingBoardSignIn(null)}
+        signIns={signIns}
+        signInNotices={signInNotices}
         pendingAuthorize={pendingBoardAuthorize}
         onPendingAuthorizeHandled={() => setPendingBoardAuthorize(null)}
       />

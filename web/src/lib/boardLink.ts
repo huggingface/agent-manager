@@ -1,10 +1,9 @@
 import type { BoardInfo } from '../types';
 
-export interface PendingBoardSignIn {
+export interface BoardSignInRequest {
   boardId: string;
   cleanUrl: string;
   code: string;
-  seq: number;
 }
 
 export interface PendingBoardAuthorize {
@@ -28,7 +27,7 @@ export interface ParsedBoardInputError {
 const isLoopbackHost = (host: string) => host === '127.0.0.1' || host === 'localhost';
 
 /**
- * Parse a board URL or a Msgboard "Sign in on another device" link strictly in
+ * Parse a board URL or a Msgboard join or device sign-in link strictly in
  * the browser. Strips any `?invite=` code so it never touches AM's server,
  * saved board list, or operations log.
  */
