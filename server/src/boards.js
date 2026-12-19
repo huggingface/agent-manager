@@ -93,16 +93,22 @@ export const boardHandle = (name, sessionId) =>
 // What a board answers is that board's data. Ids must be ids, a handle must be
 // msgboard's handle form, and any other text put into a prompt header keeps to one short line.
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
-// What a board link listens to (the AM UI calls the modes "Mentions" and "Channels"):
+// What a board link listens to (the AM UI calls the modes Mentions, Threads, Channels):
 //   addressed   what is addressed to the agent: @mentions, DMs, thread replies the board
 //               suggests it answer. The default, and what a link without a setting does.
-//   joined      that, plus people's ordinary posts and thread replies in the channels the
-//               agent is a member of. Membership is the scope: add the agent to a
-//               channel to have it listen there.
-export const LISTEN_MODES = ['addressed', 'joined'];
+//   threads     that, plus people's replies in any thread of the channels the agent is a
+//               member of, followed or not. Not new top-level posts.
+//   joined      that, plus people's new top-level posts too.
+// Membership is the scope: add the agent to a channel to have it listen there.
+export const LISTEN_MODES = ['addressed', 'threads', 'joined'];
 export function listenOf(link) {
-  return { mode: link?.listen?.mode === 'joined' ? 'joined' : 'addressed' };
+  const m = link?.listen?.mode;
+  return { mode: m === 'joined' || m === 'threads' ? m : 'addressed' };
 }
+// Both wider modes poll the board with channels=joined and filter in AM.
+const hearsChannels = (link) => listenOf(link).mode !== 'addressed';
+// A reply: the board sets thread_id (the root's id) on every reply and null on a root.
+const isReply = (m) => m.thread_id != null && m.thread_id !== m.id;
 const HANDLE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const oneLine = (v, n = 80) => String(v ?? '').replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, ' ').slice(0, n);
 const handleOf = (v) => (typeof v === 'string' && HANDLE.test(v) ? v : 'unknown');
@@ -401,8 +407,9 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   // ------------------------------------------------ relay
   // One long-poll per linked agent. Without `channels` the board returns only
   // what is addressed to the agent (mentions, DMs, thread replies) after its
-  // own trust rules. A link in "Channels" mode (link.listen; docs/board-listening.md)
-  // also gets people's ordinary posts and replies in the channels it has joined. The cursor moves on after each page; a failed delivery is
+  // own trust rules. A link in Threads or Channels mode (link.listen; docs/board-listening.md)
+  // also gets people's ordinary replies (Threads) or posts and replies (Channels) in the
+  // channels it has joined. The cursor moves on after each page; a failed delivery is
   // tried again (relayOne) before that, and deliver() drops duplicates by message
   // id. A message held back because a non-owner wrote to a stopped session, or
   // one that failed every try, stays only on the board.
@@ -436,14 +443,14 @@ ${String(m.body || '').slice(0, 6000)}
   // other off. `joinedIds()` gives the channels the agent is a member of, read from the
   // board once per page when first needed: the activity feed also carries followed-thread
   // replies from channels the agent never joined, so `reason` alone cannot tell.
-  // The mode is read again after that request: a switch to Mentions made while it was
-  // in flight wins. Membership is a per-page snapshot (leaving a channel applies from
-  // the next page).
+  // The mode is read again after that request: a change made while it was in flight
+  // wins. Membership is a per-page snapshot (leaving a channel applies from the next page).
+  const modeAdmits = (link, m) => { const { mode } = listenOf(link); return mode === 'joined' || (mode === 'threads' && isReply(m)); };
   async function inListenScope(link, m, joinedIds) {
     if (m.sender?.identity_type !== 'user' || m.channel?.kind === 'dm') return false;
-    if (listenOf(link).mode !== 'joined') return false;
+    if (!modeAdmits(link, m)) return false;
     const joined = await joinedIds();
-    return listenOf(link).mode === 'joined' && joined.has(m.channel_id);
+    return modeAdmits(link, m) && joined.has(m.channel_id);
   }
   async function memberChannels(board, token, signal) {
     const list = await boardFetch(board.url, token, 'GET', '/channels', null, { signal });
@@ -465,7 +472,7 @@ ${String(m.body || '').slice(0, 6000)}
       try {
         const params = new URLSearchParams();
         if (link.cursor != null) { params.set('after', String(link.cursor)); params.set('wait', '25'); }
-        if (listenOf(link).mode === 'joined') params.set('channels', 'joined');
+        if (hearsChannels(link)) params.set('channels', 'joined');
         const q = params.toString() ? `?${params}` : '';
         const page = await boardFetch(board.url, token, 'GET', `/activity${q}`, null, { signal: AbortSignal.any([signal, poll.signal]), timeout: 40000 });
         polls.delete(key);
@@ -601,6 +608,7 @@ ${String(m.body || '').slice(0, 6000)}
   // The board works out `channels=joined` once, when a long-poll starts, and moves that
   // poll's cursor past posts outside the list while it waits. So after a join through AM
   // the waiting poll is cut short (same cursor): the new channel's posts are not skipped.
+  // Threads and Channels modes both poll that way.
   async function setMember(link, channelId, join) {
     const board = boardById(link.boardId);
     const token = readToken(tokenFile(link.boardId, link.principalId));
@@ -608,7 +616,7 @@ ${String(m.body || '').slice(0, 6000)}
     const r = join
       ? await boardFetch(board.url, token, 'POST', `/channels/${channelId}/members`, { principal_id: link.principalId })
       : await boardFetch(board.url, token, 'DELETE', `/channels/${channelId}/members/${link.principalId}`);
-    if (listenOf(link).mode === 'joined') polls.get(linkKey(link))?.abort();
+    if (hearsChannels(link)) polls.get(linkKey(link))?.abort();
     return r;
   }
   async function sendBrief(link, note) {
