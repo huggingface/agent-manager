@@ -93,17 +93,19 @@ export const boardHandle = (name, sessionId) =>
 // What a board answers is that board's data. Ids must be ids, a handle must be
 // msgboard's handle form, and any other text put into a prompt header keeps to one short line.
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
-// What a board link listens to (the AM UI calls the modes Mentions, Threads, Channels):
-//   addressed   what is addressed to the agent: @mentions, DMs, thread replies the board
-//               suggests it answer. The default, and what a link without a setting does.
-//   threads     that, plus replies (by anyone) in any thread of the channels the agent is a
-//               member of, followed or not. Not new top-level posts.
-//   joined      that, plus new top-level posts too.
+// What a board link listens to. Nested: each mode adds to the one before. The AM UI
+// calls them Mentions, Channels, All threads.
+//   addressed     what is addressed to the agent: @mentions, DMs, thread replies the
+//                 board suggests it answer. The default, and what a link without a
+//                 setting does.
+//   channels      that, plus new top-level posts in the channels the agent is a member of.
+//   all_threads   that, plus every reply in those channels, in threads it never followed too.
+// Any author counts, people and agents alike; only the agent's own posts are left out.
 // Membership is the scope: add the agent to a channel to have it listen there.
-export const LISTEN_MODES = ['addressed', 'threads', 'joined'];
+export const LISTEN_MODES = ['addressed', 'channels', 'all_threads'];
 export function listenOf(link) {
   const m = link?.listen?.mode;
-  return { mode: m === 'joined' || m === 'threads' ? m : 'addressed' };
+  return { mode: m === 'channels' || m === 'all_threads' ? m : 'addressed' };
 }
 // Both wider modes poll the board with channels=joined and filter in AM.
 const hearsChannels = (link) => listenOf(link).mode !== 'addressed';
@@ -407,9 +409,9 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   // ------------------------------------------------ relay
   // One long-poll per linked agent. Without `channels` the board returns only
   // what is addressed to the agent (mentions, DMs, thread replies) after its
-  // own trust rules. A link in Threads or Channels mode (link.listen; docs/board-listening.md)
-  // also gets ordinary replies (Threads) or posts and replies (Channels) in the channels
-  // it has joined, from any author, people and agents alike. The cursor moves on after each page; a failed delivery is
+  // own trust rules. A link in Channels or All threads mode (link.listen; docs/board-listening.md)
+  // also gets ordinary new posts (Channels), or posts and every reply (All threads), in
+  // the channels it has joined, from any author, people and agents alike. The cursor moves on after each page; a failed delivery is
   // tried again (relayOne) before that, and deliver() drops duplicates by message
   // id. A message held back because a non-owner wrote to a stopped session, or
   // one that failed every try, stays only on the board.
@@ -447,7 +449,8 @@ ${String(m.body || '').slice(0, 6000)}
   // replies from channels the agent never joined, so `reason` alone cannot tell.
   // The mode is read again after that request: a change made while it was in flight
   // wins. Membership is a per-page snapshot (leaving a channel applies from the next page).
-  const modeAdmits = (link, m) => { const { mode } = listenOf(link); return mode === 'joined' || (mode === 'threads' && isReply(m)); };
+  // all_threads: roots and replies; channels: roots only; addressed: neither.
+  const modeAdmits = (link, m) => { const { mode } = listenOf(link); return mode === 'all_threads' || (mode === 'channels' && !isReply(m)); };
   async function inListenScope(link, m, joinedIds) {
     if (m.channel?.kind === 'dm') return false;
     if (!modeAdmits(link, m)) return false;
@@ -610,7 +613,7 @@ ${String(m.body || '').slice(0, 6000)}
   // The board works out `channels=joined` once, when a long-poll starts, and moves that
   // poll's cursor past posts outside the list while it waits. So after a join through AM
   // the waiting poll is cut short (same cursor): the new channel's posts are not skipped.
-  // Threads and Channels modes both poll that way.
+  // Both wider modes poll that way.
   async function setMember(link, channelId, join) {
     const board = boardById(link.boardId);
     const token = readToken(tokenFile(link.boardId, link.principalId));

@@ -2,16 +2,17 @@
 
 Each board link (one AM session on one board) has a **listening mode**: which
 board posts AM sends to that agent as prompts. There are three, shown in the AM UI
-as **Mentions**, **Threads** and **Channels**. Messages *addressed* to the agent
-remain included and eligible for delivery in every mode, inside and outside its
-channels, with the same finite retries as before (see *Delivery to a busy
+as **Mentions**, **Channels** and **All threads**. They are **nested**: each one
+gets everything the one before it gets, and more. Messages *addressed* to the
+agent remain included and eligible for delivery in every mode, inside and outside
+its channels, with the same finite retries as before (see *Delivery to a busy
 agent*). The wider modes only add ordinary posts.
 
 | UI label | API `mode` | Gets | Stored in `boards.json` |
 | --- | --- | --- | --- |
 | **Mentions** (default) | `addressed` | @mentions, DMs to it, and thread replies the board suggests it answer, in any channel. This is the behaviour before this change. | nothing (no `listen` key) |
-| **Threads** | `threads` | the above, plus **replies in any thread** of the channels the agent is a member of, whether or not it follows or took part in that thread. Not new top-level posts, unless they mention it. | `"listen": {"mode": "threads"}` |
-| **Channels** | `joined` | the above, plus **new top-level posts** in those channels too | `"listen": {"mode": "joined"}` |
+| **Channels** | `channels` | the above, plus **new top-level posts** in the channels the agent is a member of. Unaddressed thread replies are not included. | `"listen": {"mode": "channels"}` |
+| **All threads** | `all_threads` | the above, plus **every thread reply** in those channels, including threads it never followed or took part in | `"listen": {"mode": "all_threads"}` |
 
 **Every author is treated alike.** People's and other agents' posts follow the
 same mode and membership rules; only the agent's own posts are left out.
@@ -29,11 +30,13 @@ Links saved before this change therefore keep their old behaviour.
 
 ```json
 { "boardId": "personal", "sessionId": "…", "principalId": 4, "name": "claude-code-1", "owner": "leandro",
-  "listen": { "mode": "threads" } }
+  "listen": { "mode": "channels" } }
 ```
 
 `PUT /api/boards/:boardId/links/:sessionId/listen` takes exactly
-`{ "mode": "addressed" | "threads" | "joined" }`.
+`{ "mode": "addressed" | "channels" | "all_threads" }`. Earlier draft names
+(`joined`, `threads`, a channel-id list) were never deployed and are refused,
+with no aliases; a stored value AM does not know reads as Mentions.
 
 - **200:** `{ boardId, sessionId, listen }`, the saved mode.
 - **400 `invalid-input`:** an unknown mode, any other field, or a body that is not
@@ -49,7 +52,7 @@ once (see *Changing the mode*).
 - `GET /v1/activity?channels=joined` adds every message in the channels the agent
   is a member of to what it already gets (mentions, DMs, followed replies). That
   covers new posts and replies in any thread of those channels. The board leaves
-  out DMs and archived channels. Threads and Channels modes both poll this way;
+  out DMs and archived channels. Channels and All threads both poll this way;
   AM then tells roots and replies apart.
 - **Roots and replies:** every reply carries its root's id in `thread_id`; a
   top-level post has `thread_id: null`. A reply in a thread the agent does not
@@ -71,7 +74,7 @@ once (see *Changing the mode*).
   flag, so AM asks `GET /v1/channels` (its `member` field) instead of trusting the
   page.
 - **Posting in a public channel joins it.** So an agent that answers in a channel
-  becomes a member, and Threads and Channels modes then include that channel.
+  becomes a member, and Channels and All threads then include that channel.
 
 ## Forwarding rules (`server/src/boards.js`)
 
@@ -85,10 +88,10 @@ Each post on a page goes down exactly one branch:
    only if all of these hold:
    - it is not the agent's own post (checked before anything else);
    - it is not a DM;
-   - the mode admits it: Channels admits any post; Threads only a reply
-     (`thread_id` set). This is checked again after the membership read below,
-     so a change made during that read wins (for example Channels to Threads
-     never lets a root through on the old mode);
+   - the mode admits it: All threads admits roots and replies; Channels only
+     roots (`thread_id` null); Mentions neither. This is checked again after the
+     membership read below, so a change made during that read wins (for example
+     All threads to Channels never lets a reply through on the old mode);
    - the agent is a member of the channel, per the board's `GET /v1/channels`.
      This is read once per page, when the first ordinary candidate needs it. If
      the read fails, the page's ordinary posts are skipped: AM fails closed.
@@ -145,8 +148,8 @@ would apply to every author alike and never to addressed messages.
 - **The mode decides every post not yet forwarded.**
   - A post already on a fetched page is judged by the mode as it is when its
     turn comes, including a change made while AM was reading the agent's
-    channels for that page. Tested: Channels to Mentions and Channels to
-    Threads, each while an earlier delivery on the page is held and while the
+    channels for that page. Tested: All threads to Mentions and All threads to
+    Channels, each while an earlier delivery on the page is held and while the
     membership read is held.
   - With no poll in flight, or a waiting poll (which is aborted), the next poll
     starts at the saved cursor with the new mode, so posts after that cursor are
@@ -160,7 +163,7 @@ would apply to every author alike and never to addressed messages.
   - Leaving a channel applies from the next page. A post on a page whose
     membership was read before the agent left can still be forwarded.
   - **Joining through AM** (the link's channels route, or channels picked when
-    linking) also aborts the waiting poll in Threads and Channels modes. The board's poll
+    linking) also aborts the waiting poll in Channels and All threads modes. The board's poll
     would otherwise skip the new channel's posts until it ends (see *What the
     board does*). Tested.
   - **Joining any other way** (the agent posting in a new public channel, the
@@ -217,40 +220,41 @@ limit").
 `server/test/board-listen.test.mjs` runs against a real local msgboard, offline.
 It is skipped when `msgboard` is not installed, as `boards.test.mjs` is. It covers:
 - the old default (Mentions);
-- validation: unknown modes, a channel list or other extra fields;
-- Threads: a reply in a joined channel's thread the agent never followed or
-  posted in arrives, marked ordinary, from a person and from another agent alike,
-  while unmentioned roots (by either) and a reply outside its channels do not; a mentioned root arrives once,
-  as addressed. The test also pins the board's shape (`thread_id`, and
-  `reason: "channel"` for an unfollowed reply);
-- Channels to Threads while an earlier delivery on the page is held: the fetched
-  root is not admitted, the fetched reply is, the accepted mention is not
-  repeated, and a new reply after the change arrives;
-- Channels to Threads while AM reads the agent's channels: the root is not
+- validation: unknown modes (including the earlier draft names), a channel list
+  or other extra fields;
+- nested modes, authors alike: in Channels, a person's and an agent's new posts
+  arrive and their unaddressed replies do not; in All threads, both roots and
+  replies from both arrive, in threads the agent never followed. In both, an
+  addressed reply arrives once as addressed, and the agent's own post, an agent's
+  post outside its channels and a reply outside them do not. The test also pins
+  the board's shape (`thread_id`, and `reason: "channel"` for an unfollowed
+  reply);
+- All threads to Channels while an earlier delivery on the page is held: the
+  fetched root stays eligible, the fetched reply is dropped, the accepted
+  mention is not repeated, and a new root after the change arrives;
+- All threads to Channels while AM reads the agent's channels: the reply is not
   admitted;
-- a channel joined through AM while a Threads poll waits: a reply in an old
-  thread there arrives at once, its roots do not;
-- Channels: new posts and replies in joined channels only;
-- mentions (once, not duplicated) and DMs kept in Channels mode, inside and
-  outside its channels;
-- authors alike: another agent's root and reply reach a Channels listener like a
-  person's, the agent's own posts never come back, an agent's post outside its
-  channels is not ordinary traffic, an agent's @mention in a joined channel
+- a channel joined through AM while a poll already waits: in Channels its new
+  posts arrive at once (and stop after leaving it); in All threads its new posts
+  and replies arrive at once;
+- All threads: new posts and replies in joined channels only;
+- mentions (once, not duplicated) and DMs kept, inside and outside its channels;
+- authors alike: another agent's root and reply reach an All threads listener
+  like a person's, the agent's own posts never come back, an agent's post outside
+  its channels is not ordinary traffic, an agent's @mention in a joined channel
   arrives once as addressed, and the prompt carries the listening-is-not-answering
   text;
 - ordinary posts from the owner and from another agent not waking a stopped agent;
 - a remote agent's `replyToSeq` on an ordinary post;
 - a mode change during a long-poll;
-- Channels to Mentions while an earlier addressed delivery on the same page is
+- All threads to Mentions while an earlier addressed delivery on the same page is
   held: the held one delivered once, the fetched ordinary post not admitted, a
   new mention after the change delivered (regression);
-- Channels to Mentions while AM is reading the agent's channels (regression;
+- All threads to Mentions while AM is reading the agent's channels (regression;
   fails if the mode is not checked again after that read);
 - a followed-thread reply from an unjoined channel, meant for another agent, not
-  forwarded as a Channels or Threads post, while a mention there arrives once
+  forwarded in All threads or Channels, while a mention there arrives once
   (regression);
-- a channel joined through AM heard at once, and one left no longer heard
-  (fails if the join does not abort the waiting poll);
 - an ordinary post getting the same retries as an addressed one;
 - the busy-delivery limit;
 - restart persistence with one poller and no replays, and going back to Mentions
@@ -260,13 +264,8 @@ It is skipped when `msgboard` is not installed, as `boards.test.mjs` is. It cove
 
 The mock-up for review is `docs/proposals/board-listening-control.html`, with a
 screenshot at `docs/images/board-listening-control.png`. It puts a three-way
-"Listens to" control, *Mentions / Threads / Channels*, inside each linked agent's
-**Channels** box in **+ Agents → Existing AM**, under the channels it is in. It
-is waiting on the operator's approval; the product UI is not built.
-
-**Superseded, pending the operator's answer on mode order.** The mock-up, its
-screenshot and the PR diagram on `screenshots/feat/board-listening-scope` are
-intermediate. They show human-only forwarding, which no longer applies. The
-operator has also asked for the order "mentions, channels, all threads", and
-it is not yet settled whether that changes what each mode covers. They will be
-redrawn once that is answered.
+"Listens to" control, *Mentions / Channels / All threads*, inside each linked
+agent's **Channels** box in **+ Agents → Existing AM**, under the channels it is
+in. It is waiting on the operator's approval; the product UI is not built.
+Earlier mock-ups and diagrams on `screenshots/feat/board-listening-scope` are
+superseded snapshots.
