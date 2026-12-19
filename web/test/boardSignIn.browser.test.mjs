@@ -13,18 +13,19 @@ const link = n => board + '/?invite=' + marker + n;
 
 // Match the dashboard bridge. Boot and ping announce capabilities. Only am:host
 // enables visibility, resetting deduplication on each new host handshake.
-function dashboard(legacy, visit) {
+function dashboard(legacy, visit, load) {
   return `<h1>Team board</h1><input aria-label="Username"><script>
     const host = new URLSearchParams(location.search).get('embed');
     const send = data => parent.postMessage(data, host);
     window.visit = ${visit};
     window.attempts = [];
-    window.pings = 0;
+    window.loadNumber = ${load};
+    window.pings = [];
     window.reports = [];
     window.ready = ${legacy};
     let hosted = false, visible = false, last;
-    function hello() {
-      if (ready) send({ type: 'msgboard:hello', version: 1${legacy ? '' : ', signIn: 1'} });
+    function hello(nonce) {
+      send({ type: 'msgboard:hello', version: 1${legacy ? '' : ', signIn: 1, nonce'} });
     }
     function show(value) {
       visible = value;
@@ -39,11 +40,15 @@ function dashboard(legacy, visit) {
     }
     onmessage = e => {
       if (e.origin !== host || e.source !== parent) return;
-      if (e.data.type === 'msgboard:ping') { pings++; hello(); }
+      if (e.data.type === 'msgboard:ping') {
+        pings.push(e.data.nonce);
+        if (ready && (${legacy} || document.readyState === 'complete')) hello(e.data.nonce);
+      }
       if (e.data.type === 'am:host') { hosted = true; last = undefined; show(visible); }
       if (e.data.type === 'am:sign-in') attempts.push(e.data);
     };
-    hello();
+    // Simulate a cold v1 board that reloads before it ever announces itself.
+    if (ready || loadNumber > 1) hello();
   </script>`;
 }
 
@@ -57,7 +62,7 @@ try {
       sockets.push(ws.url());
       ws.on('framesent', f => sockets.push(String(f.payload)));
     });
-    let release;
+    let release, loads = 0;
     const loading = new Promise(resolve => { release = resolve; });
     await page.route(board + '/**', async route => {
       const url = new URL(route.request().url());
@@ -67,8 +72,10 @@ try {
       }
       const code = url.searchParams.get('invite');
       if (code) navigations.push(code);
-      const hold = url.pathname === '/starting' ? '<img src="/pending.png">' : '';
-      return route.fulfill({ contentType: 'text/html', body: dashboard(legacy, navigations.length) + hold });
+      loads++;
+      const slow = url.pathname === '/starting' || (!legacy && loads === 2);
+      const hold = slow ? '<img src="/pending.png">' : '';
+      return route.fulfill({ contentType: 'text/html', body: dashboard(legacy, navigations.length, loads) + hold });
     });
     await page.addInitScript(() => localStorage.setItem('am-active-ref', 'overview'));
     const settings = async () => {
@@ -129,11 +136,23 @@ try {
       await banner.waitFor({ state: 'hidden' });
     };
     if (!legacy) {
-      // Hold the valid hello until after a real load and ping.
-      await frame.waitForFunction(() => window.pings > 0);
-      await spoof({ type: 'msgboard:hello', version: 1, signIn: 1 });
+      await frame.waitForFunction(() => window.pings?.length);
+      const oldNonce = await frame.evaluate(() => pings.at(-1));
+      assert.ok(oldNonce);
+      await frame.evaluate(() => location.reload());
+      // The replacement sends a boot hello before load. Receiving am:host
+      // proves AM saw it, but the sign-in must still be pending.
+      await frame.waitForFunction(() => window.loadNumber === 2 && reports.length > 0);
       assert.equal(await frame.evaluate(() => attempts.length), 0);
-      await frame.evaluate(() => { window.ready = true; hello(); });
+      release();
+      await frame.waitForFunction(() => pings.length > 0);
+      const nonce = await frame.evaluate(() => pings.at(-1));
+      assert.ok(nonce && nonce !== oldNonce);
+      await spoof({ type: 'msgboard:hello', version: 1, signIn: 1, nonce });
+      await frame.evaluate(stale => { reports.length = 0; hello(stale); }, oldNonce);
+      await frame.waitForFunction(() => reports.length > 0);
+      assert.equal(await frame.evaluate(() => attempts.length), 0);
+      await frame.evaluate(() => { window.ready = true; hello(pings.at(-1)); });
     }
     await delivered(1);
     await login();
@@ -174,18 +193,24 @@ try {
     const card = page.locator('.boards-settings .board-signin');
     await card.getByText('Join or sign in with link').click();
     await card.getByRole('textbox').fill(link(3));
+    let changed = false;
     if (legacy) {
-      // A new document has replaced a loaded one but hasn't fired load yet.
-      // Neither its boot hello nor its answer to an early ping may release a link.
+      // Legacy frames cannot echo a nonce. Where Location changes, the
+      // best-effort guard can additionally defer navigation until load.
+      await page.evaluate(() => { window.previousLocation = document.querySelector('iframe[title="Team"]').contentWindow.location; });
       await frame.evaluate(() => location.replace('/starting?embed=' + encodeURIComponent(host)));
       await frame.waitForFunction(() => location.pathname === '/starting' && window.reports?.length > 0);
+      changed = await page.evaluate(() =>
+        window.previousLocation !== document.querySelector('iframe[title="Team"]').contentWindow.location);
     }
     await card.getByRole('button', { name: 'Continue' }).click();
     if (legacy) {
-      await frame.waitForFunction(() => window.pings > 0);
-      await frame.evaluate(() => show(true));
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(navigations.length, 2);
+      await frame.waitForFunction(() => window.pings?.length);
+      if (changed) {
+        await frame.evaluate(() => show(true));
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(navigations.length, 2);
+      }
       assert.ok(await banner.isVisible());
       release();
     }
@@ -206,6 +231,9 @@ try {
     assert.ok((await draft.inputValue()) === '');
     await draft.press('Escape');
 
+    if (!legacy) {
+      assert.ok(await frame.evaluate(() => pings.every(Boolean) && new Set(pings).size === pings.length && pings.length >= 4));
+    }
     assert.equal(navigations.length, legacy ? 4 : 0);
     assert.ok(!requests.some(r => r.body.includes(marker)
       || (r.url.includes(marker) && (!legacy || !r.url.startsWith(board + '/embed?')))));

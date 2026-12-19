@@ -21,20 +21,36 @@ const board = { id: 'team', url: 'https://team.example' };
 const request = { boardId: board.id, cleanUrl: board.url, code: 'fixture' };
 let notice, navigations = 0;
 const flow = new BoardSignIns(map => { notice = map.get(board.id); });
-const sent = [];
+const sent = [], pings = [];
 const countNavigation = () => { navigations++; };
 const frame = {
-  postMessage: (message, origin) => sent.push({ message, origin }),
+  postMessage(message, origin) {
+    if (message.type === 'msgboard:ping') pings.push(message.nonce);
+    else sent.push({ message, origin });
+  },
   location: { replace: countNavigation },
 };
 const hello = { type: 'msgboard:hello', version: 1, signIn: 1 };
-const receive = d => flow.receive(board, frame, d);
+const ping = () => flow.ping(board.id, frame, board.url);
+const start = () => { flow.start(request); ping(); };
+const receive = d => flow.receive(board, frame, d.signIn === undefined ? d : { nonce: pings.at(-1), ...d });
 const status = (attempt, status, extra = {}) => receive({ type: 'msgboard:sign-in', v: 1, attempt, status, ...extra });
 
 // A cold board has the full lifetime to answer. Only dispatch starts the 12 s clock.
 flow.start(request);
-flow.receive({ ...board, url: 'https://other.example' }, frame, hello);
-flow.receive({ ...board, personal: true }, frame, hello);
+receive(hello);
+ping();
+const firstPing = pings.at(-1);
+assert.ok(firstPing);
+flow.loaded(board.id);
+receive({ ...hello, nonce: firstPing });
+ping();
+assert.notEqual(pings.at(-1), firstPing);
+receive({ ...hello, nonce: firstPing });
+receive({ ...hello, nonce: undefined });
+const echoed = { ...hello, nonce: pings.at(-1) };
+flow.receive({ ...board, url: 'https://other.example' }, frame, echoed);
+flow.receive({ ...board, personal: true }, frame, echoed);
 receive({ ...hello, version: 2 });
 receive({ ...hello, type: 'other' });
 advance(30_000);
@@ -60,19 +76,23 @@ status(first, 'signed_in');
 assert.equal(notice, undefined);
 assert.equal(timers.size, 0);
 
-flow.start(request);
+start();
 flow.cancel(board.id);
 receive(hello);
-flow.start(request);
+start();
 advance(900_000);
 receive(hello);
 assert.equal(sent.length, 1);
 assert.equal(notice, 'ended');
 
-flow.start(request);
+start();
 receive(hello);
 const old = sent.at(-1).message.attempt;
-flow.start(request);
+const previousPing = pings.at(-1);
+start();
+assert.notEqual(pings.at(-1), previousPing);
+receive({ ...hello, nonce: previousPing });
+assert.equal(sent.length, 2);
 receive(hello);
 const current = sent.at(-1).message.attempt;
 assert.notEqual(old, current);
@@ -85,7 +105,7 @@ advance(1);
 status(current, 'signed_in');
 assert.equal(notice, 'ended');
 
-flow.start(request);
+start();
 receive(hello);
 status(sent.at(-1).message.attempt, 'join_required');
 flow.loaded(board.id);
@@ -96,7 +116,7 @@ assert.equal(sent.length, 4);
 // The outgoing document, login page and subsequent reloads cannot confirm a legacy join.
 const legacy = { type: 'msgboard:hello', version: 1 };
 const visible = { type: 'am:switch-visible', visible: true };
-flow.start(request);
+start();
 advance(20_000);
 receive(legacy);
 receive(legacy);
@@ -114,7 +134,7 @@ receive(visible);
 assert.equal(notice, undefined);
 assert.equal(navigations, 1);
 
-flow.start(request);
+start();
 receive(legacy);
 flow.loaded(board.id);
 receive(legacy);
@@ -123,26 +143,26 @@ receive(legacy);
 receive(visible);
 assert.equal(notice, 'legacy');
 assert.equal(navigations, 2);
-flow.start(request);
+start();
 frame.location.replace = () => { throw new Error('navigation denied'); };
 receive(legacy);
 assert.equal(notice, 'failed');
 frame.location.replace = countNavigation;
 
 // Future versions include v1. Malformed capabilities must never leak into a URL.
-flow.start(request);
+start();
 receive({ ...hello, signIn: 2 });
 assert.equal(sent.length, 5);
 assert.equal(sent.at(-1).message.v, 1);
 for (const signIn of [null, '1', true, 0, -1, 1.5, Infinity]) {
-  flow.start(request);
+  start();
   receive({ ...hello, signIn });
   assert.equal(navigations, 2);
   assert.equal(sent.length, 5);
   assert.equal(notice, 'unsupported');
 }
 for (const code of ['expired', 'unexpected']) {
-  flow.start(request);
+  start();
   receive(hello);
   const last = sent.at(-1).message.attempt;
   status(last, 'error', { error: { code } });

@@ -113,8 +113,8 @@ export default function BoardShell({
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const helloIdsRef = useRef<Set<string>>(new Set());
-  // A frame keeps its WindowProxy across navigations. Its Location object
-  // identifies the document whose load we saw, without reading a cross-origin URL.
+  // Legacy only. Some browsers change Location on navigation, but isolated
+  // cross-site frames can retain it. Protocol sign-in uses the ping nonce.
   const loadedDocuments = useRef(new Map<string, Location>());
   const prevBoardIdsRef = useRef<Set<string>>(new Set());
 
@@ -289,9 +289,10 @@ export default function BoardShell({
     for (const b of boards) {
       if (signInNotices.get(b.id) !== 'waiting' || !loadedDocuments.current.has(b.id)) continue;
       const origin = boardOrigin(b);
-      if (origin) iframeRefs.current.get(b.id)?.contentWindow?.postMessage({ type: 'msgboard:ping' }, origin);
+      const win = iframeRefs.current.get(b.id)?.contentWindow;
+      if (origin && win) signIns.ping(b.id, win, origin);
     }
-  }, [signInNotices, boards]);
+  }, [signInNotices, boards, signIns]);
 
   // Clear preview and agent modal whenever leaving board view or switching boards.
   useEffect(() => {
@@ -406,7 +407,8 @@ export default function BoardShell({
         }
       }
       if (!senderBoard) return;
-      if (loadedDocuments.current.get(senderBoard.id) === (e.source as Window).location
+      const legacySignal = (d.type === 'msgboard:hello' && d.signIn === undefined) || d.type === 'am:switch-visible';
+      if ((!legacySignal || loadedDocuments.current.get(senderBoard.id) === (e.source as Window).location)
         && signIns.receive(senderBoard, e.source as Window, d) === 'navigating') {
         // Retire the outgoing document. Only re-handshake after the invite load.
         helloIdsRef.current.delete(senderBoard.id);
@@ -743,7 +745,7 @@ export default function BoardShell({
                 helloIdsRef.current.delete(b.id);
                 setFrameSwitchVisible(b.id, false);
                 const origin = boardOrigin(b);
-                if (origin) win.postMessage({ type: 'msgboard:ping' }, origin);
+                if (origin) signIns.ping(b.id, win, origin);
               }}
             />
           );

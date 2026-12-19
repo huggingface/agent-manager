@@ -13,6 +13,7 @@ type Attempt = {
   id: string;
   url: string;
   code?: string;
+  nonce?: string;
   phase: 'ready' | 'sent' | 'navigating' | 'loaded' | 'legacy';
   loads: number;
   timeout?: number;
@@ -64,9 +65,22 @@ export class BoardSignIns {
     this.show(boardId, 'waiting');
   }
 
+  // Challenge only the current attempt. A reload or retry supersedes earlier
+  // pings, and a spontaneous boot hello has no challenge to answer.
+  ping(boardId: string, frame: Window, origin: string) {
+    const a = this.attempts.get(boardId);
+    const nonce = randomUUID();
+    if (a?.phase === 'ready') a.nonce = nonce;
+    frame.postMessage({ type: 'msgboard:ping', nonce }, origin);
+  }
+
   loaded(boardId: string) {
     const a = this.attempts.get(boardId);
-    if (!a || a.phase === 'ready') return;
+    if (!a) return;
+    if (a.phase === 'ready') {
+      delete a.nonce;
+      return;
+    }
     // A new document can't complete an in-memory attempt. For legacy navigation
     // only the first load after replace can report a signed-in interface.
     if (a.phase === 'sent') this.finish(boardId, 'interrupted');
@@ -80,7 +94,9 @@ export class BoardSignIns {
     if (!a || board.personal || normalizedBoardUrl(board) !== a.url) return;
     if (data.type === 'msgboard:hello' && data.version === 1) {
       if (a.phase === 'loaded') a.phase = 'legacy';
-      if (a.phase !== 'ready') return;
+      if (a.phase !== 'ready' || !a.nonce) return;
+      if (data.signIn !== undefined && data.nonce !== a.nonce) return;
+      delete a.nonce;
       const code = a.code;
       delete a.code;
       try {

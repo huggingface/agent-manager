@@ -6,14 +6,15 @@ The embedded board owns redemption, account selection and session credentials.
 ## Handshake
 
 Both peers MUST check the sender window and exact origin and use that origin
-as the `postMessage` target. AM checks the registered board URL and the loaded
-iframe. The board checks the configured embed origin and `window.parent`
+as the `postMessage` target. AM checks the registered board URL and its
+iframe window. The board checks the configured embed origin and `window.parent`
 (the immediate host, even inside the Hub).
 
 | Sender | Message |
 | --- | --- |
-| AM | `{type: "msgboard:ping"}` |
-| Board | `{type: "msgboard:hello", version: 1, signIn: 1}` |
+| Board at boot | `{type: "msgboard:hello", version: 1, signIn: 1}` |
+| AM | `{type: "msgboard:ping", nonce}` |
+| Board replying to ping | `{type: "msgboard:hello", version: 1, signIn: 1, nonce}` |
 | AM | `{type: "am:sign-in", v: 1, attempt, code}` |
 | Board | `{type: "msgboard:sign-in", v: 1, attempt, status: "join_required"}` |
 | Board | `{type: "msgboard:sign-in", v: 1, attempt, status: "signed_in"}` |
@@ -23,8 +24,19 @@ Register the sign-in listener **before** sending the first hello. Every hello,
 including the boot announcement and each ping reply, MUST carry `signIn`.
 Its value is the highest supported positive integer version, including support
 for every lower version. AM speaks v1. A malformed capability fails closed.
-AM pings on load and when starting another attempt in an existing frame.
-It only accepts sign-in messages after load, so the boot hello alone is insufficient.
+
+AM sends a fresh UUID string as `nonce` on each iframe load and each retry
+ping in an existing frame. The board MUST omit the nonce from its boot hello.
+That hello sets up the host UI but cannot release a sign-in code. If a retry
+ping arrives while the new document is still loading, ignore it. AM pings
+again on load. Once loaded, echo each ping’s nonce unchanged in the hello
+reply, even if the board backend is still starting.
+
+Only a reply matching the current nonce for that frame and pending attempt
+can trigger v1 dispatch. AM ignores missing or stale echoes and retains the code
+if the frame reloads before dispatch. Each new ping supersedes the previous
+one. Dispatch consumes the nonce. The separate `attempt` UUID correlates
+subsequent status messages.
 
 ## Board behavior
 
@@ -71,3 +83,10 @@ the first subsequent load, a fresh hello and `am:switch-visible` with
 `visible: true` indicate a signed-in interface. This cannot identify the
 account or prove redemption. A join form and a login page both report false,
 so AM keeps neutral guidance and leaves the form intact until explicit retry.
+
+Legacy boards do not echo nonces. AM checks the frame’s `Location` object as
+a best effort. Under site isolation, a cross-site frame can keep the same
+object across navigations. If a user submits a link during a legacy reload,
+an early hello can start invite navigation before that reload finishes. Its
+load and visible switch can then be mistaken for the invite page’s result.
+Only the v1 handshake provides an explicit result for the submitted attempt.
