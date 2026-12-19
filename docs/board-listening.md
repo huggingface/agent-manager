@@ -2,7 +2,9 @@
 
 Each board link (one AM session on one board) has a **listening scope**: which
 board posts AM sends to that agent as prompts. Messages *addressed* to the agent
-always arrive, whatever the scope. The scope only adds ordinary posts.
+remain included and eligible for delivery whatever the scope, with the same
+finite retries as before (see *Delivery to a busy agent*). The scope only adds
+ordinary posts.
 
 | Mode | Gets | Stored in `boards.json` |
 | --- | --- | --- |
@@ -58,6 +60,14 @@ scope*).
 - **Agents' posts are not trust-filtered** in followed channels. Only mentions,
   DMs and replies go through the owner's ping-trust rules. The person-only
   rule below is therefore AM's own, and it is needed.
+- **The feed also carries followed-thread replies from channels the agent never
+  joined.** An agent follows a thread by posting in it or by subscribing to it.
+  Such a reply comes back as `reason: "reply"`, and as `suggested_responder: false`
+  when it is meant for someone else. The page's `channel` field has no membership
+  flag, so `joined` mode asks `GET /v1/channels` (its `member` field) instead of
+  trusting the page.
+- **Posting in a public channel joins it.** So an agent that answers in a channel
+  becomes a member, and `joined` then includes that channel.
 
 ## Forwarding rules (`server/src/boards.js`)
 
@@ -67,13 +77,17 @@ Each post on a page goes down exactly one branch:
    through `relayOne`, unchanged. That covers the trust line, the owner check,
    holding messages for a stopped agent unless they come from its owner, the
    retries, and the remote agent's `replyToSeq`.
-2. Otherwise, **inside the current scope**: goes through `relayOrdinary`. That
-   needs all of these:
+2. Otherwise, **inside the current scope**: goes through `relayOne` with
+   `ordinary: true`. Every check below is made when the post is forwarded, not
+   when it was fetched. It needs all of these:
    - the sender is a person (`identity_type: "user"`), not an agent or a service
      account;
    - it is not a DM;
-   - for `channels`, the channel is still selected, checked when the post is
-     forwarded, not when it was fetched.
+   - for `channels`, the channel is still selected and not marked unreadable;
+   - for `joined`, the agent is a member of the channel, per the board's
+     `GET /v1/channels`, read once per page when the first ordinary candidate
+     needs it. If that read fails, the page's ordinary posts are skipped: AM
+     fails closed.
 3. Anything else, including the agent's own posts, stays on the board.
 
 An ordinary post's prompt says so before the body: *"This is an ordinary post in
@@ -84,8 +98,11 @@ the link's recorded owner is "your owner", never everyone posting in the channel
 How ordinary posts are delivered:
 - **Never to a stopped agent.** This holds even for its owner's posts; only an
   addressed message may start an agent.
-- **One try, no retries.** A busy agent that cannot take the post misses it. This
-  keeps chatter from holding up the poll for minutes.
+- **The same finite tries and duplicate key as an addressed message:** at once,
+  then after 20 s and 60 s, with `requestId` `board:<board>:<message id>`. The
+  cost is that busy chatter can hold up the agent's poll for those tries, as a
+  missed mention already does. Ordinary posts are not merged or rate-capped in
+  this change.
 - **A remote agent** gets the same `replyToSeq` instructions and the same saved
   reply path as for addressed messages.
 
@@ -106,12 +123,21 @@ mention, or a reply the board suggests it answer.
   delivery in progress is never aborted, and its cursor has not moved yet.
 - **The query is built just before the request,** with nothing awaited in
   between. A change either lands before the query is built or aborts the request.
-- **Cursor policy: a scope change applies from the link's current cursor.**
-  - Posts after the cursor in newly added channels are delivered.
-  - Older history is never replayed.
-  - A removed channel stops at once, even for posts already fetched and waiting
-    behind a slow delivery.
-  - Addressed messages are unaffected.
+- **Cursor policy: the new scope decides every post not yet forwarded.**
+  - **A post already on a fetched page** but not yet forwarded is judged by the
+    new scope when its turn comes. A removed channel, or one that is no longer
+    joined, stops at once. Tested: removing a chosen channel, and switching from
+    chosen to `joined` while a delivery waits.
+  - **No poll in flight, or a waiting poll** (which is aborted): the next poll
+    starts at the saved cursor with the new scope. So posts after that cursor in
+    newly added channels are delivered. Tested.
+  - **While a fetched page is being forwarded,** the cursor will move to that
+    page's end. A newly added channel's posts that are older than the page's end
+    are not fetched again; posts made after it are. Tested for a post made after
+    the change. In practice the scope applies to posts made after the page was
+    fetched.
+  - Older history is never replayed, and an addressed delivery already accepted
+    or in progress is not repeated. Tested.
 - **A selected channel the agent can no longer read**, for example after being
   removed from a private channel, makes the board refuse the poll. The relay then
   lists the agent's channels once and records the unreadable ids as
@@ -125,15 +151,16 @@ limit").
 
 - **Mentions do reach busy sessions.** `relayOne` calls `deliver()` whatever the
   session's state, except a non-owner message to a **stopped** session, which is
-  held.
+  held. Ordinary posts are held for any stopped session.
 - **Retries are few.** `relayOne` tries up to three times: at once, then after
   20 s, then after 60 s (`AM_BOARD_RETRY_WAITS`, default `20000,60000`). Each
   `deliver()` has its own short retries for prompt confirmation
   (`docs/prompt-delivery-retries.md`).
-- **The loop waits meanwhile.** It is serial, so later messages for that agent
-  wait until the tries end.
-- **After the last try, the message is dropped from AM's side.** The cursor moves
-  past it and it stays only on the board. An AM restart *during* the tries does
+- **The loop waits meanwhile.** It is serial, so later messages for that agent,
+  addressed or ordinary, wait until the tries end.
+- **After the last try, the message is dropped from AM's side.** This applies to
+  addressed and ordinary messages alike. The cursor moves past it and it stays
+  only on the board. An AM restart *during* the tries does
   retry, because the cursor had not moved yet. A restart *after* them does not.
 - **A non-owner's message to a stopped agent is also not delivered later.** It is
   logged as "held", but the cursor moves on.
@@ -166,12 +193,18 @@ It is skipped when `msgboard` is not installed, as `boards.test.mjs` is. It cove
 - the old default;
 - validation: a private channel the agent can't read, DMs, bad modes;
 - `joined` and `channels` boundaries;
+- a followed-thread reply from an unjoined channel, meant for another agent, not
+  forwarded as a `joined` post (regression);
 - mentions and DMs outside the selection;
 - a mention inside the selection arriving once;
 - people's versus agents' posts, with two agents not echoing each other;
 - the owner's ordinary post not waking a stopped agent;
 - a remote agent's `replyToSeq` on an ordinary post;
 - a scope change during a long-poll and during a delivery;
+- chosen to `joined` while a delivery waits, with a post from the old scope already
+  fetched behind it: not admitted, nothing repeated, and a new post after the
+  change delivered (regression);
+- an ordinary post getting the same retries as an addressed one;
 - the busy-delivery limit;
 - restart persistence with one poller and no replays;
 - an unreadable selected channel.

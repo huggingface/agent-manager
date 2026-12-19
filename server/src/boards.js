@@ -448,15 +448,22 @@ ${String(m.body || '').slice(0, 6000)}
     return '';
   }
   // Is this unaddressed post inside what the link listens to *now*? Checked when it is
-  // forwarded, so a channel taken out of the scope stops at once, even for posts the
-  // poll already fetched. Only people's posts: agents' (and services') ordinary posts
-  // never prompt, so two listening agents cannot set each other off.
-  function inListenScope(link, m) {
+  // forwarded, so a scope change applies at once, even to posts the poll already
+  // fetched. Only people's posts: agents' (and services') ordinary posts never prompt,
+  // so two listening agents cannot set each other off.
+  // `joinedIds()` gives the channels the agent is a member of, asked from the board
+  // when first needed for a page: the activity feed also carries followed-thread
+  // replies from channels the agent never joined, so `reason` alone cannot tell.
+  async function inListenScope(link, m, joinedIds) {
     if (m.sender?.identity_type !== 'user' || m.channel?.kind === 'dm') return false;
     const l = listenOf(link);
-    if (l.mode === 'joined') return true; // the board only returns joined channels for this mode
+    if (l.mode === 'joined') return (await joinedIds()).has(m.channel_id);
     if (l.mode === 'channels') return l.channels.includes(m.channel_id) && !(link.listenUnreadable || []).includes(m.channel_id);
     return false;
+  }
+  async function memberChannels(board, token, signal) {
+    const list = await boardFetch(board.url, token, 'GET', '/channels', null, { signal });
+    return new Set((Array.isArray(list) ? list : list.channels || []).filter((c) => isId(c.id) && c.member && c.kind !== 'dm' && !c.archived).map((c) => c.id));
   }
   // A selected channel the agent can no longer read makes the board refuse the whole
   // poll (404). Find which ones, leave them out (shown in GET /api/boards), keep the rest.
@@ -493,6 +500,16 @@ ${String(m.body || '').slice(0, 6000)}
         const page = await boardFetch(board.url, token, 'GET', `/activity${q}`, null, { signal: AbortSignal.any([signal, poll.signal]), timeout: 40000 });
         polls.delete(key);
         if (link.cursor == null) { link.cursor = page.next_cursor; save(); continue; } // start at "now"
+        let joined = null; // this page's view of the agent's channels, fetched only if needed
+        const joinedIds = async () => {
+          if (!joined) {
+            joined = await memberChannels(board, token, signal).catch((e) => {
+              log.warn(`[boards] ${link.boardId}/${link.name}: could not read its channels (${e.message}); skipping ordinary posts on this page`);
+              return new Set();
+            });
+          }
+          return joined;
+        };
         for (const m of page.messages || []) {
           if (signal.aborted) return;
           // Ids go into the prompt and the reply instructions: skip anything else.
@@ -501,7 +518,7 @@ ${String(m.body || '').slice(0, 6000)}
           const addressed = m.reason === 'mention' || m.reason === 'dm' || (m.reason === 'reply' && m.suggested_responder);
           // One branch per post: a mention inside a listened channel is delivered once, as a mention.
           if (addressed) await relayOne(board, link, m, signal);
-          else if (inListenScope(link, m)) await relayOrdinary(board, link, m, signal);
+          else if (await inListenScope(link, m, joinedIds)) await relayOne(board, link, m, signal, { ordinary: true });
         }
         // Save only when the cursor moved: an empty long-poll every 25 s must not rewrite a file on the bucket.
         if (page.next_cursor != null && page.next_cursor !== link.cursor) { link.cursor = page.next_cursor; save(); }
@@ -517,25 +534,6 @@ ${String(m.body || '').slice(0, 6000)}
         log.warn(`[boards] relay ${link.boardId}/${link.name}: ${e.message}`);
         await sleep(backoff); backoff = Math.min(backoff * 2, 60000);
       }
-    }
-  }
-
-  // An ordinary post in a listened channel: one try, and never to a stopped agent
-  // (not even from its owner: only an addressed message may start it). Best effort,
-  // like a person skimming a channel: a busy agent that cannot take it misses it.
-  async function relayOrdinary(board, link, m, signal) {
-    const s = getSession(link.sessionId);
-    if (!s || sessionState(s) === 'stopped' || signal.aborted) return;
-    try {
-      const remote = isRemote(s);
-      const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId), remote, s, true);
-      const requestId = `board:${board.id}:${m.id}`;
-      const pendingKey = `${s.id}|${requestId}`;
-      if (remote) deliveringRemote.set(pendingKey, { boardId: link.boardId, principalId: link.principalId, channelId: m.channel_id, replyTo: m.thread_id ?? m.id, messageId: m.id });
-      try { await deliver(s, { text }, `board: ${board.name}`, { signal, requestId }); }
-      finally { deliveringRemote.delete(pendingKey); }
-    } catch (e) {
-      log.warn(`[boards] ordinary post ${m.id} not delivered to ${s.name}: ${e.message}`);
     }
   }
 
@@ -577,13 +575,16 @@ ${String(m.body || '').slice(0, 6000)}
     return listenOf(link);
   }
 
-  async function relayOne(board, link, m, signal) {
+  // `ordinary`: a post in a listened channel, not addressed to the agent. Same tries
+  // and duplicate key as an addressed message, but it never starts a stopped agent,
+  // not even when the owner wrote it: only an addressed message may do that.
+  async function relayOne(board, link, m, signal, { ordinary = false } = {}) {
     const s = getSession(link.sessionId);
     if (!s) return;
     // Starting a stopped agent costs money: only the agent's owner may do that.
     // Others reach it while it is running; otherwise they wait for it on the board.
     const fromOwner = link.ownerId != null && m.sender?.id === link.ownerId;
-    if (!fromOwner && sessionState(s) === 'stopped') { log.log(`[boards] held message ${m.id} for stopped ${s.name}`); return; }
+    if ((ordinary || !fromOwner) && sessionState(s) === 'stopped') { log.log(`[boards] held ${ordinary ? 'ordinary post' : 'message'} ${m.id} for stopped ${s.name}`); return; }
     // A busy agent can miss a prompt (AM can't confirm it was typed). Try again a
     // little later, a few times, before moving on: one bad message must not block
     // the rest. The cursor has not moved yet, so an AM restart meanwhile retries too.
@@ -591,7 +592,7 @@ ${String(m.body || '').slice(0, 6000)}
       if (signal.aborted) return;
       try {
         const remote = isRemote(s);
-        const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId), remote, s);
+        const text = promptFor(board, link, m, tokenFile(link.boardId, link.principalId), remote, s, ordinary);
         const requestId = `board:${board.id}:${m.id}`;
         // Keyed by session too: the same board message can go to several agents.
         const pendingKey = `${s.id}|${requestId}`;

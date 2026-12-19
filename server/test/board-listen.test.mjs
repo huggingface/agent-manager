@@ -44,15 +44,19 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
     ['b', { id: 'b', name: 'beta', cli: 'claude', state: 'waiting' }],
     ['r', { id: 'r', name: 'laptop', cli: 'remote', state: 'waiting' }],
   ]);
-  const delivered = [];
+  const delivered = [], failedOnce = new Set();
   let gate = null;           // when set, deliveries of matching text wait on it
+  const gates = [];          // the same, several at once, each noting when a delivery reached it
+  const hold = (match) => { let release; const g = { match, entered: false, promise: new Promise((r) => { release = r; }) }; g.release = () => { release(); gates.splice(gates.indexOf(g), 1); }; gates.push(g); return g; };
   let remoteSeq = 0;
   let boards;
   const make = () => createBoards(cfg, {
     getSession: (id) => sessions.get(id), promptable: () => true, sessionState: (s) => s.state,
     deliver: async (s, { text }, from, { requestId }) => {
       if (text.includes('always-busy')) throw new Error('input-not-ready');
+      if (text.includes('busy once') && !failedOnce.has(`${s.id}|${requestId}`)) { failedOnce.add(`${s.id}|${requestId}`); throw new Error('input-not-ready'); }
       if (gate && text.includes(gate.match)) await gate.promise;
+      for (const g of gates) if (text.includes(g.match)) { g.entered = true; await g.promise; }
       delivered.push({ id: s.id, text, requestId });
       if (s.cli === 'remote') boards.remoteDelivered(s.id, requestId, ++remoteSeq);
       return true;
@@ -232,6 +236,58 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
     assert.equal(forMsg(fresh.id, 'a').length, 1);
   });
 
+  await t.test('joined: a followed-thread reply outside the joined channels is not an ordinary post', async () => {
+    await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'joined' });
+    // carol starts a thread in #other (public, alpha not a member); alpha follows the
+    // thread without posting (posting would join the channel); carol answers beta in it.
+    const top = await post(carol, other.id, 'carol asks in other');
+    await bd('PUT', `/channels/${other.id}/threads/${top.id}/subscription`, { subscribed: true }, tokA);
+    const mine = (await bd('GET', '/channels', null, tokA)).channels.find((c) => c.id === other.id);
+    assert.equal(mine.member, false, 'alpha is not a member of #other');
+    const reply = await post(carol, other.id, '@beta this one is for you', { reply_to: top.id });
+    // The board returns it to alpha as a followed-thread reply it is not asked to answer.
+    const seen = await bd('GET', `/activity?after=${reply.id - 1}&channels=joined`, null, tokA);
+    const m = seen.messages.find((x) => x.id === reply.id);
+    assert.equal(m?.reason, 'reply');
+    assert.equal(!!m?.suggested_responder, false);
+    await settle();
+    assert.equal(forMsg(reply.id, 'a').length, 0, 'not delivered to alpha as a joined-channel post');
+    // A genuinely addressed message in the unjoined channel still arrives.
+    const ping = await post(carol, other.id, '@alpha but this one is yours', { reply_to: top.id });
+    await waitFor(() => forMsg(ping.id, 'a').length);
+  });
+
+  await t.test('chosen -> joined while a delivery waits: a fetched post from the old scope is not admitted', async () => {
+    await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [other.id] });
+    await sleep(300);
+    // Hold alpha's relay on a first delivery, so the next two posts reach the board
+    // before its next poll and come back together on one page.
+    const warm = hold('warm-up hold');
+    const warmMsg = await post(carol, team.id, '@alpha warm-up hold');
+    await waitFor(() => warm.entered);
+    const held = hold('held mention');
+    const heldMsg = await post(carol, team.id, '@alpha held mention');
+    const later = await post(carol, other.id, 'later post in the old scope'); // readable, not joined
+    warm.release();
+    await waitFor(() => held.entered); // that page is fetched; its first item is waiting
+    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'joined' })).status, 200);
+    const after = await post(carol, team.id, 'eligible after the change');
+    held.release();
+    await waitFor(() => forMsg(heldMsg.id, 'a').length && forMsg(after.id, 'a').length);
+    await settle();
+    assert.equal(forMsg(warmMsg.id, 'a').length, 1);
+    assert.equal(forMsg(heldMsg.id, 'a').length, 1, 'the addressed delivery is not repeated');
+    assert.equal(forMsg(later.id, 'a').length, 0, 'not admitted as a joined-channel post');
+    assert.equal(forMsg(after.id, 'a').length, 1, 'a new eligible post after the change is not skipped');
+  });
+
+  await t.test('an ordinary post gets the same finite retries as an addressed one', async () => {
+    const p = await post(carol, team.id, 'busy once: ordinary post');
+    await waitFor(() => forMsg(p.id, 'a').length);
+    await settle();
+    assert.equal(forMsg(p.id, 'a').length, 1);
+  });
+
   await t.test('existing limit: a message every try missed is not delivered later', async () => {
     const lost = await post(carol, team.id, '@alpha always-busy message');
     const next = await post(carol, team.id, '@alpha the next one');
@@ -241,6 +297,8 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
   });
 
   await t.test('the setting and cursor survive a restart, with one poller and no replays', async () => {
+    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [team.id] })).status, 200);
+    await settle(); // let any earlier deliveries finish before counting
     const before = delivered.length;
     await boards.stop();
     const saved = JSON.parse(fs.readFileSync(cfg.stateFile, 'utf8'));
