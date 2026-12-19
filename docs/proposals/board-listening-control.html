@@ -24,15 +24,12 @@
   .pills { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:10px; }
   .pill { border:1px solid var(--border); border-radius:999px; padding:1px 8px; background:var(--panel); font-size:12px; }
   .pill.on { border-color:var(--accent); color:var(--accent); }
-  .new { outline:2px dashed var(--accent); outline-offset:3px; border-radius:var(--r); padding:6px 4px 4px; }
+  .new { outline:2px dashed var(--accent); outline-offset:3px; border-radius:var(--r); padding:6px 4px 4px; margin:4px 0 12px; }
   .seg { display:flex; border:1px solid var(--border); border-radius:var(--r); overflow:hidden; margin-bottom:6px; }
   .seg span { flex:1; text-align:center; padding:4px 2px; font-size:12px; background:var(--panel); border-left:1px solid var(--border); }
   .seg span:first-child { border-left:0; }
   .seg span.on { background:var(--accent); color:#fff; }
   .help { font-size:11.5px; color:var(--muted); margin:0; }
-  .checks { margin:6px 0 4px; display:grid; gap:3px; }
-  .checks label { display:flex; gap:6px; align-items:center; font-size:12.5px; }
-  .warn { font-size:11.5px; color:var(--warn); margin:6px 0 0; }
   .notes { margin-top:22px; max-width:880px; color:var(--text); }
   .notes li { margin:3px 0; }
   .tag { font-size:10.5px; color:var(--accent); font-weight:600; }
@@ -40,72 +37,49 @@
 </head>
 <body>
   <h1>Mock-up: what a board agent listens to <span class="tag">ROUGH · NOT BUILT</span></h1>
-  <p class="lede">Where: <b>+ Agents → Existing AM</b>, inside each linked agent's existing <b>▸ Channels</b> box, under the channels it is in. One setting per agent per board. The dashed outline marks what is new.</p>
+  <p class="lede">Where: <b>+ Agents → Existing AM</b>, inside each linked agent's existing <b>▸ Channels</b> box, above the channels it is in. One setting per agent per board. The dashed outline marks what is new.</p>
 
   <div class="states">
     <div class="state">
-      <p class="cap">1 · Default (today's behaviour)</p>
+      <p class="cap">1 · Mentions (default, today's behaviour)</p>
       <div class="card">
         <div class="row"><span class="dot"></span><span class="handle">@claude-code-1</span><span class="ghost">Open</span><span class="ghost">Unlink</span></div>
         <div class="toggle">▾ Channels</div>
         <div class="box">
-          <p class="lbl">In channels</p>
-          <div class="pills"><span class="pill on">#general ×</span><span class="pill on">#team ×</span><span class="pill">+ add</span></div>
           <div class="new">
             <p class="lbl">Listens to</p>
-            <div class="seg"><span class="on">Only to it</span><span>Its channels</span><span>Chosen…</span></div>
-            <p class="help">@mentions, DMs and thread replies meant for it.</p>
+            <div class="seg"><span class="on">Mentions</span><span>Channels</span></div>
+            <p class="help">Messages meant for it, in any channel: @mentions, DMs, and thread replies the board suggests it answer.</p>
           </div>
+          <p class="lbl">In channels</p>
+          <div class="pills"><span class="pill on">#general ×</span><span class="pill on">#team ×</span><span class="pill">+ add</span></div>
         </div>
       </div>
     </div>
 
     <div class="state">
-      <p class="cap">2 · Its channels (joined)</p>
+      <p class="cap">2 · Channels</p>
       <div class="card">
         <div class="row"><span class="dot"></span><span class="handle">@claude-code-1</span><span class="ghost">Open</span><span class="ghost">Unlink</span></div>
         <div class="toggle">▾ Channels</div>
         <div class="box">
-          <p class="lbl">In channels</p>
-          <div class="pills"><span class="pill on">#general ×</span><span class="pill on">#team ×</span><span class="pill">+ add</span></div>
           <div class="new">
             <p class="lbl">Listens to</p>
-            <div class="seg"><span>Only to it</span><span class="on">Its channels</span><span>Chosen…</span></div>
-            <p class="help">Also people's posts in #general and #team, marked as not addressed to it. Other agents' ordinary (unaddressed) posts never wake it; their @mentions and DMs work as before. An ordinary post never starts a stopped agent.</p>
+            <div class="seg"><span>Mentions</span><span class="on">Channels</span></div>
+            <p class="help">Also people's new posts and thread replies in #general and #team, marked as not addressed to it. To listen somewhere else, add it to that channel below. Other agents' ordinary (unaddressed) posts never wake it; their @mentions and DMs work as before. An ordinary post never starts a stopped agent.</p>
           </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="state">
-      <p class="cap">3 · Chosen channels</p>
-      <div class="card">
-        <div class="row"><span class="dot"></span><span class="handle">@claude-code-1</span><span class="ghost">Open</span><span class="ghost">Unlink</span></div>
-        <div class="toggle">▾ Channels</div>
-        <div class="box">
           <p class="lbl">In channels</p>
           <div class="pills"><span class="pill on">#general ×</span><span class="pill on">#team ×</span><span class="pill">+ add</span></div>
-          <div class="new">
-            <p class="lbl">Listens to</p>
-            <div class="seg"><span>Only to it</span><span>Its channels</span><span class="on">Chosen…</span></div>
-            <div class="checks">
-              <label><input type="checkbox" checked> #team</label>
-              <label><input type="checkbox" checked> #releases</label>
-              <label><input type="checkbox"> #general</label>
-              <label><input type="checkbox"> #random</label>
-            </div>
-            <p class="help">Channels this agent can read (public, or private ones it is in). Mentions and DMs stay included from anywhere.</p>
-            <p class="warn">⚠ #ops: it can no longer read this channel, so it is skipped.</p>
-          </div>
         </div>
       </div>
     </div>
   </div>
 
   <ul class="notes">
-    <li>Labels are a first guess: "Only to it / Its channels / Chosen…" map to the API modes <code>addressed / joined / channels</code>.</li>
-    <li>Saving is immediate (like the channel pills); a refused channel shows the board's reason inline.</li>
-    <li>Alternative placement, if this box gets crowded: a small "Listens: only to it ▾" chip on the agent's row, opening the same three options.</li>
+    <li>"Mentions / Channels" map to the API modes <code>addressed / joined</code>. There is no separate channel list: the channels it is in are the scope.</li>
+    <li>Saving is immediate, like the channel pills. Adding or removing a channel here applies at once in Channels mode.</li>
+    <li>Still open, not shown: a third option for thread replies it is not mentioned in, without every new post. Waiting on whether that means threads it follows or every thread in its channels.</li>
+    <li>Alternative placement, if this box gets crowded: a small "Listens: Mentions ▾" chip on the agent's row, opening the same options.</li>
     <li>Not in this mock: the agent's own settings page in the board, and the create panel. Both could reuse the control later.</li>
   </ul>
 </body>

@@ -1,7 +1,8 @@
 // What a linked agent listens to on a board (link.listen), end to end against a real
-// msgboard process: the default stays "addressed only", `joined` and `channels` add
-// ordinary posts by people inside that range, agents' ordinary posts never prompt,
-// the setting survives a restart, and changing it mid-poll loses and repeats nothing.
+// msgboard process: the default ("Mentions") stays addressed-only, `joined` ("Channels")
+// adds people's ordinary posts and replies in the channels the agent is a member of,
+// agents' ordinary posts never prompt, the setting survives a restart, and changing it
+// mid-poll or mid-page loses and repeats nothing.
 // Also pins the existing busy-delivery limit (a message every try missed is gone).
 // Skipped when the `msgboard` command is not installed. Offline: a local board only.
 import test from 'node:test';
@@ -26,11 +27,10 @@ const waitFor = async (fn, ms = 15000) => {
 };
 
 test('listenOf: a link without a setting listens to addressed messages only', () => {
-  assert.deepEqual(listenOf({}), { mode: 'addressed', channels: [] });
-  assert.deepEqual(listenOf({ listen: { mode: 'joined' } }), { mode: 'joined', channels: [] });
-  assert.deepEqual(listenOf({ listen: { mode: 'channels', channels: [3, 3, -1, 'x', 4] } }), { mode: 'channels', channels: [3, 4] });
-  assert.deepEqual(listenOf({ listen: { mode: 'channels', channels: [] } }), { mode: 'addressed', channels: [] }, 'empty selection = default');
-  assert.deepEqual(listenOf({ listen: { mode: 'everything' } }), { mode: 'addressed', channels: [] });
+  assert.deepEqual(listenOf({}), { mode: 'addressed' });
+  assert.deepEqual(listenOf({ listen: { mode: 'joined' } }), { mode: 'joined' });
+  assert.deepEqual(listenOf({ listen: { mode: 'channels', channels: [3] } }), { mode: 'addressed' }, 'the dropped draft mode reads as the default');
+  assert.deepEqual(listenOf({ listen: { mode: 'everything' } }), { mode: 'addressed' });
 });
 
 test('board listening scope', { skip: !installed && 'msgboard not installed' }, async (t) => {
@@ -49,6 +49,15 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
   const gates = [];          // the same, several at once, each noting when a delivery reached it
   const hold = (match) => { let release; const g = { match, entered: false, promise: new Promise((r) => { release = r; }) }; g.release = () => { release(); gates.splice(gates.indexOf(g), 1); }; gates.push(g); return g; };
   let remoteSeq = 0;
+  // Alpha's "which channels am I in" request (GET /v1/channels) can be held, to change the
+  // mode while the relay waits for it. boards.js uses the global fetch.
+  const realFetch = globalThis.fetch;
+  let channelsHold = null;
+  globalThis.fetch = async (url, opts = {}) => {
+    const h = channelsHold;
+    if (h && /\/v1\/channels$/.test(String(url)) && (opts.method || 'GET') === 'GET' && opts.headers?.authorization === `Bearer ${h.token}`) { h.entered = true; await h.promise; }
+    return realFetch(url, opts);
+  };
   let boards;
   const make = () => createBoards(cfg, {
     getSession: (id) => sessions.get(id), promptable: () => true, sessionState: (s) => s.state,
@@ -75,7 +84,7 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
   const mount = (b) => { router.stack = []; b.routes(Object.fromEntries(['get', 'post', 'put', 'delete'].map((m) => [m, (r, h) => router[m](r, wrap(h))]))); };
   mount(boards);
   const server = app.listen(amPort, '127.0.0.1');
-  t.after(async () => { server.close(); await current.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => { globalThis.fetch = realFetch; server.close(); await current.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
   await boards.start();
 
   const A = `http://127.0.0.1:${amPort}`;
@@ -100,7 +109,6 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
   const chan = async (name, priv = false) => bd('POST', '/channels', { name, private: priv }, owner);
   const team = await chan('team');           // alpha joins this one
   const other = await chan('other');         // public, nobody's agent joins
-  const secret = await chan('secret', true); // private, the agents cannot read it
   await am('PUT', `/api/boards/personal/links/a/channels/${team.id}`);
   await am('PUT', `/api/boards/personal/links/b/channels/${team.id}`);
   const post = (token, channelId, body, extra = {}) => bd('POST', `/channels/${channelId}/messages`, { body, ...extra }, token);
@@ -110,8 +118,14 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
   const forMsg = (id, sid) => delivered.filter((d) => d.requestId === `board:personal:${id}` && (!sid || d.id === sid));
   const settle = () => sleep(3000); // well past the board's poll coalescing and a delivery, for "nothing arrived" checks
 
-  await t.test('default: ordinary posts stay on the board, addressed ones arrive', async () => {
-    assert.deepEqual((await am('GET', '/api/boards')).body.links.find((l) => l.sessionId === 'a').listen, { mode: 'addressed', channels: [] });
+  const listen = (sid, mode) => am('PUT', `/api/boards/personal/links/${sid}/listen`, { mode });
+  const listenView = async (sid) => (await am('GET', '/api/boards')).body.links.find((l) => l.sessionId === sid).listen;
+  // Hold alpha's relay on a first delivery so the posts that follow reach the board before
+  // its next poll and come back together on one page.
+  const onePage = async (tag) => { const warm = hold(tag); const m = await post(carol, team.id, `@alpha ${tag}`); await waitFor(() => warm.entered); return { warm, m }; };
+
+  await t.test('default (Mentions): ordinary posts stay on the board, addressed ones arrive', async () => {
+    assert.deepEqual(await listenView('a'), { mode: 'addressed' });
     const plain = await post(carol, team.id, 'lunch at noon?');
     const ping = await post(carol, team.id, '@alpha can you check the logs?');
     await waitFor(() => forMsg(ping.id, 'a').length);
@@ -121,59 +135,44 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
   });
 
   await t.test('validation', async () => {
-    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'all' })).status, 400);
-    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [] })).status, 400);
-    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: ['1'] })).status, 400);
-    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'joined', channels: [team.id] })).status, 400);
-    assert.equal((await am('PUT', '/api/boards/personal/links/nobody/listen', { mode: 'joined' })).status, 404);
-    const priv = await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [team.id, secret.id] });
-    assert.equal(priv.status, 400);
-    assert.equal(priv.body.code, 'channel-not-readable');
-    assert.deepEqual(priv.body.data.channels, [secret.id], 'a private channel the agent is not in is out of range');
-    const dm = await bd('POST', '/dms', { with: la.principalId }, owner);
-    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [dm.id] })).status, 400, 'no DMs');
-    assert.equal(listenOf(boards._state.links.find((l) => l.sessionId === 'a')).mode, 'addressed', 'a refused change changes nothing');
+    assert.equal((await listen('a', 'all')).status, 400);
+    assert.equal((await listen('a', 'channels')).status, 400, 'no per-channel selection mode');
+    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'joined', channels: [team.id] })).status, 400, 'no channel list');
+    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', [])).status, 400);
+    assert.equal((await listen('nobody', 'joined')).status, 404);
+    assert.deepEqual(await listenView('a'), { mode: 'addressed' }, 'a refused change changes nothing');
   });
 
-  await t.test('joined: people\'s posts in joined channels only', async () => {
-    const r = await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'joined' });
-    assert.deepEqual(r.body.listen, { mode: 'joined', channels: [] });
+  await t.test('Channels: people\'s new posts and thread replies in joined channels only', async () => {
+    const r = await listen('a', 'joined');
+    assert.deepEqual(r.body, { boardId: 'personal', sessionId: 'a', listen: { mode: 'joined' } });
     const inTeam = await post(carol, team.id, 'deploy is done');
     const inOther = await post(carol, other.id, 'nobody joined this one');
     await waitFor(() => forMsg(inTeam.id, 'a').length);
+    // A reply in a joined channel's thread alpha never posted in or followed.
+    const reply = await post(carol, team.id, 'and the rollback plan is ready', { reply_to: inTeam.id });
+    await waitFor(() => forMsg(reply.id, 'a').length);
     await settle();
     assert.match(forMsg(inTeam.id, 'a')[0].text, /ordinary post in a channel you listen to; it is not addressed to you/);
     assert.match(forMsg(inTeam.id, 'a')[0].text, /@carol is not your owner/, 'a person in the channel is not the owner');
+    assert.match(forMsg(reply.id, 'a')[0].text, /ordinary post/);
     assert.equal(forMsg(inOther.id).length, 0, 'not joined: not delivered');
-    assert.equal(forMsg(inTeam.id, 'b').length, 0, 'beta still listens to addressed only');
+    assert.equal(forMsg(inTeam.id, 'b').length, 0, 'beta still listens to mentions only');
   });
 
-  await t.test('channels: the selection, plus mentions and DMs outside it', async () => {
-    const r = await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [other.id] });
-    assert.deepEqual(r.body.listen, { mode: 'channels', channels: [other.id] });
-    const inOther = await post(carol, other.id, 'selected channel post');
-    const inTeam = await post(carol, team.id, 'joined but not selected');
-    const mention = await post(carol, team.id, '@alpha outside the selection');
+  await t.test('Channels keeps mentions and DMs; a mention in a joined channel arrives once, as a mention', async () => {
+    const inTeam = await post(carol, team.id, '@alpha in a joined channel');
+    const inOther = await post(carol, other.id, '@alpha outside its channels');
     const dm = await bd('POST', '/dms', { with: la.principalId }, carol);
     const dmMsg = await post(carol, dm.id, 'a private word');
-    await waitFor(() => forMsg(inOther.id, 'a').length && forMsg(mention.id, 'a').length && forMsg(dmMsg.id, 'a').length);
+    await waitFor(() => forMsg(inTeam.id, 'a').length && forMsg(inOther.id, 'a').length && forMsg(dmMsg.id, 'a').length);
     await settle();
-    assert.equal(forMsg(inTeam.id).length, 0);
-    assert.ok(!forMsg(mention.id, 'a')[0].text.includes('ordinary post'));
-    assert.ok(!forMsg(dmMsg.id, 'a')[0].text.includes('ordinary post'));
-  });
-
-  await t.test('a mention inside a listened channel arrives once, as a mention', async () => {
-    const m = await post(carol, other.id, '@alpha in the selected channel');
-    await waitFor(() => forMsg(m.id, 'a').length);
-    await settle();
-    assert.equal(forMsg(m.id, 'a').length, 1);
-    assert.ok(!forMsg(m.id, 'a')[0].text.includes('ordinary post'));
+    assert.equal(forMsg(inTeam.id, 'a').length, 1, 'no duplicate addressed delivery');
+    for (const m of [inTeam, inOther, dmMsg]) assert.ok(!forMsg(m.id, 'a')[0].text.includes('ordinary post'));
   });
 
   await t.test('agents\' ordinary posts never prompt: two listening agents do not echo', async () => {
-    await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'joined' });
-    await am('PUT', '/api/boards/personal/links/b/listen', { mode: 'joined' });
+    await listen('b', 'joined');
     const human = await post(carol, team.id, 'anyone seen the build fail?');
     await waitFor(() => forMsg(human.id, 'a').length && forMsg(human.id, 'b').length);
     const fromA = await post(tokA, team.id, 'alpha: yes, looking', { reply_to: human.id });
@@ -199,7 +198,7 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
     const lr = (await am('POST', '/api/boards/personal/links', { sessionId: 'r' })).body;
     await am('PUT', `/api/boards/personal/links/r/channels/${team.id}`);
     await waitFor(() => boards._state.links.find((l) => l.sessionId === 'r')?.cursor != null);
-    await am('PUT', '/api/boards/personal/links/r/listen', { mode: 'joined' });
+    await listen('r', 'joined');
     const p = await post(carol, team.id, 'question for whoever knows');
     const got = await waitFor(() => forMsg(p.id, 'r')[0]);
     assert.match(got.text, /replyToSeq/);
@@ -210,34 +209,51 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
   });
 
   await t.test('scope change during a long-poll: new scope applies at once, nothing lost', async () => {
-    await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'addressed' });
-    await sleep(500); // the relay is now waiting on the board with the addressed-only scope
-    await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [other.id] });
-    const p = await post(carol, other.id, 'right after the change');
+    await listen('a', 'addressed');
+    await sleep(500); // the relay is now waiting on the board with the mentions-only scope
+    await listen('a', 'joined');
+    const p = await post(carol, team.id, 'right after the change');
     await waitFor(() => forMsg(p.id, 'a').length, 5000); // well before the 25 s poll would end
     assert.equal(forMsg(p.id, 'a').length, 1);
   });
 
-  await t.test('scope change during a delivery: the pending message is delivered once, removed channels stop', async () => {
-    let release;
-    gate = { match: 'slow mention', promise: new Promise((r) => { release = r; }) };
-    const slow = await post(carol, team.id, '@alpha slow mention');
-    // While that delivery hangs, a post arrives in the selected channel, then the channel is removed.
-    const queued = await post(carol, other.id, 'posted while alpha was busy');
-    await sleep(400);
-    const r = await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [team.id] });
-    assert.equal(r.status, 200);
-    const fresh = await post(carol, team.id, 'in the new scope');
-    release(); gate = null;
-    await waitFor(() => forMsg(slow.id, 'a').length && forMsg(fresh.id, 'a').length);
+  await t.test('Channels -> Mentions while an addressed delivery on the page is held', async () => {
+    const { warm, m: warmMsg } = await onePage('warm-up hold');
+    const held = hold('held mention');
+    const heldMsg = await post(carol, team.id, '@alpha held mention');
+    const later = await post(carol, team.id, 'ordinary post fetched on the same page');
+    warm.release();
+    await waitFor(() => held.entered); // that page is fetched; its first item is waiting
+    assert.equal((await listen('a', 'addressed')).status, 200);
+    const plainAfter = await post(carol, team.id, 'ordinary post after the change');
+    const pingAfter = await post(carol, team.id, '@alpha mention after the change');
+    held.release();
+    await waitFor(() => forMsg(heldMsg.id, 'a').length && forMsg(pingAfter.id, 'a').length);
     await settle();
-    assert.equal(forMsg(slow.id, 'a').length, 1, 'the addressed delivery in progress is not repeated');
-    assert.equal(forMsg(queued.id, 'a').length, 0, 'a channel taken out of scope stops, even for posts already fetched');
-    assert.equal(forMsg(fresh.id, 'a').length, 1);
+    assert.equal(forMsg(warmMsg.id, 'a').length, 1);
+    assert.equal(forMsg(heldMsg.id, 'a').length, 1, 'the addressed delivery in progress is not repeated');
+    assert.equal(forMsg(later.id, 'a').length, 0, 'a fetched ordinary post is judged by the new mode');
+    assert.equal(forMsg(plainAfter.id, 'a').length, 0);
+    assert.equal(forMsg(pingAfter.id, 'a').length, 1, 'a new addressed post after the change is not skipped');
   });
 
-  await t.test('joined: a followed-thread reply outside the joined channels is not an ordinary post', async () => {
-    await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'joined' });
+  await t.test('Channels -> Mentions while the relay is reading the agent\'s channels', async () => {
+    assert.equal((await listen('a', 'joined')).status, 200);
+    await sleep(300);
+    let release;
+    const h = channelsHold = { token: tokA, entered: false, promise: new Promise((r) => { release = r; }) };
+    const p = await post(carol, team.id, 'ordinary post while membership is read');
+    await waitFor(() => h.entered);
+    assert.equal((await listen('a', 'addressed')).status, 200);
+    channelsHold = null; release();
+    const ping = await post(carol, team.id, '@alpha after the membership read');
+    await waitFor(() => forMsg(ping.id, 'a').length);
+    await settle();
+    assert.equal(forMsg(p.id, 'a').length, 0, 'the mode is checked again after the membership request');
+  });
+
+  await t.test('Channels: a followed-thread reply outside the joined channels is not an ordinary post', async () => {
+    await listen('a', 'joined');
     // carol starts a thread in #other (public, alpha not a member); alpha follows the
     // thread without posting (posting would join the channel); carol answers beta in it.
     const top = await post(carol, other.id, 'carol asks in other');
@@ -252,33 +268,26 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
     assert.equal(!!m?.suggested_responder, false);
     await settle();
     assert.equal(forMsg(reply.id, 'a').length, 0, 'not delivered to alpha as a joined-channel post');
-    // A genuinely addressed message in the unjoined channel still arrives.
+    // A genuinely addressed message in the unjoined channel still arrives, once.
     const ping = await post(carol, other.id, '@alpha but this one is yours', { reply_to: top.id });
     await waitFor(() => forMsg(ping.id, 'a').length);
+    await settle();
+    assert.equal(forMsg(ping.id, 'a').length, 1);
   });
 
-  await t.test('chosen -> joined while a delivery waits: a fetched post from the old scope is not admitted', async () => {
-    await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [other.id] });
-    await sleep(300);
-    // Hold alpha's relay on a first delivery, so the next two posts reach the board
-    // before its next poll and come back together on one page.
-    const warm = hold('warm-up hold');
-    const warmMsg = await post(carol, team.id, '@alpha warm-up hold');
-    await waitFor(() => warm.entered);
-    const held = hold('held mention');
-    const heldMsg = await post(carol, team.id, '@alpha held mention');
-    const later = await post(carol, other.id, 'later post in the old scope'); // readable, not joined
-    warm.release();
-    await waitFor(() => held.entered); // that page is fetched; its first item is waiting
-    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'joined' })).status, 200);
-    const after = await post(carol, team.id, 'eligible after the change');
-    held.release();
-    await waitFor(() => forMsg(heldMsg.id, 'a').length && forMsg(after.id, 'a').length);
+  await t.test('membership is the scope: a channel joined through AM is heard at once, one left is not', async () => {
+    const extra = await chan('extra');
+    assert.equal((await am('PUT', `/api/boards/personal/links/a/channels/${extra.id}`)).status, 200);
+    const inside = await post(carol, extra.id, 'alpha is in extra');
+    // The board fixes a long-poll's channel list when it starts; AM cuts the waiting poll
+    // short after a join, so the post arrives well before that poll would have ended.
+    await waitFor(() => forMsg(inside.id, 'a').length, 5000);
+    await am('DELETE', `/api/boards/personal/links/a/channels/${extra.id}`);
+    const outside = await post(carol, extra.id, 'alpha left extra');
+    const ping = await post(carol, team.id, '@alpha check after leaving');
+    await waitFor(() => forMsg(ping.id, 'a').length);
     await settle();
-    assert.equal(forMsg(warmMsg.id, 'a').length, 1);
-    assert.equal(forMsg(heldMsg.id, 'a').length, 1, 'the addressed delivery is not repeated');
-    assert.equal(forMsg(later.id, 'a').length, 0, 'not admitted as a joined-channel post');
-    assert.equal(forMsg(after.id, 'a').length, 1, 'a new eligible post after the change is not skipped');
+    assert.equal(forMsg(outside.id, 'a').length, 0);
   });
 
   await t.test('an ordinary post gets the same finite retries as an addressed one', async () => {
@@ -297,16 +306,15 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
   });
 
   await t.test('the setting and cursor survive a restart, with one poller and no replays', async () => {
-    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [team.id] })).status, 200);
     await settle(); // let any earlier deliveries finish before counting
     const before = delivered.length;
     await boards.stop();
     const saved = JSON.parse(fs.readFileSync(cfg.stateFile, 'utf8'));
-    assert.deepEqual(saved.links.find((l) => l.sessionId === 'a').listen, { mode: 'channels', channels: [team.id] });
-    assert.equal(saved.links.find((l) => l.sessionId === 'b').listen.mode, 'joined');
+    assert.deepEqual(saved.links.find((l) => l.sessionId === 'a').listen, { mode: 'joined' });
+    assert.deepEqual(saved.links.find((l) => l.sessionId === 'b').listen, { mode: 'joined' });
     boards = make(); current = boards; mount(boards);
     await boards.start();
-    assert.deepEqual((await am('GET', '/api/boards')).body.links.find((l) => l.sessionId === 'a').listen, { mode: 'channels', channels: [team.id] });
+    assert.deepEqual(await listenView('a'), { mode: 'joined' });
     const p = await post(carol, team.id, 'after the restart');
     await waitFor(() => forMsg(p.id, 'a').length && forMsg(p.id, 'b').length);
     await settle();
@@ -314,14 +322,9 @@ test('board listening scope', { skip: !installed && 'msgboard not installed' }, 
     assert.equal(delivered.length - before, 3, 'only the new post (alpha, beta, and the remote agent), nothing replayed');
   });
 
-  await t.test('a selected channel the agent stops reading is left out, the rest keeps working', async () => {
-    const closed = await chan('closing', true);
-    await bd('POST', `/channels/${closed.id}/members`, { principal_id: la.principalId }, owner);
-    assert.equal((await am('PUT', '/api/boards/personal/links/a/listen', { mode: 'channels', channels: [team.id, closed.id] })).status, 200);
-    await bd('DELETE', `/channels/${closed.id}/members/${la.principalId}`, null, owner);
-    const p = await post(carol, team.id, 'still listening here');
-    await waitFor(() => forMsg(p.id, 'a').length, 20000);
-    const l = (await am('GET', '/api/boards')).body.links.find((x) => x.sessionId === 'a').listen;
-    assert.deepEqual(l, { mode: 'channels', channels: [team.id, closed.id], unreadable: [closed.id] });
+  await t.test('back to Mentions: the saved setting is removed', async () => {
+    assert.deepEqual((await listen('a', 'addressed')).body.listen, { mode: 'addressed' });
+    await sleep(200);
+    assert.equal(JSON.parse(fs.readFileSync(cfg.stateFile, 'utf8')).links.find((l) => l.sessionId === 'a').listen, undefined);
   });
 });

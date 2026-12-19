@@ -93,21 +93,15 @@ export const boardHandle = (name, sessionId) =>
 // What a board answers is that board's data. Ids must be ids, a handle must be
 // msgboard's handle form, and any other text put into a prompt header keeps to one short line.
 const isId = (v) => Number.isSafeInteger(v) && v > 0;
-// What a board link listens to, besides what is addressed to the agent (mentions,
-// DMs, suggested thread replies), which it always gets:
-//   addressed       nothing more (the default, and what a link without a setting does)
-//   joined          ordinary posts by people in the channels the agent is a member of
-//   channels        ordinary posts by people in the listed channels (ids, at most 100)
-export const LISTEN_MODES = ['addressed', 'joined', 'channels'];
-export const MAX_LISTEN_CHANNELS = 100;
+// What a board link listens to (the AM UI calls the modes "Mentions" and "Channels"):
+//   addressed   what is addressed to the agent: @mentions, DMs, thread replies the board
+//               suggests it answer. The default, and what a link without a setting does.
+//   joined      that, plus people's ordinary posts and thread replies in the channels the
+//               agent is a member of. Membership is the scope: add the agent to a
+//               channel to have it listen there.
+export const LISTEN_MODES = ['addressed', 'joined'];
 export function listenOf(link) {
-  const l = link?.listen;
-  if (l?.mode === 'joined') return { mode: 'joined', channels: [] };
-  if (l?.mode === 'channels' && Array.isArray(l.channels)) {
-    const channels = [...new Set(l.channels.filter(isId))].slice(0, MAX_LISTEN_CHANNELS);
-    if (channels.length) return { mode: 'channels', channels };
-  }
-  return { mode: 'addressed', channels: [] };
+  return { mode: link?.listen?.mode === 'joined' ? 'joined' : 'addressed' };
 }
 const HANDLE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const oneLine = (v, n = 80) => String(v ?? '').replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, ' ').slice(0, n);
@@ -407,8 +401,8 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
   // ------------------------------------------------ relay
   // One long-poll per linked agent. Without `channels` the board returns only
   // what is addressed to the agent (mentions, DMs, thread replies) after its
-  // own trust rules. A link's listening scope (link.listen; docs/board-listening.md)
-  // adds people's ordinary posts in its joined or chosen channels. The cursor moves on after each page; a failed delivery is
+  // own trust rules. A link in "Channels" mode (link.listen; docs/board-listening.md)
+  // also gets people's ordinary posts and replies in the channels it has joined. The cursor moves on after each page; a failed delivery is
   // tried again (relayOne) before that, and deliver() drops duplicates by message
   // id. A message held back because a non-owner wrote to a stopped session, or
   // one that failed every try, stays only on the board.
@@ -437,46 +431,23 @@ ${String(m.body || '').slice(0, 6000)}
 ----- ${mark} -----`;
   }
 
-  // The `channels` selector for this link's poll ('' = addressed only).
-  function listenQuery(link) {
-    const l = listenOf(link);
-    if (l.mode === 'joined') return 'joined';
-    if (l.mode === 'channels') {
-      const dropped = new Set(link.listenUnreadable || []);
-      return l.channels.filter((id) => !dropped.has(id)).join(',');
-    }
-    return '';
-  }
-  // Is this unaddressed post inside what the link listens to *now*? Checked when it is
-  // forwarded, so a scope change applies at once, even to posts the poll already
-  // fetched. Only people's posts: agents' (and services') ordinary posts never prompt,
-  // so two listening agents cannot set each other off.
-  // `joinedIds()` gives the channels the agent is a member of, asked from the board
-  // when first needed for a page: the activity feed also carries followed-thread
+  // Is this unaddressed post inside what the link listens to? Only people's posts: agents'
+  // (and services') ordinary posts never prompt, so two listening agents cannot set each
+  // other off. `joinedIds()` gives the channels the agent is a member of, read from the
+  // board once per page when first needed: the activity feed also carries followed-thread
   // replies from channels the agent never joined, so `reason` alone cannot tell.
+  // The mode is read again after that request: a switch to Mentions made while it was
+  // in flight wins. Membership is a per-page snapshot (leaving a channel applies from
+  // the next page).
   async function inListenScope(link, m, joinedIds) {
     if (m.sender?.identity_type !== 'user' || m.channel?.kind === 'dm') return false;
-    const l = listenOf(link);
-    if (l.mode === 'joined') return (await joinedIds()).has(m.channel_id);
-    if (l.mode === 'channels') return l.channels.includes(m.channel_id) && !(link.listenUnreadable || []).includes(m.channel_id);
-    return false;
+    if (listenOf(link).mode !== 'joined') return false;
+    const joined = await joinedIds();
+    return listenOf(link).mode === 'joined' && joined.has(m.channel_id);
   }
   async function memberChannels(board, token, signal) {
     const list = await boardFetch(board.url, token, 'GET', '/channels', null, { signal });
     return new Set((Array.isArray(list) ? list : list.channels || []).filter((c) => isId(c.id) && c.member && c.kind !== 'dm' && !c.archived).map((c) => c.id));
-  }
-  // A selected channel the agent can no longer read makes the board refuse the whole
-  // poll (404). Find which ones, leave them out (shown in GET /api/boards), keep the rest.
-  async function recheckListen(board, token, link, signal) {
-    const l = listenOf(link);
-    if (l.mode !== 'channels') return false;
-    const list = await boardFetch(board.url, token, 'GET', '/channels', null, { signal });
-    const readable = new Set((Array.isArray(list) ? list : list.channels || []).filter((c) => c.kind !== 'dm').map((c) => c.id));
-    const gone = l.channels.filter((id) => !readable.has(id));
-    if (!gone.length) return false;
-    link.listenUnreadable = gone; save();
-    log.warn(`[boards] ${link.boardId}/${link.name}: no longer reads channels ${gone.join(', ')}; listening to the rest`);
-    return true;
   }
 
   async function relayLoop(link, signal) {
@@ -492,10 +463,9 @@ ${String(m.body || '').slice(0, 6000)}
       const poll = new AbortController();
       polls.set(key, poll);
       try {
-        const scope = listenQuery(link);
         const params = new URLSearchParams();
         if (link.cursor != null) { params.set('after', String(link.cursor)); params.set('wait', '25'); }
-        if (scope) params.set('channels', scope);
+        if (listenOf(link).mode === 'joined') params.set('channels', 'joined');
         const q = params.toString() ? `?${params}` : '';
         const page = await boardFetch(board.url, token, 'GET', `/activity${q}`, null, { signal: AbortSignal.any([signal, poll.signal]), timeout: 40000 });
         polls.delete(key);
@@ -528,9 +498,6 @@ ${String(m.body || '').slice(0, 6000)}
         if (signal.aborted) return;
         if (poll.signal.aborted) continue; // the scope changed: poll again at once, same cursor
         if (e.status === 401) { log.warn(`[boards] ${link.boardId}/${link.name}: token refused; relay paused`); await sleep(60000); continue; }
-        if (e.status === 404 && listenOf(link).mode === 'channels') {
-          try { if (await recheckListen(board, token, link, signal)) continue; } catch { /* fall through to the backoff */ }
-        }
         log.warn(`[boards] relay ${link.boardId}/${link.name}: ${e.message}`);
         await sleep(backoff); backoff = Math.min(backoff * 2, 60000);
       }
@@ -540,36 +507,14 @@ ${String(m.body || '').slice(0, 6000)}
   // Change what a link listens to. Saved with the link (boards.json), so it survives a
   // restart; the link's one poller keeps running and keeps its cursor. A poll waiting
   // on the board is cut short so the new scope applies from the current cursor on.
-  async function setListen(boardId, sessionId, body) {
+  function setListen(boardId, sessionId, body) {
     const link = state.links.find((l) => l.boardId === boardId && l.sessionId === sessionId);
     if (!link) throw new ApiError(404, 'not-found', 'No such link.');
     const mode = body?.mode;
-    if (!LISTEN_MODES.includes(mode)) throw new ApiError(400, 'invalid-input', `mode must be one of ${LISTEN_MODES.join(', ')}.`);
-    let channels = [];
-    if (mode === 'channels') {
-      const ids = body?.channels;
-      if (!Array.isArray(ids) || !ids.length || ids.length > MAX_LISTEN_CHANNELS || !ids.every(isId)) {
-        throw new ApiError(400, 'invalid-input', `channels must be 1 to ${MAX_LISTEN_CHANNELS} channel ids.`);
-      }
-      channels = [...new Set(ids)];
-      // Only channels this agent's own token can read, and no DMs: the scope never
-      // reaches past what the board already lets the agent see.
-      const board = boardById(boardId);
-      const token = readToken(tokenFile(link.boardId, link.principalId));
-      if (!board || !token) throw new ApiError(409, 'not-linked', 'That link has no board or token.');
-      if (board.personal && !ready) throw new ApiError(503, 'board-starting', 'The personal board is not ready yet.');
-      const list = await boardFetch(board.url, token, 'GET', '/channels')
-        .catch((e) => { throw new ApiError(502, 'board-error', `The board did not list its channels: ${e.message}`); });
-      const ok = new Set((Array.isArray(list) ? list : list.channels || []).filter((c) => isId(c.id) && c.kind !== 'dm' && !c.archived).map((c) => c.id));
-      const bad = channels.filter((id) => !ok.has(id));
-      if (bad.length) throw new ApiError(400, 'channel-not-readable', `This agent cannot listen to channel${bad.length > 1 ? 's' : ''} ${bad.join(', ')} (not readable by it, a DM, or archived).`, { channels: bad });
-    } else if (body?.channels !== undefined && !(Array.isArray(body.channels) && body.channels.length === 0)) {
-      throw new ApiError(400, 'invalid-input', `channels is only for mode "channels".`);
+    if (!LISTEN_MODES.includes(mode) || Object.keys(body).some((k) => k !== 'mode')) {
+      throw new ApiError(400, 'invalid-input', `Send { mode } with mode one of ${LISTEN_MODES.join(', ')}.`);
     }
-    // The link may have been removed while we asked the board.
-    if (!state.links.includes(link)) throw new ApiError(404, 'not-found', 'No such link.');
-    if (mode === 'addressed') delete link.listen; else link.listen = mode === 'joined' ? { mode } : { mode, channels };
-    delete link.listenUnreadable;
+    if (mode === 'addressed') delete link.listen; else link.listen = { mode };
     save();
     polls.get(linkKey(link))?.abort();
     return listenOf(link);
@@ -653,13 +598,18 @@ ${String(m.body || '').slice(0, 6000)}
     relayLoop(link, ctl.signal).catch((e) => log.error(`[boards] relay ${key} stopped: ${e.message}`));
   }
 
-  function setMember(link, channelId, join) {
+  // The board works out `channels=joined` once, when a long-poll starts, and moves that
+  // poll's cursor past posts outside the list while it waits. So after a join through AM
+  // the waiting poll is cut short (same cursor): the new channel's posts are not skipped.
+  async function setMember(link, channelId, join) {
     const board = boardById(link.boardId);
     const token = readToken(tokenFile(link.boardId, link.principalId));
-    if (!board || !token) return Promise.reject(new Error('link has no board or token'));
-    return join
-      ? boardFetch(board.url, token, 'POST', `/channels/${channelId}/members`, { principal_id: link.principalId })
-      : boardFetch(board.url, token, 'DELETE', `/channels/${channelId}/members/${link.principalId}`);
+    if (!board || !token) throw new Error('link has no board or token');
+    const r = join
+      ? await boardFetch(board.url, token, 'POST', `/channels/${channelId}/members`, { principal_id: link.principalId })
+      : await boardFetch(board.url, token, 'DELETE', `/channels/${channelId}/members/${link.principalId}`);
+    if (listenOf(link).mode === 'joined') polls.get(linkKey(link))?.abort();
+    return r;
   }
   async function sendBrief(link, note) {
     const board = boardById(link.boardId);
@@ -688,7 +638,7 @@ Brief: ${note}`;
           : { id, name, personal, url, ready: true, hasInvite: fs.existsSync(inviteFile(id)) })),
         links: state.links.map((l) => ({
           boardId: l.boardId, principalId: l.principalId, sessionId: l.sessionId, name: l.name, owner: l.owner,
-          listen: { ...listenOf(l), ...(l.listenUnreadable?.length ? { unreadable: [...l.listenUnreadable] } : {}) },
+          listen: listenOf(l),
         })),
       });
     });
@@ -765,7 +715,8 @@ Brief: ${note}`;
     }
     // What the agent listens to on that board, besides messages addressed to it.
     api.put('/api/boards/:id/links/:sessionId/listen', async (req, res) => {
-      const listen = await setListen(req.params.id, req.params.sessionId, req.body ?? {});
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const listen = setListen(req.params.id, req.params.sessionId, body);
       res.json({ boardId: req.params.id, sessionId: req.params.sessionId, listen });
     });
     api.delete('/api/boards/:id/links/:sessionId', (req, res) => {
