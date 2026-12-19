@@ -2565,6 +2565,7 @@ a.btn-ghost { text-decoration: none; }
 .board-link-help strong, .board-signin-text strong { color: var(--text); }
 .board-signin { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .board-signin .board-sub-box { flex-basis: 100%; min-width: 0; }
+.board-signin .board-retry-secondary { background: transparent; border-color: transparent; text-decoration: underline; }
 .board-signin-text { flex: 1 1 280px; }
 .board-signin-notice { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--r-md); }
 .board-shell > .board-signin-notice { border-width: 0 0 1px; border-radius: 0; max-height: 55%; overflow: auto; }
@@ -2572,7 +2573,9 @@ a.btn-ghost { text-decoration: none; }
 .board-phone-tip { display: none; }
 @media (max-width: 700px) {
   .board-phone-tip { display: inline; }
-  .board-signin .btn-ghost { font-size: 12px; padding: 9px 8px; }
+  .board-signin .btn-ghost, .board-signin .btn-primary, .board-signin input,
+  .board-add-inline button, .am-add-board-popover button { min-height: 44px; }
+  .board-signin .btn-ghost { display: inline-flex; align-items: center; font-size: 12px; padding: 9px 8px; }
   .boards-settings .board-add-inline input, .board-signin input, .am-add-board-popover input { min-width: 0; max-width: 100%; font-size: 16px; }
   .boards-settings .board-add-inline input { flex: 1 1 100%; }
 }

@@ -1,4 +1,4 @@
-import { BoardLinkHelp, BoardSignIn, MissingBoardCode, linkLabel } from './BoardSignIn';
+import { BoardLinkHelp, BoardSignIn, MissingBoardCode } from './BoardSignIn';
 import type { SignInNotices } from '../lib/boardSignIn';
 import { useState } from 'react';
 import * as api from '../api';
@@ -271,7 +271,7 @@ export default function BoardsSettings({
       })}
 
       <section className="board-settings-card">
-        <h3>{linkLabel}</h3>
+        <h3>Add a board</h3>
         <BoardLinkHelp />
         <form className="board-add-inline" onSubmit={submitAddBoard}>
           <input

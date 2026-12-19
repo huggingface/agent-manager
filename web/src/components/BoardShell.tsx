@@ -1,4 +1,4 @@
-import { BoardLinkHelp, BoardSignIn, MissingBoardCode, linkLabel } from './BoardSignIn';
+import { BoardLinkHelp, BoardSignIn, MissingBoardCode } from './BoardSignIn';
 import type { BoardSignIns, SignInNotices } from '../lib/boardSignIn';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
@@ -113,7 +113,9 @@ export default function BoardShell({
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const helloIdsRef = useRef<Set<string>>(new Set());
-  const loadedIdsRef = useRef<Set<string>>(new Set());
+  // A frame keeps its WindowProxy across navigations. Its Location object
+  // identifies the document whose load we saw, without reading a cross-origin URL.
+  const loadedDocuments = useRef(new Map<string, Location>());
   const prevBoardIdsRef = useRef<Set<string>>(new Set());
 
   // Fresh refs for the window message handler & one-shot sign-in so we never tear down listeners.
@@ -248,8 +250,8 @@ export default function BoardShell({
     for (const id of [...helloIdsRef.current]) {
       if (!valid.has(id)) helloIdsRef.current.delete(id);
     }
-    for (const id of [...loadedIdsRef.current]) {
-      if (!valid.has(id)) loadedIdsRef.current.delete(id);
+    for (const id of [...loadedDocuments.current.keys()]) {
+      if (!valid.has(id)) loadedDocuments.current.delete(id);
     }
     for (const id of prevBoardIdsRef.current) {
       if (!valid.has(id)) signIns.cancel(id);
@@ -285,7 +287,7 @@ export default function BoardShell({
   // A newly mounted frame gets the same ping in onLoad.
   useEffect(() => {
     for (const b of boards) {
-      if (signInNotices.get(b.id) !== 'waiting' || !loadedIdsRef.current.has(b.id)) continue;
+      if (signInNotices.get(b.id) !== 'waiting' || !loadedDocuments.current.has(b.id)) continue;
       const origin = boardOrigin(b);
       if (origin) iframeRefs.current.get(b.id)?.contentWindow?.postMessage({ type: 'msgboard:ping' }, origin);
     }
@@ -404,8 +406,12 @@ export default function BoardShell({
         }
       }
       if (!senderBoard) return;
-      if (loadedIdsRef.current.has(senderBoard.id)) {
-        signIns.receive(senderBoard, e.source as Window, d);
+      if (loadedDocuments.current.get(senderBoard.id) === (e.source as Window).location
+        && signIns.receive(senderBoard, e.source as Window, d) === 'navigating') {
+        // Retire the outgoing document. Only re-handshake after the invite load.
+        helloIdsRef.current.delete(senderBoard.id);
+        setFrameSwitchVisible(senderBoard.id, false);
+        return;
       }
 
       if (d.type === 'msgboard:hello') {
@@ -633,12 +639,12 @@ export default function BoardShell({
             <form
               className="am-add-board-popover"
               role="dialog"
-              aria-label={linkLabel}
+              aria-label="Add a board"
               onClick={(e) => e.stopPropagation()}
               onSubmit={submitAddBoard}
             >
               <div className="am-add-board-head">
-                <strong>{linkLabel}</strong>
+                <strong>Add a board</strong>
                 <button
                   type="button"
                   className="am-term-preview-close"
@@ -729,13 +735,15 @@ export default function BoardShell({
               title={b.name}
               allow="clipboard-write"
               onLoad={(ev) => {
-                loadedIdsRef.current.add(b.id);
+                const win = ev.currentTarget.contentWindow;
+                if (!win) return;
+                loadedDocuments.current.set(b.id, win.location);
                 signIns.loaded(b.id);
                 // Re-handshake on every load so external board reloads during sign-in recover cleanly.
                 helloIdsRef.current.delete(b.id);
                 setFrameSwitchVisible(b.id, false);
                 const origin = boardOrigin(b);
-                if (origin) ev.currentTarget.contentWindow?.postMessage({ type: 'msgboard:ping' }, origin);
+                if (origin) win.postMessage({ type: 'msgboard:ping' }, origin);
               }}
             />
           );

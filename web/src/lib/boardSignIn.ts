@@ -1,7 +1,12 @@
 import type { BoardInfo } from '../types';
 import { boardEmbedUrl, boardOrigin, normalizedBoardUrl, type BoardSignInRequest } from './boardLink';
+import { randomUUID } from './durableIntent';
 
-export type SignInNotice = 'waiting' | 'join_required' | 'unconfirmed';
+// Never render free text sent by a board.
+const boardErrors = ['expired', 'invalid', 'agent', 'already_signed_in', 'cancelled', 'unavailable'] as const;
+type BoardError = typeof boardErrors[number];
+export type SignInNotice = 'waiting' | 'join_required' | 'legacy' | 'unconfirmed'
+  | 'interrupted' | 'unsupported' | 'failed' | 'ended' | BoardError;
 export type SignInNotices = ReadonlyMap<string, SignInNotice>;
 
 type Attempt = {
@@ -9,7 +14,8 @@ type Attempt = {
   url: string;
   code?: string;
   phase: 'ready' | 'sent' | 'navigating' | 'loaded' | 'legacy';
-  timeout: number;
+  loads: number;
+  timeout?: number;
   expiry: number;
 };
 
@@ -35,10 +41,12 @@ export class BoardSignIns {
     this.attempts.delete(boardId);
   }
 
-  cancel = (boardId: string) => {
+  private finish(boardId: string, notice?: SignInNotice) {
     this.forget(boardId);
-    this.show(boardId);
-  };
+    this.show(boardId, notice);
+  }
+
+  cancel = (boardId: string) => this.finish(boardId);
 
   dispose = () => {
     for (const id of this.attempts.keys()) this.forget(id);
@@ -47,15 +55,10 @@ export class BoardSignIns {
   start({ boardId, cleanUrl, code }: BoardSignInRequest) {
     this.forget(boardId);
     this.attempts.set(boardId, {
-      id: crypto.randomUUID(), url: cleanUrl, code, phase: 'ready',
-      timeout: window.setTimeout(() => {
-        const a = this.attempts.get(boardId);
-        if (a?.phase === 'ready') this.forget(boardId);
-        this.show(boardId, 'unconfirmed');
-      }, 12_000),
+      id: randomUUID(), url: cleanUrl, code, phase: 'ready', loads: 0,
       expiry: window.setTimeout(() => {
-        this.forget(boardId);
-        this.show(boardId, 'unconfirmed');
+        // A legacy form may still be in use when AM stops tracking it.
+        this.finish(boardId, this.notices.get(boardId) === 'legacy' ? 'legacy' : 'ended');
       }, 15 * 60_000),
     });
     this.show(boardId, 'waiting');
@@ -63,35 +66,38 @@ export class BoardSignIns {
 
   loaded(boardId: string) {
     const a = this.attempts.get(boardId);
-    if (a?.phase === 'navigating') a.phase = 'loaded';
+    if (!a || a.phase === 'ready') return;
+    // A new document can't complete an in-memory attempt. For legacy navigation
+    // only the first load after replace can report a signed-in interface.
+    if (a.phase === 'sent') this.finish(boardId, 'interrupted');
+    else if (++a.loads === 1) a.phase = 'loaded';
+    else this.finish(boardId, 'legacy');
   }
 
   // Called only by BoardShell after checking both the frame window and its origin.
   receive(board: BoardInfo, frame: Window, data: Record<string, unknown>) {
     const a = this.attempts.get(board.id);
     if (!a || board.personal || normalizedBoardUrl(board) !== a.url) return;
-    const fail = () => {
-      this.forget(board.id);
-      this.show(board.id, 'unconfirmed');
-    };
     if (data.type === 'msgboard:hello' && data.version === 1) {
       if (a.phase === 'loaded') a.phase = 'legacy';
       if (a.phase !== 'ready') return;
       const code = a.code;
       delete a.code;
       try {
-        if (data.signIn === 1) {
+        if (Number.isSafeInteger(data.signIn) && Number(data.signIn) >= 1) {
           a.phase = 'sent';
           frame.postMessage({ type: 'am:sign-in', v: 1, attempt: a.id, code }, boardOrigin(board)!);
+          // Only a dispatched protocol request has a bounded response time.
+          a.timeout = window.setTimeout(() => this.show(board.id, 'unconfirmed'), 12_000);
         } else if (data.signIn === undefined) {
-          // Only legacy boards require the existing one-use embed navigation.
           a.phase = 'navigating';
           frame.location.replace(boardEmbedUrl(board, code));
+          this.show(board.id, 'legacy');
+          return 'navigating';
         } else {
-          // An unknown version must not downgrade to a URL containing the code.
-          fail();
+          this.finish(board.id, 'unsupported');
         }
-      } catch { fail(); }
+      } catch { this.finish(board.id, 'failed'); }
       return;
     }
     if (a.phase === 'legacy' && data.type === 'am:switch-visible' && data.visible === true) {
@@ -100,7 +106,10 @@ export class BoardSignIns {
     }
     if (a.phase !== 'sent' || data.type !== 'msgboard:sign-in' || data.v !== 1 || data.attempt !== a.id) return;
     if (data.status === 'signed_in') this.cancel(board.id);
-    if (data.status === 'error') fail();
+    if (data.status === 'error') {
+      const code = (data.error as { code?: unknown } | undefined)?.code;
+      this.finish(board.id, boardErrors.find(reason => reason === code) ?? 'failed');
+    }
     if (data.status === 'join_required') {
       window.clearTimeout(a.timeout);
       this.show(board.id, 'join_required');

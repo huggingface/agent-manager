@@ -3,7 +3,19 @@ import type { BoardInfo } from '../types';
 import type { SignInNotice } from '../lib/boardSignIn';
 import { normalizedBoardUrl, parseBoardInput, type BoardSignInRequest } from '../lib/boardLink';
 
-export const linkLabel = 'Join or sign in with link';
+const reasons = {
+  unconfirmed: 'If you’re still signed out, try a fresh link. The previous one may have been used.',
+  interrupted: 'The board reloaded. Check whether you’re signed in before trying a fresh link.',
+  unsupported: 'This board advertised an unsupported sign-in method.',
+  failed: 'The sign-in attempt failed. Try a fresh link.',
+  ended: 'AM stopped waiting after 15 minutes. Check the board before trying a fresh link.',
+  expired: 'This link has expired. Get a fresh link.',
+  invalid: 'This link is invalid or has already been used.',
+  agent: 'This link is for an agent. Use a member invite or device sign-in link.',
+  already_signed_in: 'You’re already signed in. Sign out on the board before switching accounts.',
+  cancelled: 'Sign-in was cancelled on the board.',
+  unavailable: 'The board could not complete sign-in. Check the board before trying again.',
+};
 
 export function BoardLinkHelp() {
   return (
@@ -34,29 +46,33 @@ export function BoardSignIn({
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
-  const retry = notice === 'unconfirmed';
+  const legacy = notice === 'legacy';
+  const retry = notice && notice !== 'waiting' && notice !== 'join_required';
+  const editing = open && (!notice || retry);
   if (!notice && !settings) return null;
 
   return (
     <div className={notice ? 'board-signin board-signin-notice' : 'board-signin'}>
-      {notice && (
+      {notice && !editing && (
         <div className="board-signin-text" role="status">
-          <strong>{retry ? 'Board added — sign-in not confirmed'
+          <strong>{legacy ? 'Finish joining or signing in on the board…'
+            : retry ? 'Sign-in not confirmed'
             : notice === 'join_required' ? 'Finish joining on the board' : 'Waiting for the board to confirm sign-in…'}</strong>
-          {retry && <div>If you’re still signed out, try a fresh link. The previous one may have been used.</div>}
+          {legacy ? <div>If you only see the sign-in page, try a fresh link.</div>
+            : retry && <div>{reasons[notice]}</div>}
         </div>
       )}
       <div className="board-settings-actions">
         {(!notice || retry) && (
-          <button type="button" className="btn-ghost" aria-expanded={open}
+          <button type="button" className={legacy ? 'btn-ghost board-retry-secondary' : 'btn-ghost'} aria-expanded={open}
             onClick={() => { setError(''); setOpen(!open); }}>
-            {open ? 'Close form' : retry ? 'Paste link again' : linkLabel}
+            {open ? 'Close form' : retry ? 'Paste link again' : 'Join or sign in with link'}
           </button>
         )}
-        {retry && <a className="btn-ghost" target="_blank" rel="noopener noreferrer" href={normalizedBoardUrl(board)!}>Open board separately</a>}
-        {notice && <button type="button" className="btn-ghost" onClick={() => onCancel(board.id)}>{retry ? 'Dismiss' : 'Cancel'}</button>}
+        {retry && !editing && <a className="btn-ghost" target="_blank" rel="noopener noreferrer" href={normalizedBoardUrl(board)!}>Open board separately</a>}
+        {notice && !editing && <button type="button" className="btn-ghost" onClick={() => onCancel(board.id)}>{retry ? 'Dismiss' : 'Cancel'}</button>}
       </div>
-      {open && (!notice || retry) && (
+      {editing && (
         <form className="board-sub-box" onSubmit={(e) => {
           e.preventDefault();
           const input = e.currentTarget.querySelector('input')!;
@@ -67,11 +83,12 @@ export function BoardSignIn({
           setOpen(false);
           onSignIn({ boardId: board.id, cleanUrl: parsed.cleanUrl, code: parsed.inviteCode });
         }}>
-          <BoardLinkHelp />
+          {legacy ? <div className="board-link-help">Submitting a new link reloads the board and clears any unfinished join form.</div>
+            : retry ? <div className="board-link-help">Paste a fresh invite or device sign-in link.</div> : <BoardLinkHelp />}
           <div className="board-link-ext">
             <input type="url" autoFocus autoComplete="off" spellCheck={false} required
               placeholder="Paste the full link" aria-label={`Join or sign-in link for ${board.name}`} />
-            <button type="submit" className="btn-primary">Continue</button>
+            <button type="submit" className="btn-primary">{legacy ? 'Replace link' : 'Continue'}</button>
           </div>
           {error && <div className="board-err" role="alert">{error}</div>}
         </form>
