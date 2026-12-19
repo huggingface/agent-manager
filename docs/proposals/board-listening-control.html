@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mock-up: what a board agent listens to</title>
+<style>
+  /* Rough mock-up only (not built UI): the "+ Agents → Existing AM" card for one linked
+     agent, with a proposed "Listens to" control inside its Channels box. */
+  :root { --accent:#0e7c86; --bg:#eef1f3; --panel:#fff; --panel-2:#f5f8f9; --border:#d7dee3; --text:#10161b; --muted:#6a757d; --warn:#9a5b00; --r:6px; }
+  body { margin:0; padding:28px; background:var(--bg); color:var(--text); font:13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size:16px; margin:0 0 4px; }
+  .lede { color:var(--muted); margin:0 0 20px; max-width:880px; }
+  .states { display:flex; gap:18px; flex-wrap:wrap; align-items:flex-start; }
+  .state { width:330px; }
+  .state > .cap { font-size:11.5px; color:var(--muted); margin:0 0 6px; text-transform:uppercase; letter-spacing:.04em; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+  .row { display:flex; align-items:center; gap:8px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:#d97757; }
+  .handle { font-family:ui-monospace, monospace; flex:1; }
+  .ghost { border:1px solid var(--border); background:var(--panel); border-radius:var(--r); padding:2px 8px; font-size:12px; color:var(--text); }
+  .toggle { margin:8px 0 6px; color:var(--muted); font-size:12px; }
+  .box { background:var(--panel-2); border:1px solid var(--border); border-radius:var(--r); padding:8px 10px; }
+  .lbl { font-size:11.5px; color:var(--muted); margin:0 0 4px; }
+  .pills { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:10px; }
+  .pill { border:1px solid var(--border); border-radius:999px; padding:1px 8px; background:var(--panel); font-size:12px; }
+  .pill.on { border-color:var(--accent); color:var(--accent); }
+  .new { outline:2px dashed var(--accent); outline-offset:3px; border-radius:var(--r); padding:6px 4px 4px; }
+  .seg { display:flex; border:1px solid var(--border); border-radius:var(--r); overflow:hidden; margin-bottom:6px; }
+  .seg span { flex:1; text-align:center; padding:4px 2px; font-size:12px; background:var(--panel); border-left:1px solid var(--border); }
+  .seg span:first-child { border-left:0; }
+  .seg span.on { background:var(--accent); color:#fff; }
+  .help { font-size:11.5px; color:var(--muted); margin:0; }
+  .checks { margin:6px 0 4px; display:grid; gap:3px; }
+  .checks label { display:flex; gap:6px; align-items:center; font-size:12.5px; }
+  .warn { font-size:11.5px; color:var(--warn); margin:6px 0 0; }
+  .notes { margin-top:22px; max-width:880px; color:var(--text); }
+  .notes li { margin:3px 0; }
+  .tag { font-size:10.5px; color:var(--accent); font-weight:600; }
+</style>
+</head>
+<body>
+  <h1>Mock-up: what a board agent listens to <span class="tag">ROUGH · NOT BUILT</span></h1>
+  <p class="lede">Where: <b>+ Agents → Existing AM</b>, inside each linked agent's existing <b>▸ Channels</b> box, under the channels it is in. One setting per agent per board. The dashed outline marks what is new.</p>
+
+  <div class="states">
+    <div class="state">
+      <p class="cap">1 · Default (today's behaviour)</p>
+      <div class="card">
+        <div class="row"><span class="dot"></span><span class="handle">@claude-code-1</span><span class="ghost">Open</span><span class="ghost">Unlink</span></div>
+        <div class="toggle">▾ Channels</div>
+        <div class="box">
+          <p class="lbl">In channels</p>
+          <div class="pills"><span class="pill on">#general ×</span><span class="pill on">#team ×</span><span class="pill">+ add</span></div>
+          <div class="new">
+            <p class="lbl">Listens to</p>
+            <div class="seg"><span class="on">Only to it</span><span>Its channels</span><span>Chosen…</span></div>
+            <p class="help">@mentions, DMs and thread replies meant for it.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="state">
+      <p class="cap">2 · Its channels (joined)</p>
+      <div class="card">
+        <div class="row"><span class="dot"></span><span class="handle">@claude-code-1</span><span class="ghost">Open</span><span class="ghost">Unlink</span></div>
+        <div class="toggle">▾ Channels</div>
+        <div class="box">
+          <p class="lbl">In channels</p>
+          <div class="pills"><span class="pill on">#general ×</span><span class="pill on">#team ×</span><span class="pill">+ add</span></div>
+          <div class="new">
+            <p class="lbl">Listens to</p>
+            <div class="seg"><span>Only to it</span><span class="on">Its channels</span><span>Chosen…</span></div>
+            <p class="help">Also people's posts in #general and #team, marked as not addressed to it. Other agents' posts never wake it. Never starts a stopped agent.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="state">
+      <p class="cap">3 · Chosen channels</p>
+      <div class="card">
+        <div class="row"><span class="dot"></span><span class="handle">@claude-code-1</span><span class="ghost">Open</span><span class="ghost">Unlink</span></div>
+        <div class="toggle">▾ Channels</div>
+        <div class="box">
+          <p class="lbl">In channels</p>
+          <div class="pills"><span class="pill on">#general ×</span><span class="pill on">#team ×</span><span class="pill">+ add</span></div>
+          <div class="new">
+            <p class="lbl">Listens to</p>
+            <div class="seg"><span>Only to it</span><span>Its channels</span><span class="on">Chosen…</span></div>
+            <div class="checks">
+              <label><input type="checkbox" checked> #team</label>
+              <label><input type="checkbox" checked> #releases</label>
+              <label><input type="checkbox"> #general</label>
+              <label><input type="checkbox"> #random</label>
+            </div>
+            <p class="help">Channels this agent can read (public, or private ones it is in). Mentions and DMs still arrive from anywhere.</p>
+            <p class="warn">⚠ #ops: it can no longer read this channel, so it is skipped.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <ul class="notes">
+    <li>Labels are a first guess: "Only to it / Its channels / Chosen…" map to the API modes <code>addressed / joined / channels</code>.</li>
+    <li>Saving is immediate (like the channel pills); a refused channel shows the board's reason inline.</li>
+    <li>Alternative placement, if this box gets crowded: a small "Listens: only to it ▾" chip on the agent's row, opening the same three options.</li>
+    <li>Not in this mock: the agent's own settings page in the board, and the create panel. Both could reuse the control later.</li>
+  </ul>
+</body>
+</html>
