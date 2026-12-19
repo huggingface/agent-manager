@@ -33,16 +33,6 @@ interface BoardChrome {
   view: string;
 }
 
-// Two looks for the unified bar's tabs, kept side by side while the design is being chosen:
-// connected (the tab in front joins the page below) or detached (separate rounded tabs).
-const TAB_LOOK_KEY = 'am:topbar-tabs';
-function saveTabLook(detached: boolean) {
-  try { window.localStorage.setItem(TAB_LOOK_KEY, detached ? 'detached' : 'connected'); } catch { /* storage denied */ }
-}
-function initialTabLook(): boolean {
-  try { return window.localStorage.getItem(TAB_LOOK_KEY) === 'detached'; } catch { return false; }
-}
-
 interface PreviewTarget {
   boardId: string;
   principalId: number;
@@ -121,7 +111,6 @@ export default function BoardShell({
   // Whenever the active frame is loading, errored, signed out, or older, AM shows a single fallback button.
   const [switchVisibleIds, setSwitchVisibleIds] = useState<Set<string>>(() => new Set());
   const [chromeMap, setChromeMap] = useState<Record<string, BoardChrome>>({});
-  const [detachedTabs, setDetachedTabs] = useState(initialTabLook);
 
   // Inline "+ Add board" popover anchored from the tab bar's + button (M1).
   const [addBoardOpen, setAddBoardOpen] = useState(false);
@@ -563,7 +552,7 @@ export default function BoardShell({
     if (origin && frame?.contentWindow) frame.contentWindow.postMessage({ type: 'am:chrome-open', target }, origin);
   };
   const showBar = unified ? !settingsOpen : !tabsHidden;
-  const barStyle = `${unified ? ' am-topbar' : ''}${unified && detachedTabs ? ' tabs-detached' : ''}`;
+  const barStyle = `${unified ? ' am-topbar' : ''}`;
   const tabsBar = showBar && (
     <div className={`board-tabs-bar${barStyle}`} role="tablist" aria-label={unified ? 'Agent Manager and boards' : 'Boards'}>
       {unified ? (
@@ -572,11 +561,7 @@ export default function BoardShell({
           role="tab"
           aria-selected={amActive}
           className={`board-tab board-tab-am${amActive ? ' on' : ''}`}
-          onClick={(e) => {
-            // Test switch between the two tab looks: shift-click the logo. The choice is remembered in this browser.
-            if (e.shiftKey) { setDetachedTabs((v) => { saveTabLook(!v); return !v; }); return; }
-            setAddBoardOpen(false); onOpenAm();
-          }}
+          onClick={() => { setAddBoardOpen(false); onOpenAm(); }}
           title="Agent Manager"
           aria-label={!amActive && amUnread > 0 ? `Agent Manager, ${amUnread} unread` : 'Agent Manager'}
         >
