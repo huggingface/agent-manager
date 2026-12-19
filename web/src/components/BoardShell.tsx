@@ -44,7 +44,6 @@ export default function BoardShell({
   unified,
   barHidden,
   amActive,
-  amUnread,
   settingsOpen,
   theme,
   onToggleTheme,
@@ -76,8 +75,6 @@ export default function BoardShell({
   /** Phone, with an agent on screen: the unified bar steps aside. */
   barHidden: boolean;
   amActive: boolean;
-  /** Agents with output not yet read, shown on the AM tab while a board is in front. */
-  amUnread: number;
   settingsOpen: boolean;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -566,10 +563,9 @@ export default function BoardShell({
           className={`board-tab board-tab-am${amActive ? ' on' : ''}`}
           onClick={() => { setAddBoardOpen(false); onOpenAm(); }}
           title="Agent Manager"
-          aria-label={!amActive && amUnread > 0 ? `Agent Manager, ${amUnread} unread` : 'Agent Manager'}
+          aria-label="Agent Manager"
         >
           <AmMark className="board-tab-ico" />
-          {!amActive && amUnread > 0 && <span className="board-tab-badge">{amUnread > 99 ? '99+' : amUnread}</span>}
         </button>
       ) : showFallbackAm && (
         <button

@@ -1562,7 +1562,6 @@ export default function App() {
         unified={unifiedBar}
         barHidden={isMobile && mobileStage && viewMode === 'am'}
         amActive={viewMode === 'am'}
-        amUnread={unread.size}
         settingsOpen={settingsOpen}
         theme={theme}
         onToggleTheme={toggleTheme}
