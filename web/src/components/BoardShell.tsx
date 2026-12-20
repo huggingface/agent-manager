@@ -666,7 +666,15 @@ export default function BoardShell({
   const chromeKey = chrome ? `${chrome.welcome}${chrome.analytics}${chrome.settings}` : '';
   useEffect(() => {
     if (!unified || !showBar) return;
-    tabsListRef.current?.querySelector('.board-tab.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    const list = tabsListRef.current;
+    if (!list) return;
+    const reveal = () => list.querySelector('.board-tab.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    reveal();
+    // A width change alone (a phone turned to portrait, a window made narrower) can hide it too.
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(reveal);
+    ro.observe(list);
+    return () => ro.disconnect();
   }, [unified, showBar, amActive, activeBoardId, boards.length, chromeKey]);
   const barStyle = `${unified ? ' am-topbar' : ''}`;
   const tabsBar = showBar && (
