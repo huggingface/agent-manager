@@ -61,7 +61,8 @@ const SCENARIOS = [
 ];
 
 // `stage`: on a phone, start on the selected view (true) or on the sidebar list
-// (false) — the Settings button lives in the sidebar.
+// (false) — the Settings button lives in the sidebar, or in the top bar, which a
+// phone hides while an agent is on screen.
 async function visit(profile, scenario, { stage = true, want: wantOnly = null } = {}) {
   const mobile = profile === 'mobile';
   const ctx = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
@@ -126,7 +127,7 @@ async function panelOpens(page, mobile) {
   const back = () => page.locator('.brand .icon-btn[title="Back"]').click();
   const tab = (l) => page.locator('.settings-navitem', { hasText: l }).click();
   const rowOf = (name) => page.locator('.sidebar .row.session:not(.nested)').filter({ has: page.locator('.name', { hasText: new RegExp(`^${name}$`) }) });
-  const settingsBtn = page.locator('.icon-btn[title="Settings"]').first();
+  const settingsBtn = page.locator('button[title="Settings"]').first();
   const out = {};
   for (const pass of ['cold', 'warm']) {
     const r = (out[pass] = {});

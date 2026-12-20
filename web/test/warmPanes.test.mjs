@@ -88,7 +88,7 @@ try {
   });
   for (const [label, go] of [
     ['the Overview', () => page.locator('.sidebar').getByText('overview', { exact: true }).click()],
-    ['Settings', () => page.locator('.sidebar button[title*="ettings"]').first().click()],
+    ['Settings', () => page.locator('button[title="Settings"]').first().click()],
   ]) {
     await go();
     await page.waitForTimeout(400);

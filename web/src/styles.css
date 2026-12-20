@@ -2525,6 +2525,10 @@ a.btn-ghost { text-decoration: none; }
 @media (max-width: 720px) {
   :root { --topbar-h: 40px; }
   .app.with-topbar { top: calc(var(--vv-top, 0px) + var(--topbar-h)); height: calc(var(--vvh, 100dvh) - var(--topbar-h)); margin-top: 0; }
+  /* The bar and the board follow the same visual-viewport rectangle as the app, so with the
+     keyboard up the bar stays on screen and the board's composer stays above the keyboard. */
+  .board-tabs-bar.am-topbar { top: var(--vv-top, 0px); left: var(--vv-left, 0px); right: auto; width: var(--vvw, 100%); }
+  .board-shell.under-topbar { inset: auto; top: calc(var(--vv-top, 0px) + var(--topbar-h)); left: var(--vv-left, 0px); width: var(--vvw, 100%); height: calc(var(--vvh, 100dvh) - var(--topbar-h)); }
   .am-topbar .board-tab-am { padding: 0 13px; }
   .am-topbar .board-tab-action { padding: 0 10px; }
 }

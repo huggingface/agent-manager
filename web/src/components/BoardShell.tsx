@@ -139,6 +139,7 @@ export default function BoardShell({
   const [previewMode, setPreviewMode] = useState<'reader' | 'tail'>('tail');
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
+  const tabsListRef = useRef<HTMLDivElement | null>(null);
   const helloIdsRef = useRef<Set<string>>(new Set());
   const loadedIdsRef = useRef<Set<string>>(new Set());
   const prevBoardIdsRef = useRef<Set<string>>(new Set());
@@ -660,6 +661,13 @@ export default function BoardShell({
     if (origin && frame?.contentWindow) frame.contentWindow.postMessage({ type: 'am:chrome-open', target }, origin);
   };
   const showBar = unified ? !settingsOpen && !barHidden : !tabsHidden;
+  // The tabs scroll in their own strip. Keep the one in front on screen: when it is chosen,
+  // and when the strip narrows because the board's buttons appear on the right.
+  const chromeKey = chrome ? `${chrome.welcome}${chrome.analytics}${chrome.settings}` : '';
+  useEffect(() => {
+    if (!unified || !showBar) return;
+    tabsListRef.current?.querySelector('.board-tab.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }, [unified, showBar, amActive, activeBoardId, boards.length, chromeKey]);
   const barStyle = `${unified ? ' am-topbar' : ''}`;
   const tabsBar = showBar && (
     <div className={`board-tabs-bar${barStyle}`} role="tablist" aria-label={unified ? 'Agent Manager and boards' : 'Boards'}>
@@ -686,7 +694,7 @@ export default function BoardShell({
           <span>AM</span>
         </button>
       )}
-      <div className="board-tabs-list">
+      <div className="board-tabs-list" ref={tabsListRef}>
         {boards.map((b) => {
           const count = unreadMap[b.id] || 0;
           const isOn = activeBoard?.id === b.id && !(unified && amActive);
