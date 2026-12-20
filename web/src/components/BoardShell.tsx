@@ -17,13 +17,22 @@ import ConversationView from './conversation/ConversationView';
 import WatchRemoteLog from './WatchRemoteLog';
 import WatchTerminal from './WatchTerminal';
 import StateLogo from './StateLogo';
-import { AM_MARK_ICON, AmMark, CloseGlyph, PlusGlyph } from './icons';
+import { AM_MARK_ICON, AmMark, BarsGlyph, CloseGlyph, InfoGlyph, MoonGlyph, PlusGlyph, SlidersGlyph, SunGlyph } from './icons';
 
 
 export interface PendingOpenDm {
   boardId: string;
   principalId: number;
   seq: number;
+}
+
+// The board's own top buttons, as the board reports them (am:chrome). With the unified top
+// bar the board hides its brand row and AM draws these buttons, pressing them by message.
+interface BoardChrome {
+  welcome: boolean;
+  analytics: boolean;
+  settings: boolean;
+  view: string;
 }
 
 interface PreviewTarget {
@@ -34,6 +43,14 @@ interface PreviewTarget {
 
 export default function BoardShell({
   active,
+  unified,
+  barHidden,
+  amActive,
+  settingsOpen,
+  theme,
+  onToggleTheme,
+  onOpenSettings,
+  onOpenBoard,
   boards,
   links,
   sessions,
@@ -57,6 +74,16 @@ export default function BoardShell({
   onPendingAuthorizeHandled,
 }: {
   active: boolean;
+  /** One top bar for AM and the boards (desktop). Off: the bar is drawn in the board view only. */
+  unified: boolean;
+  /** Phone, with an agent on screen: the unified bar steps aside. */
+  barHidden: boolean;
+  amActive: boolean;
+  settingsOpen: boolean;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onOpenSettings: () => void;
+  onOpenBoard: (id: string) => void;
   boards: BoardInfo[];
   links: BoardLink[];
   sessions: Session[];
@@ -95,6 +122,7 @@ export default function BoardShell({
   authorizeCapableRef.current = authorizeCapableIds;
   const pendingAuthRef = useRef<{ boardId: string; nonce: string; openModal: boolean; channelId: number | null } | null>(null);
   const [modalAuthNote, setModalAuthNote] = useState<string | null>(null);
+  const [chromeMap, setChromeMap] = useState<Record<string, BoardChrome>>({});
 
   // Inline "+ Add board" popover anchored from the tab bar's + button (M1).
   const [addBoardOpen, setAddBoardOpen] = useState(false);
@@ -123,6 +151,8 @@ export default function BoardShell({
   const linksRef = useRef(links); linksRef.current = links;
   const sessionsRef = useRef(sessions); sessionsRef.current = sessions;
   const tabsHiddenRef = useRef(tabsHidden); tabsHiddenRef.current = tabsHidden;
+  const unifiedRef = useRef(unified); unifiedRef.current = unified;
+  const themeRef = useRef(theme); themeRef.current = theme;
   const pendingDmRef = useRef(pendingOpenDm); pendingDmRef.current = pendingOpenDm;
   const pendingSignInRef = useRef(pendingSignIn); pendingSignInRef.current = pendingSignIn;
 
@@ -384,7 +414,7 @@ export default function BoardShell({
     const isVisible = activeRef.current && activeBoardIdRef.current === b.id;
     const linkedIds = linksRef.current.filter((l) => l.boardId === b.id).map((l) => l.principalId);
     frame.contentWindow.postMessage({ type: 'msgboard:active', active: isVisible }, origin);
-    frame.contentWindow.postMessage({ type: 'msgboard:tabs', hidden: tabsHiddenRef.current }, origin);
+    frame.contentWindow.postMessage({ type: 'msgboard:tabs', hidden: !unifiedRef.current && tabsHiddenRef.current }, origin);
     frame.contentWindow.postMessage({
       type: 'am:host',
       agents: linkedIds,
@@ -392,13 +422,17 @@ export default function BoardShell({
       agentsModal: true,
       icon: AM_MARK_ICON,
       color: '#0e7c86', // AM's accent; the board accepts exactly #rrggbb
+      // Unified top bar: the board hides its brand row, reports its own buttons (am:chrome)
+      // and follows AM's light/dark. A board that does not know these fields ignores them.
+      chrome: unifiedRef.current,
+      scheme: themeRef.current,
     }, origin);
   }, []);
 
   // Re-sync active/host/tabs state whenever view visibility, active tab, or links change.
   useEffect(() => {
     for (const b of boards) sendStateToBoard(b);
-  }, [active, activeBoardId, boards, links, tabsHidden, sendStateToBoard]);
+  }, [active, activeBoardId, boards, links, tabsHidden, unified, theme, sendStateToBoard]);
 
   // Flush pending read-only DM/profile navigation into the target board frame once ready.
   useEffect(() => {
@@ -447,6 +481,21 @@ export default function BoardShell({
           d.visible,
           typeof d.canAuthorizeInvite === 'boolean' ? d.canAuthorizeInvite : undefined,
         );
+        return;
+      }
+      if (d.type === 'am:chrome') {
+        const next: BoardChrome = {
+          welcome: d.welcome === true,
+          analytics: d.analytics === true,
+          settings: d.settings === true,
+          view: d.view === 'settings' || d.view === 'analytics' ? d.view : '',
+        };
+        setChromeMap((prev) => {
+          const cur = prev[senderBoard!.id];
+          if (cur && cur.welcome === next.welcome && cur.analytics === next.analytics
+            && cur.settings === next.settings && cur.view === next.view) return prev;
+          return { ...prev, [senderBoard!.id]: next };
+        });
         return;
       }
       if (d.type === 'msgboard:unread' && Number.isInteger(d.count) && d.count >= 0) {
@@ -597,53 +646,115 @@ export default function BoardShell({
   const showFallbackAm = !activeBoard || !switchVisibleIds.has(activeBoard.id);
   const modalBoard = agentModal && activeBoard && agentModal.boardId === activeBoard.id ? activeBoard : null;
 
-  return (
-    <div className={`board-shell${active ? '' : ' board-hidden'}`} aria-hidden={!active}>
-      {!tabsHidden && (
-        <div className="board-tabs-bar" role="tablist" aria-label="Boards">
-          {showFallbackAm && (
+  // Unified: the bar sits above both AM and the boards, AM is its first tab, and the
+  // buttons on the right belong to whichever view is in front.
+  // Only while that board's page is really on screen: a stopped Personal board has no frame,
+  // and its last report would leave buttons that press nothing.
+  const frameLive = !!activeBoard && mountedIds.includes(activeBoard.id)
+    && (!activeBoard.personal || (activeBoard.ready && personalSignedIn));
+  const chrome = unified && !amActive && activeBoard && frameLive ? chromeMap[activeBoard.id] : undefined;
+  const pressBoardButton = (target: 'welcome' | 'analytics' | 'settings') => {
+    if (!activeBoard) return;
+    const origin = boardOrigin(activeBoard);
+    const frame = iframeRefs.current.get(activeBoard.id);
+    if (origin && frame?.contentWindow) frame.contentWindow.postMessage({ type: 'am:chrome-open', target }, origin);
+  };
+  const showBar = unified ? !settingsOpen && !barHidden : !tabsHidden;
+  const barStyle = `${unified ? ' am-topbar' : ''}`;
+  const tabsBar = showBar && (
+    <div className={`board-tabs-bar${barStyle}`} role="tablist" aria-label={unified ? 'Agent Manager and boards' : 'Boards'}>
+      {unified ? (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={amActive}
+          className={`board-tab board-tab-am${amActive ? ' on' : ''}`}
+          onClick={() => { setAddBoardOpen(false); onOpenAm(); }}
+          title="Agent Manager"
+          aria-label="Agent Manager"
+        >
+          <AmMark className="board-tab-ico" />
+        </button>
+      ) : showFallbackAm && (
+        <button
+          type="button"
+          className="board-tab board-tab-am"
+          onClick={onOpenAm}
+          title="Switch to Agent Manager"
+        >
+          <AmMark className="board-tab-ico" />
+          <span>AM</span>
+        </button>
+      )}
+      <div className="board-tabs-list">
+        {boards.map((b) => {
+          const count = unreadMap[b.id] || 0;
+          const isOn = activeBoard?.id === b.id && !(unified && amActive);
+          return (
             <button
+              key={b.id}
               type="button"
-              className="board-tab board-tab-am"
-              onClick={onOpenAm}
-              title="Switch to Agent Manager"
+              role="tab"
+              aria-selected={isOn}
+              className={`board-tab${isOn ? ' on' : ''}`}
+              onClick={() => { setAddBoardOpen(false); if (unified) onOpenBoard(b.id); else onSelectBoard(b.id); }}
+              title={b.personal ? 'Personal board (embedded in this Space)' : b.url}
             >
-              <AmMark className="board-tab-ico" />
-              <span>AM</span>
+              <span>{b.name}</span>
+              {count > 0 && <span className="board-tab-badge">{count > 99 ? '99+' : count}</span>}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={`board-tab board-tab-add${addBoardOpen ? ' on' : ''}`}
+          onClick={() => {
+            setAddErr(null);
+            // The add-board form lives in the board view; from AM, go there first.
+            if (unified && amActive && activeBoard) { onOpenBoard(activeBoard.id); setAddBoardOpen(true); }
+            else setAddBoardOpen((v) => !v);
+          }}
+          title="Add a board"
+          aria-label="Add a board"
+          aria-expanded={addBoardOpen}
+        >
+          <PlusGlyph className="board-tab-ico" />
+        </button>
+      </div>
+      {unified && (
+        <div className="board-tabs-right">
+          {chrome?.welcome && (
+            <button type="button" className="board-tab board-tab-action" onClick={() => pressBoardButton('welcome')} title="Welcome guide" aria-label="Welcome guide">
+              <InfoGlyph className="board-tab-ico" />
             </button>
           )}
-          <div className="board-tabs-list">
-            {boards.map((b) => {
-              const count = unreadMap[b.id] || 0;
-              const isOn = activeBoard?.id === b.id;
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isOn}
-                  className={`board-tab${isOn ? ' on' : ''}`}
-                  onClick={() => { setAddBoardOpen(false); onSelectBoard(b.id); }}
-                  title={b.personal ? 'Personal board (embedded in this Space)' : b.url}
-                >
-                  <span>{b.name}</span>
-                  {count > 0 && <span className="board-tab-badge">{count > 99 ? '99+' : count}</span>}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              className={`board-tab board-tab-add${addBoardOpen ? ' on' : ''}`}
-              onClick={() => { setAddErr(null); setAddBoardOpen((v) => !v); }}
-              title="Add a board"
-              aria-label="Add a board"
-              aria-expanded={addBoardOpen}
-            >
-              <PlusGlyph className="board-tab-ico" />
+          {chrome?.analytics && (
+            <button type="button" className={`board-tab board-tab-action${chrome.view === 'analytics' ? ' on' : ''}`} onClick={() => pressBoardButton('analytics')} title="Analytics" aria-label="Analytics">
+              <BarsGlyph className="board-tab-ico" />
             </button>
-          </div>
+          )}
+          {chrome?.settings ? (
+            <button type="button" className={`board-tab board-tab-action${chrome.view === 'settings' ? ' on' : ''}`} onClick={() => pressBoardButton('settings')} title="Board settings" aria-label="Board settings">
+              <SlidersGlyph className="board-tab-ico" />
+            </button>
+          ) : amActive && (
+            <button type="button" className="board-tab board-tab-action" onClick={onOpenSettings} title="Settings" aria-label="Settings">
+              <SlidersGlyph className="board-tab-ico" />
+            </button>
+          )}
+          <button type="button" className="board-tab board-tab-action" onClick={onToggleTheme} title="Toggle light / dark" aria-label="Toggle light / dark">
+            {theme === 'dark' ? <MoonGlyph className="board-tab-ico" /> : <SunGlyph className="board-tab-ico" />}
+          </button>
         </div>
       )}
+    </div>
+  );
+
+  return (
+    <>
+    {unified && tabsBar}
+    <div className={`board-shell${active ? '' : ' board-hidden'}${unified ? ' under-topbar' : ''}`} aria-hidden={!active}>
+      {!unified && tabsBar}
 
       <div className="board-stage">
         {addBoardOpen && (
@@ -759,6 +870,8 @@ export default function BoardShell({
                 // Re-handshake on every load so external board reloads during sign-in recover cleanly.
                 helloIdsRef.current.delete(b.id);
                 setFrameSwitchVisible(b.id, false);
+                // A new document reports its own buttons again, or never does (an older board).
+                setChromeMap((prev) => { if (!(b.id in prev)) return prev; const n = { ...prev }; delete n[b.id]; return n; });
                 const origin = boardOrigin(b);
                 if (origin) ev.currentTarget.contentWindow?.postMessage({ type: 'msgboard:ping' }, origin);
               }}
@@ -868,5 +981,6 @@ export default function BoardShell({
         })()}
       </div>
     </div>
+    </>
   );
 }

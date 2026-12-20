@@ -582,6 +582,10 @@ export default function App() {
     const t = window.setInterval(refreshBoards, 2500);
     return () => window.clearInterval(t);
   }, [personalStarting, refreshBoards]);
+  // One top bar for AM and the boards: AM is its first tab, and the sidebar's logo,
+  // settings and light/dark buttons live there. On a phone it gives way while an agent
+  // is on screen (the stage has its own back bar and needs the height).
+  const unifiedBar = boards.length > 0;
   const openBoardsView = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     setViewMode('board');
@@ -1565,6 +1569,14 @@ export default function App() {
     {boards.length > 0 && (
       <BoardShell
         active={viewMode === 'board' && !settingsOpen}
+        unified={unifiedBar}
+        barHidden={isMobile && mobileStage && viewMode === 'am'}
+        amActive={viewMode === 'am'}
+        settingsOpen={settingsOpen}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenBoard={(id) => { setActiveBoardId(id); openBoardsView(); }}
         boards={boards}
         links={boardLinks}
         sessions={tree.sessions}
@@ -1592,7 +1604,7 @@ export default function App() {
         onPendingAuthorizeHandled={() => setPendingBoardAuthorize(null)}
       />
     )}
-    <div className={`app${settingsOpen ? ' app-suspended' : ''}${isMobile ? (mobileStage ? ' m-stage' : ' m-home') : ''}`}>
+    <div className={`app${unifiedBar && !(isMobile && mobileStage) ? ' with-topbar' : ''}${settingsOpen ? ' app-suspended' : ''}${isMobile ? (mobileStage ? ' m-stage' : ' m-home') : ''}`}>
       {showBucket ? (
         <BucketPrompt waiting={bucketWaiting} onAttached={() => setBucketWaiting(true)} onSkip={skipBucket} />
       ) : showWelcome && (
@@ -1691,6 +1703,7 @@ export default function App() {
         onOpenBoards={boards.length > 0 ? openBoardsView : undefined}
         boardUnread={boardUnread}
         boards={boards}
+        unifiedBar={unifiedBar}
       />
 
       <div className="main">

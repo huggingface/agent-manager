@@ -2495,6 +2495,40 @@ a.btn-ghost { text-decoration: none; }
 .board-shell.board-hidden { visibility: hidden; pointer-events: none; z-index: -1; }
 .board-tabs-bar { height: 34px; flex: none; display: flex; align-items: stretch; background: var(--panel); border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .board-tabs-bar::-webkit-scrollbar { display: none; }
+/* Unified top bar: one bar above AM and the boards. AM is the first tab; the buttons on
+   the right belong to the view in front. */
+:root { --topbar-h: 31px; }
+.board-tabs-bar.am-topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 36; height: var(--topbar-h); }
+.am-topbar .board-tab-am { background: transparent; padding: 0 14px; }
+.am-topbar .board-tab-am .board-tab-ico { width: 16px; height: 13.7px; color: var(--accent); }
+.am-topbar .board-tab-am.on { background: var(--bg); }
+/* The tab in front is marked by its background and weight alone: no underline. */
+.am-topbar .board-tab.on { box-shadow: none; }
+.am-topbar .board-tab-action { padding: 0 11px; }
+.am-topbar .board-tab-action.on { box-shadow: none; color: var(--accent); }
+/* The + stands beside bold tab names: a heavier stroke than AM's thin glyphs. */
+.am-topbar .board-tab-add { color: var(--text); }
+.am-topbar .board-tab-add .board-tab-ico { stroke-width: 1.5; }
+/* Unread count on a tab: a small tinted rectangle like AM's other tags, set on the text's line, never a round pill. */
+.am-topbar .board-tab-badge { min-width: 0; height: 15px; padding: 0 4px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font: 600 10.5px/15px var(--font-mono); }
+/* Many boards or a narrow window: the tabs scroll in their own strip and never slide under the buttons on the right. */
+.board-tabs-bar.am-topbar { overflow: hidden; }
+.am-topbar .board-tab { flex: none; }
+.am-topbar .board-tabs-list { overflow-x: auto; scrollbar-width: none; }
+.am-topbar .board-tabs-list::-webkit-scrollbar { display: none; }
+.am-topbar .board-tabs-right { background: var(--panel); }
+.board-shell.under-topbar { top: var(--topbar-h); }
+.app.with-topbar { height: calc(100% - var(--topbar-h)); margin-top: var(--topbar-h); }
+.brand.brand-slim { padding: 8px 14px; }
+/* Phones: a taller bar for fingers. The app follows the visual viewport (see the phone block
+   above), so the bar's height comes off its top and its height, not off a margin. */
+@media (max-width: 720px) {
+  :root { --topbar-h: 40px; }
+  .app.with-topbar { top: calc(var(--vv-top, 0px) + var(--topbar-h)); height: calc(var(--vvh, 100dvh) - var(--topbar-h)); margin-top: 0; }
+  .am-topbar .board-tab-am { padding: 0 13px; }
+  .am-topbar .board-tab-action { padding: 0 10px; }
+}
+.brand .brand-label { font: 600 11px/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .board-tabs-list { display: flex; align-items: stretch; min-width: 0; flex: 1; }
 .board-tabs-right { display: flex; align-items: stretch; flex: none; margin-left: auto; border-left: 1px solid var(--border); }
 .board-tab { border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--muted); padding: 0 12px; font: 500 12.5px/1 var(--font-sans); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
