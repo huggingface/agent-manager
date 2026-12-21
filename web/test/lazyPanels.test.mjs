@@ -60,7 +60,7 @@ async function open({ restore = 'overview', focused = null, mobile = false, stag
 // A top-level row by its exact name: `files` must not match the group's `g-files`.
 const row = (page, name) => page.locator('.sidebar .row.session:not(.nested)').filter({ has: page.locator('.name', { hasText: new RegExp(`^${name}$`) }) });
 const CARD = '.ov-tile, .ov-card';
-const openSettings = (page) => page.locator('.icon-btn[title="Settings"]').first().click();
+const openSettings = (page) => page.locator('button[title="Settings"]').first().click();
 const tab = (page, label) => page.locator('.settings-navitem', { hasText: label }).click();
 const failure = (page) => page.locator('.lazy-failed');
 

@@ -114,7 +114,7 @@ try {
 
   await check('Settings -> Agents lists Antigravity CLI and no Gemini CLI', async () => {
     const { ctx, page } = await open();
-    await page.locator('.icon-btn[title="Settings"]').click();
+    await page.locator('button[title="Settings"]').click();
     await page.locator('.agent-row .ar-name', { hasText: 'Antigravity CLI' }).waitFor({ timeout: 10_000 });
     assert.equal(await page.locator('.agent-row .ar-name', { hasText: 'Gemini' }).count(), 0);
     await ctx.close();
@@ -126,7 +126,7 @@ try {
       status: 200, contentType: 'application/json',
       body: JSON.stringify({ providers: {}, generatedAt: new Date().toISOString() }),
     }));
-    await page.locator('.icon-btn[title="Settings"]').click();
+    await page.locator('button[title="Settings"]').click();
     await page.locator('.settings-navitem', { hasText: 'Usage' }).click();
     await page.locator('.usage-card').first().waitFor({ timeout: 10_000 });
     assert.equal(await page.locator('.usage-card .usage-head', { hasText: 'Antigravity CLI' }).count(), 1);
@@ -136,7 +136,7 @@ try {
 
   await check('editing a legacy cli: "gemini" cron requires an explicit replacement instead of auto-selecting Claude', async () => {
     const { ctx, page } = await open();
-    await page.locator('.icon-btn[title="Settings"]').click();
+    await page.locator('button[title="Settings"]').click();
     await page.locator('.settings-navitem', { hasText: 'Cron' }).click();
     const row = page.locator('.cron-table tbody tr', { hasText: 'legacy-gem-job' });
     await row.waitFor({ timeout: 10_000 });

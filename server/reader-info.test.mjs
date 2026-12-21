@@ -393,7 +393,7 @@ try {
     `titles: ${JSON.stringify(await rowActions.evaluateAll((bs) => bs.map((b) => b.title)))}`);
   check('and that control archives',
     /archive/i.test(await rowActions.first().getAttribute('title') || ''));
-  await page.locator('.sidebar .set-btn, .sidebar button[title="Settings"]').first().click();
+  await page.locator('.sidebar .set-btn, button[title="Settings"]').first().click();
   const traceRow = page.locator('.setting-row', { hasText: 'Open a shared trace' });
   await traceRow.waitFor({ state: 'visible', timeout: 10_000 });
   check('opening a shared trace moved to Settings, with its own input',

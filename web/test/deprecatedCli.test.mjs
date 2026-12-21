@@ -90,7 +90,7 @@ try {
     const banner = page.locator('.deprecated-banner');
     await banner.waitFor({ timeout: 10_000 });
     assert.match(await banner.innerText(), /Deprecated fixture is deprecated/);
-    await page.locator('.icon-btn[title="Settings"]').click();
+    await page.locator('button[title="Settings"]').click();
     const agentRow = page.locator('.agent-row', { hasText: 'Deprecated fixture' });
     await agentRow.waitFor({ timeout: 10_000 });
     assert.equal(await agentRow.locator('.deprecated-tag', { hasText: 'deprecated' }).count(), 1);
@@ -99,7 +99,7 @@ try {
 
   await check('Cron hides deprecated CLI for new jobs but preserves it when editing an existing one', async () => {
     const { ctx, page } = await open();
-    await page.locator('.icon-btn[title="Settings"]').click();
+    await page.locator('button[title="Settings"]').click();
     await page.locator('.settings-navitem', { hasText: 'Cron' }).click();
     const row = page.locator('.cron-table tbody tr', { hasText: 'dep-job' });
     await row.waitFor({ timeout: 10_000 });
