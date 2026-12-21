@@ -175,7 +175,7 @@ RUN PW="$(node -p 'require("/tmp/web-package.json").devDependencies.playwright.r
 
 # The personal msgboard AM runs on 127.0.0.1 and serves at /board/ (server/src/boards.js).
 # Its own venv, so agents' Python environments can't break it. MSGBOARD_REF pins the version (a commit of msgboard's main branch).
-ARG MSGBOARD_REF=e3c4f77e7911ca2bfe7f8aa24d80bf3f1fdd7876
+ARG MSGBOARD_REF=62381e02ff34897ff22df906aac6a7c3bbacbd56
 RUN uv venv /opt/msgboard --python /usr/bin/python3 \
       && uv pip install --python /opt/msgboard/bin/python "msgboard @ git+https://github.com/huggingface/msgboard@${MSGBOARD_REF}" \
       && chmod -R a+rX /opt/msgboard \
