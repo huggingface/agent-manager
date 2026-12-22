@@ -1,3 +1,5 @@
+import { BoardLinkHelp, BoardSignIn, MissingBoardCode } from './BoardSignIn';
+import type { BoardSignIns, SignInNotices } from '../lib/boardSignIn';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import * as api from '../api';
@@ -5,10 +7,9 @@ import {
   boardEmbedUrl,
   boardInputKeyStatus,
   boardOrigin,
-  normalizedBoardUrl,
   parseBoardInput,
   type PendingBoardAuthorize,
-  type PendingBoardSignIn,
+  type BoardSignInRequest,
 } from '../lib/boardLink';
 import type { BoardInfo, BoardLink, Cli, Session } from '../types';
 import { isRemote, REMOTE_STATE_LABEL, STATE_LABEL } from '../types';
@@ -68,8 +69,8 @@ export default function BoardShell({
   onSignInBoard,
   pendingOpenDm,
   onPendingDmHandled,
-  pendingSignIn,
-  onPendingSignInHandled,
+  signIns,
+  signInNotices,
   pendingAuthorize = null,
   onPendingAuthorizeHandled,
 }: {
@@ -98,11 +99,11 @@ export default function BoardShell({
   onUnreadTotal: (n: number) => void;
   onRefreshTree: () => Promise<unknown>;
   onBoardsChanged: () => void;
-  onSignInBoard: (req: Omit<PendingBoardSignIn, 'seq'>) => void;
+  onSignInBoard: (req: BoardSignInRequest) => void;
   pendingOpenDm: PendingOpenDm | null;
   onPendingDmHandled: () => void;
-  pendingSignIn: PendingBoardSignIn | null;
-  onPendingSignInHandled: () => void;
+  signIns: BoardSignIns;
+  signInNotices: SignInNotices;
   pendingAuthorize?: PendingBoardAuthorize | null;
   onPendingAuthorizeHandled?: () => void;
 }) {
@@ -141,9 +142,10 @@ export default function BoardShell({
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const tabsListRef = useRef<HTMLDivElement | null>(null);
   const helloIdsRef = useRef<Set<string>>(new Set());
-  const loadedIdsRef = useRef<Set<string>>(new Set());
+  // Legacy only. Some browsers change Location on navigation, but isolated
+  // cross-site frames can retain it. Protocol sign-in uses the ping nonce.
+  const loadedDocuments = useRef(new Map<string, Location>());
   const prevBoardIdsRef = useRef<Set<string>>(new Set());
-  const consumedSignInSeqRef = useRef<number>(0);
 
   // Fresh refs for the window message handler & one-shot sign-in so we never tear down listeners.
   const activeRef = useRef(active); activeRef.current = active;
@@ -155,7 +157,6 @@ export default function BoardShell({
   const unifiedRef = useRef(unified); unifiedRef.current = unified;
   const themeRef = useRef(theme); themeRef.current = theme;
   const pendingDmRef = useRef(pendingOpenDm); pendingDmRef.current = pendingOpenDm;
-  const pendingSignInRef = useRef(pendingSignIn); pendingSignInRef.current = pendingSignIn;
 
   const personalBoard = useMemo(() => boards.find((b) => b.personal) ?? null, [boards]);
   const activeBoard = useMemo(
@@ -208,31 +209,6 @@ export default function BoardShell({
     frame.contentWindow.postMessage({ type: 'am:request-agent-invite', nonce }, origin);
     return true;
   }, []);
-
-  // L1 browser-only one-shot sign-in: keep iframe `src` permanently clean and
-  // navigate once via `contentWindow.location.replace(...)` to the exact same board URL.
-  const tryRedeemSignIn = useCallback((board: BoardInfo, frame: HTMLIFrameElement): boolean => {
-    const p = pendingSignInRef.current;
-    if (!p || p.boardId !== board.id || p.seq === consumedSignInSeqRef.current) return false;
-    const expectedUrl = normalizedBoardUrl(board);
-    if (board.personal || !expectedUrl || expectedUrl !== p.cleanUrl) {
-      consumedSignInSeqRef.current = p.seq;
-      onPendingSignInHandled();
-      return false;
-    }
-    const win = frame.contentWindow;
-    if (!win) return false;
-    consumedSignInSeqRef.current = p.seq;
-    onPendingSignInHandled();
-    helloIdsRef.current.delete(board.id);
-    setFrameSwitchVisible(board.id, false);
-    try {
-      win.location.replace(boardEmbedUrl(board, p.code));
-      return true;
-    } catch {
-      return false;
-    }
-  }, [onPendingSignInHandled, setFrameSwitchVisible]);
 
   // Per-device sign-in for the personal board: reuse a valid browser token, or redeem a fresh one-time link.
   const personalBoardReady = !!(personalBoard && personalBoard.ready);
@@ -305,15 +281,11 @@ export default function BoardShell({
     for (const id of [...helloIdsRef.current]) {
       if (!valid.has(id)) helloIdsRef.current.delete(id);
     }
-    for (const id of [...loadedIdsRef.current]) {
-      if (!valid.has(id)) loadedIdsRef.current.delete(id);
+    for (const id of [...loadedDocuments.current.keys()]) {
+      if (!valid.has(id)) loadedDocuments.current.delete(id);
     }
-    if (
-      pendingSignInRef.current
-      && prevBoardIdsRef.current.has(pendingSignInRef.current.boardId)
-      && !valid.has(pendingSignInRef.current.boardId)
-    ) {
-      onPendingSignInHandled();
+    for (const id of prevBoardIdsRef.current) {
+      if (!valid.has(id)) signIns.cancel(id);
     }
     prevBoardIdsRef.current = valid;
     setSwitchVisibleIds((prev) => {
@@ -340,18 +312,18 @@ export default function BoardShell({
       }
       return changed ? next : prev;
     });
-  }, [boards, activeBoard, personalBoard, personalSignedIn, onPendingSignInHandled]);
+  }, [boards, activeBoard, personalBoard, personalSignedIn, signIns]);
 
-  // Redeem pending L1 sign-in immediately if the target frame is already mounted and loaded.
+  // Ask an already loaded frame for a fresh capability announcement.
+  // A newly mounted frame gets the same ping in onLoad.
   useEffect(() => {
-    if (!pendingSignIn) return;
-    const b = boards.find((x) => x.id === pendingSignIn.boardId);
-    if (!b) return;
-    const frame = iframeRefs.current.get(b.id);
-    if (frame && loadedIdsRef.current.has(b.id)) {
-      tryRedeemSignIn(b, frame);
+    for (const b of boards) {
+      if (signInNotices.get(b.id) !== 'waiting' || !loadedDocuments.current.has(b.id)) continue;
+      const origin = boardOrigin(b);
+      const win = iframeRefs.current.get(b.id)?.contentWindow;
+      if (origin && win) signIns.ping(b.id, win, origin);
     }
-  }, [pendingSignIn, boards, mountedIds, tryRedeemSignIn]);
+  }, [signInNotices, boards, signIns]);
 
   // Clear preview and agent modal whenever leaving board view or switching boards.
   useEffect(() => {
@@ -373,6 +345,14 @@ export default function BoardShell({
   useEffect(() => {
     if (!active) setAddBoardOpen(false);
   }, [active]);
+
+  // The shell stays mounted when the popover closes. Drop any pasted link.
+  useEffect(() => {
+    if (!addBoardOpen) {
+      setAddName('');
+      setAddUrl('');
+    }
+  }, [addBoardOpen]);
 
   // Close terminal preview or Add-board popover on Escape (unless typing inside preview composer).
   useEffect(() => {
@@ -462,6 +442,14 @@ export default function BoardShell({
         }
       }
       if (!senderBoard) return;
+      const legacySignal = (d.type === 'msgboard:hello' && d.signIn === undefined) || d.type === 'am:switch-visible';
+      if ((!legacySignal || loadedDocuments.current.get(senderBoard.id) === (e.source as Window).location)
+        && signIns.receive(senderBoard, e.source as Window, d) === 'navigating') {
+        // Retire the outgoing document. Only re-handshake after the invite load.
+        helloIdsRef.current.delete(senderBoard.id);
+        setFrameSwitchVisible(senderBoard.id, false);
+        return;
+      }
 
       if (d.type === 'msgboard:hello') {
         helloIdsRef.current.add(senderBoard.id);
@@ -596,7 +584,7 @@ export default function BoardShell({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [onBoardsChanged, onOpenAm, onOpenSession, onPendingDmHandled, requestBoardAuthorize, sendStateToBoard, setFrameSwitchVisible]);
+  }, [onBoardsChanged, onOpenAm, onOpenSession, onPendingDmHandled, requestBoardAuthorize, sendStateToBoard, setFrameSwitchVisible, signIns]);
 
   const previewSession = useMemo(
     () => (active && previewTarget ? sessions.find((s) => s.id === previewTarget.sessionId) ?? null : null),
@@ -617,7 +605,7 @@ export default function BoardShell({
     e.preventDefault();
     setAddErr(null);
     if (/[?&]invite=/i.test(addName)) {
-      setAddErr('Paste the sign-in link in the address field, not the label.');
+      setAddErr('Paste the join or sign-in link in the address field, not the label.');
       return;
     }
     const parsed = parseBoardInput(addUrl);
@@ -627,8 +615,6 @@ export default function BoardShell({
       // Strictly strip `?invite=` in the browser: AM's server only ever receives the clean board URL.
       const label = addName.trim() || new URL(parsed.cleanUrl).hostname;
       const added = await api.addBoard(label, parsed.cleanUrl);
-      setAddName('');
-      setAddUrl('');
       setAddBoardOpen(false);
       onBoardsChanged();
       onSelectBoard(added.id);
@@ -772,13 +758,17 @@ export default function BoardShell({
     <div className={`board-shell${active ? '' : ' board-hidden'}${unified ? ' under-topbar' : ''}`} aria-hidden={!active}>
       {!unified && tabsBar}
 
+      {activeBoard && signInNotices.has(activeBoard.id) && (
+        <BoardSignIn key={activeBoard.id} board={activeBoard} notice={signInNotices.get(activeBoard.id)}
+          onSignIn={onSignInBoard} onCancel={signIns.cancel} />
+      )}
       <div className="board-stage">
         {addBoardOpen && (
           <div className="am-popover-backdrop" onClick={() => { if (!addBusy) setAddBoardOpen(false); }}>
             <form
               className="am-add-board-popover"
               role="dialog"
-              aria-label="Add external board"
+              aria-label="Add a board"
               onClick={(e) => e.stopPropagation()}
               onSubmit={submitAddBoard}
             >
@@ -794,9 +784,7 @@ export default function BoardShell({
                   <CloseGlyph />
                 </button>
               </div>
-              <div className="s-help">
-                Paste a board URL, or a <em>Sign in on another device</em> link (<code>?invite=…</code> stays in this browser) to sign in right away. On that board, find it in <strong>Settings → Personal</strong> (or click your name in the bottom left).
-              </div>
+              <BoardLinkHelp />
               <input
                 type="text"
                 placeholder="Label (optional, e.g. Team)"
@@ -807,16 +795,12 @@ export default function BoardShell({
               <input
                 type="url"
                 autoFocus
-                placeholder="https://… or https://…/?invite=…"
+                placeholder="Board URL or full link" aria-label="Board URL or full link" autoComplete="off" spellCheck={false}
                 value={addUrl}
                 onChange={(e) => setAddUrl(e.target.value)}
                 required
               />
-              {boardInputKeyStatus(addUrl) === 'no-key' && (
-                <div className="board-key-warn" role="status">
-                  No <code>?invite=</code> sign-in key in this link — you&apos;ll need to sign in on the board tab after adding it, or paste a <em>Sign in on another device</em> link to sign in right away.
-                </div>
-              )}
+              {boardInputKeyStatus(addUrl) === 'no-key' && <MissingBoardCode />}
               {addErr && <div className="board-err" role="alert">{addErr}</div>}
               <div className="am-add-board-foot">
                 <button
@@ -880,16 +864,17 @@ export default function BoardShell({
               title={b.name}
               allow="clipboard-write"
               onLoad={(ev) => {
-                loadedIdsRef.current.add(b.id);
-                // If a one-time browser-only sign-in link is queued for this board, navigate once now.
-                if (tryRedeemSignIn(b, ev.currentTarget)) return;
+                const win = ev.currentTarget.contentWindow;
+                if (!win) return;
+                loadedDocuments.current.set(b.id, win.location);
+                signIns.loaded(b.id);
                 // Re-handshake on every load so external board reloads during sign-in recover cleanly.
                 helloIdsRef.current.delete(b.id);
                 setFrameSwitchVisible(b.id, false);
                 // A new document reports its own buttons again, or never does (an older board).
                 setChromeMap((prev) => { if (!(b.id in prev)) return prev; const n = { ...prev }; delete n[b.id]; return n; });
                 const origin = boardOrigin(b);
-                if (origin) ev.currentTarget.contentWindow?.postMessage({ type: 'msgboard:ping' }, origin);
+                if (origin) signIns.ping(b.id, win, origin);
               }}
             />
           );

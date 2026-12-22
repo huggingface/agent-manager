@@ -2592,11 +2592,31 @@ a.btn-ghost { text-decoration: none; }
 
 /* Inline "+ Add board" popover from the board tab bar (M1). */
 .am-popover-backdrop { position: absolute; inset: 0; z-index: 44; background: transparent; }
-.am-add-board-popover { position: absolute; top: 8px; left: 12px; width: 340px; max-width: calc(100% - 24px); padding: 13px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--panel); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28); display: flex; flex-direction: column; gap: 9px; animation: am-fade-in 0.12s ease-out; }
+.am-add-board-popover { max-height: calc(100% - 16px); overflow: auto; position: absolute; top: 8px; left: 12px; width: 340px; max-width: calc(100% - 24px); padding: 13px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--panel); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28); display: flex; flex-direction: column; gap: 9px; animation: am-fade-in 0.12s ease-out; }
 .am-add-board-head { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; }
 .am-add-board-popover input { width: 100%; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; }
 .am-add-board-popover input:focus { outline: none; border-color: var(--accent); }
 .am-add-board-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
+
+/* External board sign-in, shared by the board tab and Settings. */
+.board-link-help, .board-signin-text { font-size: 13px; line-height: 1.5; color: var(--muted); }
+.board-link-help strong, .board-signin-text strong { color: var(--text); }
+.board-signin { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.board-signin .board-sub-box { flex-basis: 100%; min-width: 0; }
+.board-signin .board-retry-secondary { background: transparent; border-color: transparent; text-decoration: underline; }
+.board-signin-text { flex: 1 1 280px; }
+.board-signin-notice { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.board-shell > .board-signin-notice { border-width: 0 0 1px; border-radius: 0; max-height: 55%; overflow: auto; }
+.board-settings-head > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.board-phone-tip { display: none; }
+@media (max-width: 700px) {
+  .board-phone-tip { display: inline; }
+  .board-signin .btn-ghost, .board-signin .btn-primary, .board-signin input,
+  .board-add-inline button, .am-add-board-popover button { min-height: 44px; }
+  .board-signin .btn-ghost { display: inline-flex; align-items: center; font-size: 12px; padding: 9px 8px; }
+  .boards-settings .board-add-inline input, .board-signin input, .am-add-board-popover input { min-width: 0; max-width: 100%; font-size: 16px; }
+  .boards-settings .board-add-inline input { flex: 1 1 100%; }
+}
 
 /* Centered BoardAgentModal + shared modal helpers (M2 / M4). */
 .am-board-agent-modal { max-width: 520px; }
