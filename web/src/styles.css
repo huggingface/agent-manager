@@ -2534,8 +2534,8 @@ a.btn-ghost { text-decoration: none; }
 .tu-val { font-size: 9px; font-weight: 600; color: var(--text); min-width: 21px; text-align: right; }
 .tu-val.is-warn { color: var(--tu-warn); }
 .tu-val.is-danger { color: var(--danger); }
-/* Equal visual weight for 1d and 7d monetary windows (e.g. Antigravity, OpenCode). */
-.tu-val-cost { font-weight: 500; min-width: 0; text-align: left; }
+/* Equal visual weight for 1d and 7d monetary windows, matching quota percentage typography. */
+.tu-val-cost { flex: 1; min-width: 0; text-align: right; }
 /* Unavailable quota slot (e.g. Codex 5h on weekly-only plans): kept stacked and greyed out. */
 .tu-row.is-off { opacity: 0.42; }
 .tu-row.is-off .tu-track { background: color-mix(in srgb, var(--muted) 22%, transparent); }

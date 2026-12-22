@@ -262,7 +262,11 @@ try {
   assert.equal(await page.locator('.tu-item[data-provider="codex"] .tu-row.is-off').count(), 1);
   assert.ok(codexText.includes('20%'));
 
-  // Verify Antigravity 1d and 7d have equal visual weight (fontWeight, fontSize, color)
+  // Verify Antigravity 1d and 7d have equal visual weight and match quota percentage typography
+  const pctStyle = await page.locator('.tu-item[data-provider="claude"] .tu-val').first().evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { weight: cs.fontWeight, size: cs.fontSize, color: cs.color };
+  });
   const agyStyles = await page.locator('.tu-item[data-provider="antigravity"] .tu-val-cost').evaluateAll((els) =>
     els.map((el) => {
       const cs = getComputedStyle(el);
@@ -275,6 +279,9 @@ try {
   assert.equal(agyStyles[0].weight, agyStyles[1].weight);
   assert.equal(agyStyles[0].size, agyStyles[1].size);
   assert.equal(agyStyles[0].color, agyStyles[1].color);
+  assert.equal(agyStyles[0].weight, pctStyle.weight);
+  assert.equal(agyStyles[0].size, pctStyle.size);
+  assert.equal(agyStyles[0].color, pctStyle.color);
 
   // Verify micro-bar fills are visible (>= 3px tall) and inside the 31px topbar
   const fillHeights = await page.locator('.tu-strip-full .tu-fill').evaluateAll((els) =>
