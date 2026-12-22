@@ -2540,7 +2540,7 @@ a.btn-ghost { text-decoration: none; }
 .tu-row.is-off { opacity: 0.42; }
 .tu-row.is-off .tu-track { background: color-mix(in srgb, var(--muted) 22%, transparent); }
 .tu-row.is-off .tu-val { color: var(--muted); font-weight: 500; }
-/* Compact narrow/phone trigger (replaces full strip <= 920px so tabs never crowd). */
+/* Narrow/tablet trigger (721–920 px); hidden on phones (<= 720 px) so mobile keeps full width for board tabs. */
 .tu-compact-btn { display: none; border: 0; background: transparent; color: var(--text); padding: 0 9px; align-items: center; gap: 5px; cursor: pointer; font: 600 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tu-compact-btn:hover, .tu-compact-btn.on { background: var(--panel-2); }
 .tu-compact-dot { width: 6px; height: 6px; border-radius: 2px; flex-shrink: 0; }
@@ -2550,6 +2550,9 @@ a.btn-ghost { text-decoration: none; }
 @media (max-width: 920px) {
   .tu-strip-full { display: none; }
   .tu-compact-btn { display: inline-flex; }
+}
+@media (max-width: 720px) {
+  .topbar-usage { display: none; }
 }
 /* Anchored usage detail popover. */
 .tu-backdrop { position: fixed; inset: 0; z-index: 45; background: transparent; }

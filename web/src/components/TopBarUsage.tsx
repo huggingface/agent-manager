@@ -124,7 +124,23 @@ export default function TopBarUsage({
   const [usage, setUsage] = useState<Usage | null>(() => getCachedUsage().usage);
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [isPhone, setIsPhone] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 720px)').matches
+      : false,
+  );
   const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(max-width: 720px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsPhone(e.matches);
+      if (e.matches) setOpen(false);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const load = useCallback(async (force = false) => {
     if (inFlightRef.current) return;
@@ -148,6 +164,7 @@ export default function TopBarUsage({
   }, [fetchUsage]);
 
   useEffect(() => {
+    if (isPhone) return undefined;
     const snap = getCachedUsage();
     const delay = snap.usage && Date.now() - snap.fetchedAt < REFRESH_MS ? 0 : initialDelayMs;
     const startTimer = window.setTimeout(() => { void load(false); }, delay);
@@ -165,7 +182,7 @@ export default function TopBarUsage({
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [load, initialDelayMs]);
+  }, [load, initialDelayMs, isPhone]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -177,7 +194,7 @@ export default function TopBarUsage({
   }, [open]);
 
   const model = useMemo(() => buildTopBarUsage(usage?.providers), [usage]);
-  if (model.items.length === 0) return null;
+  if (isPhone || model.items.length === 0) return null;
 
   return (
     <div className="topbar-usage" role="region" aria-label="Active harness usage (last 7 days)">

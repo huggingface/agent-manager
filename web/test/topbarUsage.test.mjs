@@ -325,21 +325,33 @@ try {
     await page.screenshot({ path: path.join(shotsDir, 'hot-dark.png'), clip: { x: 0, y: 0, width: 1180, height: 110 } });
   }
 
-  // Phone viewport (390x844): compact trigger visible, full strip hidden, zero horizontal overflow
+  // Narrow / tablet viewport (820x640): compact trigger visible, full strip hidden, popover fits inside viewport
+  const tabletCtx = await browser.newContext({ viewport: { width: 820, height: 640 }, deviceScaleFactor: 2 });
+  const tabletPage = await tabletCtx.newPage();
+  await tabletPage.goto(baseUrl, { waitUntil: 'networkidle' });
+  await tabletPage.locator('.tu-compact-btn').waitFor({ state: 'visible' });
+  assert.equal(await tabletPage.locator('.tu-strip-full').isVisible(), false);
+  assert.equal(await tabletPage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+  await tabletPage.locator('.tu-compact-btn').click();
+  await tabletPage.locator('.tu-popover').waitFor({ state: 'visible' });
+  const popBox = await tabletPage.locator('.tu-popover').boundingBox();
+  assert.ok(popBox && popBox.x >= 0 && popBox.x + popBox.width <= 820, `Popover overflows tablet viewport: ${JSON.stringify(popBox)}`);
+  if (shotsDir) {
+    await tabletPage.screenshot({ path: path.join(shotsDir, 'tablet-popover.png'), clip: { x: 0, y: 0, width: 820, height: 400 } });
+  }
+  await tabletCtx.close();
+
+  // Phone viewport (390x640): topbar usage is hidden (<= 720px) so mobile keeps full width for board tabs, and skips /api/usage
+  let phoneUsageHits = 0;
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 640 }, deviceScaleFactor: 2 });
   const phonePage = await phoneCtx.newPage();
+  phonePage.on('request', (r) => { if (r.url().includes('/api/usage')) phoneUsageHits++; });
   await phonePage.goto(baseUrl, { waitUntil: 'networkidle' });
-  await phonePage.locator('.tu-compact-btn').waitFor({ state: 'visible' });
-  assert.equal(await phonePage.locator('.tu-strip-full').isVisible(), false);
+  await phonePage.waitForTimeout(150);
+  assert.equal(await phonePage.locator('.topbar-usage').count(), 0);
+  assert.equal(phoneUsageHits, 0);
   assert.equal(await phonePage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
-  await phonePage.locator('.tu-compact-btn').click();
-  await phonePage.locator('.tu-popover').waitFor({ state: 'visible' });
-  const popBox = await phonePage.locator('.tu-popover').boundingBox();
-  assert.ok(popBox && popBox.x >= 0 && popBox.x + popBox.width <= 390, `Popover overflows phone viewport: ${JSON.stringify(popBox)}`);
-
-  if (shotsDir) {
-    await phonePage.screenshot({ path: path.join(shotsDir, 'phone-popover.png'), clip: { x: 0, y: 0, width: 390, height: 420 } });
-  }
+  await phoneCtx.close();
 
   assert.deepEqual(pageErrors, []);
   console.log('topbarUsage.test.mjs: all unit & Chromium checks passed');
