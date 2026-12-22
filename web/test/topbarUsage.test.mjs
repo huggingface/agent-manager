@@ -22,6 +22,7 @@ let server;
 try {
   // ---- 1. Pure module unit tests ----
   const libOut = path.join(tmp, 'topbarUsage.mjs');
+  const storeOut = path.join(tmp, 'usageStore.mjs');
   await build({
     entryPoints: [path.join(webDir, 'src/lib/topbarUsage.ts')],
     outfile: libOut,
@@ -29,7 +30,21 @@ try {
     format: 'esm',
     platform: 'neutral',
   });
+  await build({
+    entryPoints: [path.join(webDir, 'src/lib/usageStore.ts')],
+    outfile: storeOut,
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+  });
   const { buildTopBarUsage, fmtBarCost, fmtResetCompact } = await import(pathToFileURL(libOut).href);
+  const {
+    getCachedUsage,
+    isUsageCacheFresh,
+    mergeProviderUsage,
+    resetUsageCache,
+    setCachedUsage,
+  } = await import(pathToFileURL(storeOut).href);
 
   // Cost formatting
   assert.equal(fmtBarCost(0), '$0');
@@ -116,6 +131,40 @@ try {
   });
   assert.deepEqual(costOnly.compact, { label: '$188', color: '#3186ff', severity: 'normal' });
 
+  // Active Claude/Codex with null quota stay in quota mode (two greyed-out rows, no bar $)
+  const missingQuota = buildTopBarUsage({
+    claude: { tokensWeek: 5000, costToday: 4.5, costWeek: 32.0, quota: null },
+    codex: { tokensWeek: 9000, costToday: 1.2, costWeek: 18.0, quota: {} },
+  });
+  assert.equal(missingQuota.items.length, 2);
+  assert.equal(missingQuota.items[0].kind, 'quota');
+  assert.equal(missingQuota.items[0].fiveHour.available, false);
+  assert.equal(missingQuota.items[0].weekly.available, false);
+  assert.equal(missingQuota.items[1].kind, 'quota');
+  assert.equal(missingQuota.items[1].fiveHour.available, false);
+  assert.equal(missingQuota.items[1].weekly.available, false);
+
+  // usageStore: partial merge never marks whole cache fresh, and older aggregate cannot overwrite newer provider
+  resetUsageCache();
+  mergeProviderUsage('claude', { tokensWeek: 100, quota: { weekly: { usedPercent: 91 } } }, 2000, 2050);
+  assert.equal(isUsageCacheFresh(300_000, 2100), false, 'partial 1/7 merge must not mark full cache fresh');
+  // Delayed aggregate response whose request started at t=1000 (< 2000) must not overwrite Claude's 91% with 5%
+  const merged = setCachedUsage(
+    {
+      providers: {
+        claude: { tokensWeek: 100, quota: { weekly: { usedPercent: 5 } } },
+        codex: { tokensWeek: 200, quota: { weekly: { usedPercent: 20 } } },
+      },
+      generatedAt: new Date(2100).toISOString(),
+    },
+    1000,
+    2100,
+  );
+  assert.equal(merged.providers.claude.quota.weekly.usedPercent, 91);
+  assert.equal(merged.providers.codex.quota.weekly.usedPercent, 20);
+  assert.equal(isUsageCacheFresh(300_000, 2200), true);
+  resetUsageCache();
+
   // Empty / inactive set
   assert.equal(buildTopBarUsage({}).items.length, 0);
   assert.equal(buildTopBarUsage({}).compact, null);
@@ -132,6 +181,7 @@ try {
 
         function Harness() {
           const [opened, setOpened] = useState(0);
+          const [popoverOpen, setPopoverOpen] = useState(false);
           const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light');
           const [mode, setMode] = useState('live');
           window.__setScenario = (nextTheme, nextMode) => {
@@ -150,9 +200,15 @@ try {
                 <div className="board-tabs-list">
                   <button type="button" role="tab" className="board-tab"><span>Personal</span></button>
                   <button type="button" role="tab" className="board-tab"><span>Team</span><span className="board-tab-badge">3</span></button>
-                  <button type="button" className="board-tab board-tab-add"><PlusGlyph className="board-tab-ico" /></button>
+                  <button type="button" role="tab" className="board-tab board-tab-add"><PlusGlyph className="board-tab-ico" /></button>
                 </div>
-                <TopBarUsage key={mode} onOpenUsage={() => setOpened((n) => n + 1)} fetchUsage={fetchUsage} initialDelayMs={0} />
+                <TopBarUsage
+                  key={mode}
+                  onOpenUsage={() => setOpened((n) => n + 1)}
+                  onPopoverOpenChange={setPopoverOpen}
+                  fetchUsage={fetchUsage}
+                  initialDelayMs={0}
+                />
                 <div className="board-tabs-right">
                   <button type="button" className="board-tab board-tab-action"><SlidersGlyph className="board-tab-ico" /></button>
                   <button type="button" className="board-tab board-tab-action">
@@ -160,7 +216,7 @@ try {
                   </button>
                 </div>
               </div>
-              <div style={{ marginTop: 48, padding: 16, fontSize: 12, color: 'var(--muted)' }}>
+              <div className={popoverOpen ? 'board-frame covered' : 'board-frame'} style={{ top: 48, height: 120 }} data-testid="frame-probe">
                 opened-usage-count:<span data-testid="opened">{opened}</span>
               </div>
             </div>
@@ -233,9 +289,17 @@ try {
       }
     }
     if (url.pathname === '/api/usage') {
-      const mode = url.searchParams.get('mode') === 'hot' ? 'hot' : 'live';
+      const mode = url.searchParams.get('mode') || 'live';
+      const allSeven = {
+        ...hotSample,
+        pi: { tokensToday: 1e6, costToday: 1.5, tokensWeek: 2e7, costWeek: 12.0, quota: null },
+        opencode: { tokensToday: 2e6, costToday: 2.5, tokensWeek: 3e7, costWeek: 24.0, quota: null },
+        hermes: { tokensToday: 3e6, costToday: 3.5, tokensWeek: 4e7, costWeek: 36.0, quota: null },
+        openclaw: { tokensToday: 4e6, costToday: 4.5, tokensWeek: 5e7, costWeek: 48.0, quota: null },
+      };
+      const providers = mode === 'hot' ? hotSample : mode === 'seven' ? allSeven : sample;
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ providers: mode === 'hot' ? hotSample : sample, generatedAt: new Date().toISOString() }));
+      res.end(JSON.stringify({ providers, generatedAt: new Date().toISOString() }));
       return;
     }
     res.writeHead(404).end();
@@ -294,9 +358,11 @@ try {
     await page.screenshot({ path: path.join(shotsDir, 'live-light.png'), clip: { x: 0, y: 0, width: 1180, height: 110 } });
   }
 
-  // Click opens popover with details and Full Usage button
+  // Click opens popover, covers board frame, moves focus into dialog, and Full Usage works
   await page.locator('.tu-item[data-provider="claude"]').click();
   await page.locator('.tu-popover').waitFor();
+  assert.equal(await page.getByTestId('frame-probe').evaluate((el) => el.classList.contains('covered')), true);
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('tu-popover')), true);
   const popText = await page.locator('.tu-popover').innerText();
   assert.ok(popText.includes('Claude Code') && popText.includes('Codex') && popText.includes('Antigravity CLI'));
   assert.ok(popText.includes('4 unused hidden'));
@@ -305,16 +371,46 @@ try {
     await page.screenshot({ path: path.join(shotsDir, 'live-light-popover.png'), clip: { x: 0, y: 0, width: 1180, height: 390 } });
   }
 
-  // Clicking Full Usage invokes onOpenUsage and closes popover
+  // Clicking Full Usage invokes onOpenUsage, uncovers frame, and closes popover
   await page.getByRole('button', { name: 'Full Usage →' }).click();
   assert.equal(await page.locator('.tu-popover').count(), 0);
+  assert.equal(await page.getByTestId('frame-probe').evaluate((el) => el.classList.contains('covered')), false);
   assert.equal(await page.getByTestId('opened').innerText(), '1');
 
-  // Reopen and close with Escape
+  // Reopen, focus Refresh, press Escape -> closes popover and restores focus to trigger
   await page.locator('.tu-item[data-provider="codex"]').click();
   await page.locator('.tu-popover').waitFor();
+  await page.getByRole('button', { name: 'Refresh' }).focus();
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.tu-popover').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-provider')), 'codex');
+
+  // Short viewport (921x360) with all 7 active harnesses: popover stays within viewport and Full Usage is reachable
+  await page.setViewportSize({ width: 921, height: 360 });
+  await page.evaluate(() => window.__setScenario('light', 'seven'));
+  await page.locator('.tu-item[data-provider="openclaw"]').waitFor();
+  await page.locator('.tu-item[data-provider="claude"]').click();
+  await page.locator('.tu-popover').waitFor();
+  const shortPopBox = await page.locator('.tu-popover').boundingBox();
+  const fullBtnBox = await page.getByRole('button', { name: 'Full Usage →' }).boundingBox();
+  assert.ok(shortPopBox && shortPopBox.y + shortPopBox.height <= 360, `Short viewport popover overflowed: ${JSON.stringify(shortPopBox)}`);
+  assert.ok(fullBtnBox && fullBtnBox.y + fullBtnBox.height <= 360, `Full Usage unreachable at 360px height: ${JSON.stringify(fullBtnBox)}`);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1180, height: 420 });
+
+  // Light-theme warning text contrast >= 4.5:1 against white panel
+  await page.evaluate(() => window.__setScenario('light', 'hot'));
+  await page.locator('.tu-item[data-provider="codex"] .tu-val.is-warn').waitFor();
+  const warnContrast = await page.locator('.tu-item[data-provider="codex"] .tu-val.is-warn').evaluate((el) => {
+    const rgb = getComputedStyle(el).color.match(/\d+/g).map(Number);
+    const lum = (c) => {
+      const s = c / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    const L = 0.2126 * lum(rgb[0]) + 0.7152 * lum(rgb[1]) + 0.0722 * lum(rgb[2]);
+    return (1 + 0.05) / (L + 0.05);
+  });
+  assert.ok(warnContrast >= 4.5, `Light warning text contrast too low: ${warnContrast.toFixed(2)}`);
 
   // Dark + near-limit check
   await page.evaluate(() => window.__setScenario('dark', 'hot'));

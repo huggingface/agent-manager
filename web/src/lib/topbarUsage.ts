@@ -5,11 +5,13 @@ export interface UsageProviderMeta {
   label: string;
   shortLabel: string;
   color: string;
+  /** Subscription plan that uses stacked 5h/7d quota bars instead of bar dollar rows. */
+  quotaPlan?: boolean;
 }
 
 export const USAGE_PROVIDERS: readonly UsageProviderMeta[] = [
-  { id: 'claude', label: 'Claude Code', shortLabel: 'Claude', color: '#d97757' },
-  { id: 'codex', label: 'Codex', shortLabel: 'Codex', color: '#5eb6a6' },
+  { id: 'claude', label: 'Claude Code', shortLabel: 'Claude', color: '#d97757', quotaPlan: true },
+  { id: 'codex', label: 'Codex', shortLabel: 'Codex', color: '#5eb6a6', quotaPlan: true },
   { id: 'antigravity', label: 'Antigravity CLI', shortLabel: 'AGY', color: '#3186ff' },
   { id: 'pi', label: 'pi', shortLabel: 'pi', color: '#d08a6d' },
   { id: 'opencode', label: 'OpenCode', shortLabel: 'OpenCode', color: '#8a93a0' },
@@ -145,7 +147,7 @@ export function buildTopBarUsage(
       label: meta.label,
       shortLabel: meta.shortLabel,
       color: meta.color,
-      kind: hasWindowQuota ? 'quota' : 'cost',
+      kind: meta.quotaPlan || hasWindowQuota ? 'quota' : 'cost',
       fiveHour,
       weekly,
       costToday: typeof u?.costToday === 'number' && Number.isFinite(u.costToday) ? u.costToday : null,

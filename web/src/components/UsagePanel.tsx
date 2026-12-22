@@ -196,10 +196,11 @@ export default function UsagePanel() {
   useEffect(() => {
     let alive = true;
     for (const p of PROVS) {
+      const startedAt = Date.now();
       api.getUsage(p.id)
         .then((r) => {
           const data = r.providers[p.id] || {};
-          mergeProviderUsage(p.id, data);
+          mergeProviderUsage(p.id, data, startedAt);
           if (alive) setProv((m) => ({ ...m, [p.id]: data }));
         })
         .catch(() => { if (alive) setProv((m) => ({ ...m, [p.id]: null })); });

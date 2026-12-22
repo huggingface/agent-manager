@@ -11,7 +11,7 @@ import {
   type QuotaSlot,
   type TopBarHarnessItem,
 } from '../lib/topbarUsage';
-import { getCachedUsage, resetUsageCache, setCachedUsage } from '../lib/usageStore';
+import { getCachedUsage, isUsageCacheFresh, resetUsageCache, setCachedUsage } from '../lib/usageStore';
 import Logo from './Logo';
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -112,10 +112,13 @@ function PopoverQuotaRow({ slot, color }: { slot: QuotaSlot; color: string }) {
 
 export default function TopBarUsage({
   onOpenUsage,
+  onPopoverOpenChange,
   fetchUsage = api.getUsage,
   initialDelayMs = INITIAL_DELAY_MS,
 }: {
   onOpenUsage: () => void;
+  /** Lets BoardShell mark embedded board frames non-interactive while the popover is open. */
+  onPopoverOpenChange?: (open: boolean) => void;
   /** Injectable for tests; defaults to `/api/usage`. */
   fetchUsage?: () => Promise<Usage>;
   /** Injectable for tests; defaults to a short idle delay so boot requests finish first. */
@@ -130,49 +133,80 @@ export default function TopBarUsage({
       : false,
   );
   const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      onPopoverOpenChange?.(false);
+    };
+  }, [onPopoverOpenChange]);
+
+  const openPopover = useCallback((trigger: HTMLButtonElement) => {
+    lastTriggerRef.current = trigger;
+    setOpen(true);
+    onPopoverOpenChange?.(true);
+  }, [onPopoverOpenChange]);
+
+  const closePopover = useCallback((restoreFocus: boolean) => {
+    restoreFocusRef.current = restoreFocus;
+    setOpen(false);
+    onPopoverOpenChange?.(false);
+  }, [onPopoverOpenChange]);
+
+  useEffect(() => {
+    if (!open && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      lastTriggerRef.current?.focus();
+    }
+  }, [open]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
     const mq = window.matchMedia('(max-width: 720px)');
     const onChange = (e: MediaQueryListEvent) => {
       setIsPhone(e.matches);
-      if (e.matches) setOpen(false);
+      if (e.matches) closePopover(false);
     };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, []);
+  }, [closePopover]);
 
   const load = useCallback(async (force = false) => {
     if (inFlightRef.current) return;
-    const snap = getCachedUsage();
-    if (!force && snap.usage && Date.now() - snap.fetchedAt < REFRESH_MS) {
-      setUsage(snap.usage);
+    if (!force && isUsageCacheFresh(REFRESH_MS)) {
+      const snap = getCachedUsage();
+      if (mountedRef.current) setUsage(snap.usage);
       return;
     }
     inFlightRef.current = true;
-    if (force) setRefreshing(true);
+    if (force && mountedRef.current) setRefreshing(true);
+    const requestedAt = Date.now();
     try {
       const next = await fetchUsage();
-      setCachedUsage(next);
-      setUsage(next);
+      const merged = setCachedUsage(next, requestedAt);
+      if (mountedRef.current) setUsage(merged);
     } catch {
       /* keep last good snapshot silently; top bar never throws errors into view */
     } finally {
       inFlightRef.current = false;
-      if (force) setRefreshing(false);
+      if (force && mountedRef.current) setRefreshing(false);
     }
   }, [fetchUsage]);
 
   useEffect(() => {
     if (isPhone) return undefined;
-    const snap = getCachedUsage();
-    const delay = snap.usage && Date.now() - snap.fetchedAt < REFRESH_MS ? 0 : initialDelayMs;
+    const delay = isUsageCacheFresh(REFRESH_MS) ? 0 : initialDelayMs;
     const startTimer = window.setTimeout(() => { void load(false); }, delay);
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') void load(true);
     }, REFRESH_MS);
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && Date.now() - getCachedUsage().fetchedAt >= REFRESH_MS) {
+      if (document.visibilityState === 'visible' && !isUsageCacheFresh(REFRESH_MS)) {
         void load(true);
       }
     };
@@ -186,15 +220,24 @@ export default function TopBarUsage({
 
   useEffect(() => {
     if (!open) return undefined;
+    popoverRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closePopover(true);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, closePopover]);
 
   const model = useMemo(() => buildTopBarUsage(usage?.providers), [usage]);
   if (isPhone || model.items.length === 0) return null;
+
+  const toggleFromTrigger = (btn: HTMLButtonElement) => {
+    if (open) closePopover(true);
+    else openPopover(btn);
+  };
 
   return (
     <div className="topbar-usage" role="region" aria-label="Active harness usage (last 7 days)">
@@ -204,7 +247,7 @@ export default function TopBarUsage({
             key={item.id}
             type="button"
             className={`tu-item${open ? ' on' : ''}`}
-            onClick={() => setOpen((v) => !v)}
+            onClick={(e) => toggleFromTrigger(e.currentTarget)}
             title={itemTooltip(item)}
             aria-expanded={open}
             aria-haspopup="dialog"
@@ -229,7 +272,7 @@ export default function TopBarUsage({
         <button
           type="button"
           className={`tu-compact-btn${open ? ' on' : ''}`}
-          onClick={() => setOpen((v) => !v)}
+          onClick={(e) => toggleFromTrigger(e.currentTarget)}
           title="Active harness usage (last 7 days)"
           aria-label={`Usage: ${model.compact.label}`}
           aria-expanded={open}
@@ -249,8 +292,14 @@ export default function TopBarUsage({
 
       {open && (
         <>
-          <div className="tu-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />
-          <div className="tu-popover" role="dialog" aria-label="Harness usage details">
+          <div className="tu-backdrop" onClick={() => closePopover(true)} aria-hidden="true" />
+          <div
+            ref={popoverRef}
+            className="tu-popover"
+            role="dialog"
+            aria-label="Harness usage details"
+            tabIndex={-1}
+          >
             <div className="tu-pop-head">
               <strong>Usage (last 7d)</strong>
               <button
@@ -313,7 +362,7 @@ export default function TopBarUsage({
               <button
                 type="button"
                 className="tu-pop-link"
-                onClick={() => { setOpen(false); onOpenUsage(); }}
+                onClick={() => { closePopover(false); onOpenUsage(); }}
               >
                 Full Usage →
               </button>
