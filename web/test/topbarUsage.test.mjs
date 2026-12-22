@@ -201,11 +201,13 @@ try {
           const [popoverOpen, setPopoverOpen] = useState(false);
           const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light');
           const [mode, setMode] = useState('live');
+          const [run, setRun] = useState(0);
           window.__setScenario = (nextTheme, nextMode) => {
             document.documentElement.dataset.theme = nextTheme;
             setTheme(nextTheme);
             _resetTopBarUsageCache();
             setMode(nextMode);
+            setRun((n) => n + 1);
           };
           const fetchUsage = () => fetch('/api/usage?mode=' + mode).then((r) => r.json());
           return (
@@ -220,7 +222,7 @@ try {
                   <button type="button" role="tab" className="board-tab board-tab-add"><PlusGlyph className="board-tab-ico" /></button>
                 </div>
                 <TopBarUsage
-                  key={mode}
+                  key={mode + '-' + run}
                   onOpenUsage={() => setOpened((n) => n + 1)}
                   onPopoverOpenChange={setPopoverOpen}
                   fetchUsage={fetchUsage}
