@@ -179,12 +179,21 @@ export function buildTopBarUsage(
       severity: severityOf(worstPct),
     };
   } else if (items.length > 0) {
-    const weekSum = items.reduce((sum, it) => sum + (it.costWeek ?? 0), 0);
-    compact = {
-      label: fmtBarCost(weekSum),
-      color: items[0].color,
-      severity: 'normal',
-    };
+    const costItems = items.filter((it) => it.kind === 'cost');
+    if (costItems.length > 0) {
+      const weekSum = costItems.reduce((sum, it) => sum + (it.costWeek ?? 0), 0);
+      compact = {
+        label: fmtBarCost(weekSum),
+        color: costItems[0].color,
+        severity: 'normal',
+      };
+    } else {
+      compact = {
+        label: '–',
+        color: items[0].color,
+        severity: 'normal',
+      };
+    }
   }
 
   return {

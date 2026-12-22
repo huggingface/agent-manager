@@ -39,6 +39,7 @@ try {
   });
   const { buildTopBarUsage, fmtBarCost, fmtResetCompact } = await import(pathToFileURL(libOut).href);
   const {
+    beginUsageRequest,
     getCachedUsage,
     isUsageCacheFresh,
     mergeProviderUsage,
@@ -131,10 +132,11 @@ try {
   });
   assert.deepEqual(costOnly.compact, { label: '$188', color: '#3186ff', severity: 'normal' });
 
-  // Active Claude/Codex with null quota stay in quota mode (two greyed-out rows, no bar $)
+  // Active Claude/Codex with null quota stay in quota mode (two greyed-out rows, no bar $),
+  // and compact chip never sums quota-plan dollars
   const missingQuota = buildTopBarUsage({
-    claude: { tokensWeek: 5000, costToday: 4.5, costWeek: 32.0, quota: null },
-    codex: { tokensWeek: 9000, costToday: 1.2, costWeek: 18.0, quota: {} },
+    claude: { tokensWeek: 5000, costToday: 4.5, costWeek: 100.0, quota: null },
+    codex: { tokensWeek: 9000, costToday: 1.2, costWeek: 60.0, quota: {} },
   });
   assert.equal(missingQuota.items.length, 2);
   assert.equal(missingQuota.items[0].kind, 'quota');
@@ -143,26 +145,41 @@ try {
   assert.equal(missingQuota.items[1].kind, 'quota');
   assert.equal(missingQuota.items[1].fiveHour.available, false);
   assert.equal(missingQuota.items[1].weekly.available, false);
+  assert.equal(missingQuota.compact.label, '–');
 
-  // usageStore: partial merge never marks whole cache fresh, and older aggregate cannot overwrite newer provider
+  const missingQuotaPlusSpend = buildTopBarUsage({
+    claude: { tokensWeek: 5000, costToday: 4.5, costWeek: 160.0, quota: null },
+    antigravity: { tokensWeek: 1000, costToday: 1.0, costWeek: 4.0, quota: null },
+  });
+  assert.equal(missingQuotaPlusSpend.compact.label, '$4.00');
+
+  // usageStore: monotonic sequence prevents same-ms overwrite, partial merge is not fresh,
+  // and a fully rejected aggregate does not advance freshness
   resetUsageCache();
-  mergeProviderUsage('claude', { tokensWeek: 100, quota: { weekly: { usedPercent: 91 } } }, 2000, 2050);
-  assert.equal(isUsageCacheFresh(300_000, 2100), false, 'partial 1/7 merge must not mark full cache fresh');
-  // Delayed aggregate response whose request started at t=1000 (< 2000) must not overwrite Claude's 91% with 5%
+  const aggSeq = beginUsageRequest();
+  const panelSeq = beginUsageRequest();
+  assert.ok(panelSeq > aggSeq);
+  mergeProviderUsage('claude', { tokensWeek: 100, quota: { weekly: { usedPercent: 91 } } }, panelSeq, 2000);
+  assert.equal(isUsageCacheFresh(300_000, 2000), false, 'partial 1/7 merge must not mark full cache fresh');
+  // Delayed aggregate started earlier (aggSeq < panelSeq) at identical timestamp must not overwrite Claude 91%
   const merged = setCachedUsage(
     {
       providers: {
         claude: { tokensWeek: 100, quota: { weekly: { usedPercent: 5 } } },
         codex: { tokensWeek: 200, quota: { weekly: { usedPercent: 20 } } },
       },
-      generatedAt: new Date(2100).toISOString(),
+      generatedAt: new Date(2000).toISOString(),
     },
-    1000,
-    2100,
+    aggSeq,
+    2000,
   );
   assert.equal(merged.providers.claude.quota.weekly.usedPercent, 91);
   assert.equal(merged.providers.codex.quota.weekly.usedPercent, 20);
-  assert.equal(isUsageCacheFresh(300_000, 2200), true);
+  assert.equal(isUsageCacheFresh(300_000, 2000), true);
+  // Fully rejected older aggregate at a later timestamp must not extend freshness past TTL
+  const staleSeq = aggSeq - 1;
+  setCachedUsage({ providers: { claude: { tokensWeek: 1 } }, generatedAt: new Date(400_000).toISOString() }, staleSeq, 400_000);
+  assert.equal(isUsageCacheFresh(300_000, 400_000), false, 'fully rejected aggregate must not advance freshness');
   resetUsageCache();
 
   // Empty / inactive set
@@ -297,7 +314,7 @@ try {
         hermes: { tokensToday: 3e6, costToday: 3.5, tokensWeek: 4e7, costWeek: 36.0, quota: null },
         openclaw: { tokensToday: 4e6, costToday: 4.5, tokensWeek: 5e7, costWeek: 48.0, quota: null },
       };
-      const providers = mode === 'hot' ? hotSample : mode === 'seven' ? allSeven : sample;
+      const providers = mode === 'hot' ? hotSample : mode === 'seven' ? allSeven : mode === 'empty' ? {} : sample;
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ providers, generatedAt: new Date().toISOString() }));
       return;
@@ -377,13 +394,44 @@ try {
   assert.equal(await page.getByTestId('frame-probe').evaluate((el) => el.classList.contains('covered')), false);
   assert.equal(await page.getByTestId('opened').innerText(), '1');
 
-  // Reopen, focus Refresh, press Escape -> closes popover and restores focus to trigger
+  // Reopen, verify Tab focus trap stays inside dialog, press Escape -> closes popover and restores focus to trigger
   await page.locator('.tu-item[data-provider="codex"]').click();
   await page.locator('.tu-popover').waitFor();
-  await page.getByRole('button', { name: 'Refresh' }).focus();
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Tab');
+    assert.equal(
+      await page.evaluate(() => !!document.activeElement?.closest('.tu-popover')),
+      true,
+      `Tab #${i + 1} escaped dialog`,
+    );
+  }
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.tu-popover')), true);
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.tu-popover').count(), 0);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-provider')), 'codex');
+
+  // Open at 921px, resize to 920px (hiding .tu-item), press Escape -> restores focus to visible compact trigger
+  await page.setViewportSize({ width: 921, height: 420 });
+  await page.locator('.tu-item[data-provider="claude"]').click();
+  await page.locator('.tu-popover').waitFor();
+  await page.setViewportSize({ width: 920, height: 420 });
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.tu-popover').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('tu-compact-btn')), true);
+  await page.setViewportSize({ width: 1180, height: 420 });
+
+  // Refresh returning zero active harnesses releases the covered frame cleanly
+  await page.locator('.tu-item[data-provider="claude"]').click();
+  await page.locator('.tu-popover').waitFor();
+  assert.equal(await page.getByTestId('frame-probe').evaluate((el) => el.classList.contains('covered')), true);
+  await page.route('**/api/usage*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ providers: {}, generatedAt: new Date().toISOString() }) }));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.locator('.topbar-usage').waitFor({ state: 'detached' });
+  assert.equal(await page.getByTestId('frame-probe').evaluate((el) => el.classList.contains('covered')), false);
+  await page.unroute('**/api/usage*');
+  await page.evaluate(() => window.__setScenario('light', 'live'));
+  await page.locator('.tu-item[data-provider="claude"]').waitFor();
 
   // Short viewport (921x360) with all 7 active harnesses: popover stays within viewport and Full Usage is reachable
   await page.setViewportSize({ width: 921, height: 360 });

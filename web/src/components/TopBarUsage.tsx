@@ -11,7 +11,7 @@ import {
   type QuotaSlot,
   type TopBarHarnessItem,
 } from '../lib/topbarUsage';
-import { getCachedUsage, isUsageCacheFresh, resetUsageCache, setCachedUsage } from '../lib/usageStore';
+import { beginUsageRequest, getCachedUsage, isUsageCacheFresh, resetUsageCache, setCachedUsage } from '../lib/usageStore';
 import Logo from './Logo';
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -134,6 +134,7 @@ export default function TopBarUsage({
   );
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const restoreFocusRef = useRef(false);
@@ -161,7 +162,18 @@ export default function TopBarUsage({
   useEffect(() => {
     if (!open && restoreFocusRef.current) {
       restoreFocusRef.current = false;
-      lastTriggerRef.current?.focus();
+      const isVisible = (el: HTMLElement | null): el is HTMLElement =>
+        !!el && el.isConnected && el.getClientRects().length > 0;
+      if (isVisible(lastTriggerRef.current)) {
+        lastTriggerRef.current.focus();
+      } else {
+        const fallback = rootRef.current?.querySelectorAll<HTMLButtonElement>('.tu-compact-btn, .tu-item');
+        if (fallback) {
+          for (const btn of fallback) {
+            if (isVisible(btn)) { btn.focus(); break; }
+          }
+        }
+      }
     }
   }, [open]);
 
@@ -185,10 +197,10 @@ export default function TopBarUsage({
     }
     inFlightRef.current = true;
     if (force && mountedRef.current) setRefreshing(true);
-    const requestedAt = Date.now();
+    const seq = beginUsageRequest();
     try {
       const next = await fetchUsage();
-      const merged = setCachedUsage(next, requestedAt);
+      const merged = setCachedUsage(next, seq);
       if (mountedRef.current) setUsage(merged);
     } catch {
       /* keep last good snapshot silently; top bar never throws errors into view */
@@ -218,6 +230,12 @@ export default function TopBarUsage({
     };
   }, [load, initialDelayMs, isPhone]);
 
+  const model = useMemo(() => buildTopBarUsage(usage?.providers), [usage]);
+
+  useEffect(() => {
+    if (open && model.items.length === 0) closePopover(false);
+  }, [open, model.items.length, closePopover]);
+
   useEffect(() => {
     if (!open) return undefined;
     popoverRef.current?.focus();
@@ -225,13 +243,37 @@ export default function TopBarUsage({
       if (e.key === 'Escape') {
         e.preventDefault();
         closePopover(true);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const dialog = popoverRef.current;
+        if (!dialog) return;
+        const focusable = Array.from(
+          dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'),
+        ).filter((el) => el.getClientRects().length > 0);
+        if (focusable.length === 0) {
+          e.preventDefault();
+          dialog.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!active || active === dialog || active === first || !dialog.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !dialog.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, closePopover]);
 
-  const model = useMemo(() => buildTopBarUsage(usage?.providers), [usage]);
   if (isPhone || model.items.length === 0) return null;
 
   const toggleFromTrigger = (btn: HTMLButtonElement) => {
@@ -240,7 +282,7 @@ export default function TopBarUsage({
   };
 
   return (
-    <div className="topbar-usage" role="region" aria-label="Active harness usage (last 7 days)">
+    <div ref={rootRef} className="topbar-usage" role="region" aria-label="Active harness usage (last 7 days)">
       <div className="tu-strip-full">
         {model.items.map((item) => (
           <button

@@ -8,7 +8,7 @@ import {
   type TraceSort,
   type TraceSortKey,
 } from '../lib/usageTraces';
-import { mergeProviderUsage } from '../lib/usageStore';
+import { beginUsageRequest, mergeProviderUsage } from '../lib/usageStore';
 import Logo from './Logo';
 import UsageOverview, { fmtCost, fmtTok } from './UsageOverview';
 
@@ -196,11 +196,11 @@ export default function UsagePanel() {
   useEffect(() => {
     let alive = true;
     for (const p of PROVS) {
-      const startedAt = Date.now();
+      const seq = beginUsageRequest();
       api.getUsage(p.id)
         .then((r) => {
           const data = r.providers[p.id] || {};
-          mergeProviderUsage(p.id, data, startedAt);
+          mergeProviderUsage(p.id, data, seq);
           if (alive) setProv((m) => ({ ...m, [p.id]: data }));
         })
         .catch(() => { if (alive) setProv((m) => ({ ...m, [p.id]: null })); });
