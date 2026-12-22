@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import * as api from '../api';
 import {
   boardEmbedUrl,
@@ -18,6 +18,16 @@ import WatchRemoteLog from './WatchRemoteLog';
 import WatchTerminal from './WatchTerminal';
 import StateLogo from './StateLogo';
 import { AM_MARK_ICON, AmMark, BarsGlyph, CloseGlyph, InfoGlyph, MoonGlyph, PlusGlyph, SlidersGlyph, SunGlyph } from './icons';
+
+const TopBarUsage = lazy(() => import('./TopBarUsage').catch(() => ({ default: () => null })));
+
+// Isolate any runtime error inside the optional usage strip so it can never
+// bring down Agent Manager or the board switcher.
+class TopBarUsageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? null : this.props.children; }
+}
 
 
 export interface PendingOpenDm {
@@ -50,6 +60,7 @@ export default function BoardShell({
   theme,
   onToggleTheme,
   onOpenSettings,
+  onOpenUsage,
   onOpenBoard,
   boards,
   links,
@@ -83,6 +94,7 @@ export default function BoardShell({
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  onOpenUsage: () => void;
   onOpenBoard: (id: string) => void;
   boards: BoardInfo[];
   links: BoardLink[];
@@ -126,6 +138,19 @@ export default function BoardShell({
 
   // Inline "+ Add board" popover anchored from the tab bar's + button (M1).
   const [addBoardOpen, setAddBoardOpen] = useState(false);
+  const [usagePopoverOpen, setUsagePopoverOpen] = useState(false);
+  const [isPhoneBar, setIsPhoneBar] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 720px)').matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(max-width: 720px)');
+    const onChange = (e: MediaQueryListEvent) => setIsPhoneBar(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [addName, setAddName] = useState('');
   const [addUrl, setAddUrl] = useState('');
   const [addBusy, setAddBusy] = useState(false);
@@ -737,6 +762,13 @@ export default function BoardShell({
           <PlusGlyph className="board-tab-ico" />
         </button>
       </div>
+      {unified && !isPhoneBar && (
+        <TopBarUsageBoundary>
+          <Suspense fallback={null}>
+            <TopBarUsage onOpenUsage={onOpenUsage} onPopoverOpenChange={setUsagePopoverOpen} />
+          </Suspense>
+        </TopBarUsageBoundary>
+      )}
       {unified && (
         <div className="board-tabs-right">
           {chrome?.welcome && (
@@ -875,7 +907,7 @@ export default function BoardShell({
                 if (el) iframeRefs.current.set(b.id, el);
                 else iframeRefs.current.delete(b.id);
               }}
-              className={`board-frame${isShown ? '' : ' hidden'}${addBoardOpen || modalBoard ? ' covered' : ''}`}
+              className={`board-frame${isShown ? '' : ' hidden'}${addBoardOpen || modalBoard || usagePopoverOpen ? ' covered' : ''}`}
               src={boardEmbedUrl(b)}
               title={b.name}
               allow="clipboard-write"
