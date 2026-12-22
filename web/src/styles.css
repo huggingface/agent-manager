@@ -2517,6 +2517,69 @@ a.btn-ghost { text-decoration: none; }
 .am-topbar .board-tabs-list { overflow-x: auto; scrollbar-width: none; }
 .am-topbar .board-tabs-list::-webkit-scrollbar { display: none; }
 .am-topbar .board-tabs-right { background: var(--panel); }
+/* Active harness usage strip inside the unified top bar: two stacked compact rows per harness. */
+:root { --tu-warn: #d97706; }
+[data-theme='dark'] { --tu-warn: #f59e0b; }
+.topbar-usage { display: flex; align-items: stretch; flex: none; margin-left: auto; border-left: 1px solid var(--border); background: var(--panel); }
+.topbar-usage + .board-tabs-right { margin-left: 0; }
+.tu-strip-full { display: flex; align-items: stretch; }
+.tu-item { border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--text); padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+.tu-item:last-child { border-right: 0; }
+.tu-item:hover, .tu-item.on { background: var(--panel-2); }
+.tu-stack { display: flex; flex-direction: column; justify-content: center; gap: 2px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.tu-row { display: flex; align-items: center; gap: 4px; height: 10px; line-height: 10px; }
+.tu-lbl { font-size: 8.5px; font-weight: 500; color: var(--muted); width: 11px; letter-spacing: -0.02em; text-align: left; }
+.tu-track { display: inline-block; width: 32px; height: 3.5px; border-radius: 2px; background: color-mix(in srgb, var(--text) 11%, transparent); overflow: hidden; flex-shrink: 0; }
+.tu-fill { display: block; height: 100%; border-radius: 2px; }
+.tu-val { font-size: 9px; font-weight: 600; color: var(--text); min-width: 21px; text-align: right; }
+.tu-val.is-warn { color: var(--tu-warn); }
+.tu-val.is-danger { color: var(--danger); }
+/* Equal visual weight for 1d and 7d monetary windows (e.g. Antigravity, OpenCode). */
+.tu-val-cost { font-weight: 500; min-width: 0; text-align: left; }
+/* Unavailable quota slot (e.g. Codex 5h on weekly-only plans): kept stacked and greyed out. */
+.tu-row.is-off { opacity: 0.42; }
+.tu-row.is-off .tu-track { background: color-mix(in srgb, var(--muted) 22%, transparent); }
+.tu-row.is-off .tu-val { color: var(--muted); font-weight: 500; }
+/* Compact narrow/phone trigger (replaces full strip <= 920px so tabs never crowd). */
+.tu-compact-btn { display: none; border: 0; background: transparent; color: var(--text); padding: 0 9px; align-items: center; gap: 5px; cursor: pointer; font: 600 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tu-compact-btn:hover, .tu-compact-btn.on { background: var(--panel-2); }
+.tu-compact-dot { width: 6px; height: 6px; border-radius: 2px; flex-shrink: 0; }
+.tu-compact-val.is-warn { color: var(--tu-warn); }
+.tu-compact-val.is-danger { color: var(--danger); }
+.tu-compact-caret { font-size: 9px; color: var(--muted); }
+@media (max-width: 920px) {
+  .tu-strip-full { display: none; }
+  .tu-compact-btn { display: inline-flex; }
+}
+/* Anchored usage detail popover. */
+.tu-backdrop { position: fixed; inset: 0; z-index: 45; background: transparent; }
+.tu-popover { position: fixed; top: calc(var(--topbar-h) + 4px); right: 8px; z-index: 46; width: 296px; max-width: calc(100vw - 16px); border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--panel); color: var(--text); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.20); padding: 10px 12px; font-family: var(--font-sans); }
+.tu-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 7px; margin-bottom: 6px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.tu-pop-refresh { border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); border-radius: var(--r-sm); padding: 2px 7px; font: 500 10.5px/1.3 var(--font-sans); cursor: pointer; }
+.tu-pop-refresh:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.tu-pop-refresh:disabled { opacity: 0.6; cursor: default; }
+.tu-pop-list { display: flex; flex-direction: column; }
+.tu-pop-item { padding: 7px 0; border-bottom: 1px solid var(--border); }
+.tu-pop-item:last-child { border-bottom: 0; padding-bottom: 4px; }
+.tu-pop-ihead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 12px; font-weight: 600; }
+.tu-pop-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.tu-pop-cost { font: 500 10.5px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.tu-pop-bars { display: flex; flex-direction: column; gap: 4px; }
+.tu-pop-bar { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 7px; font: 500 10.5px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
+.tu-pop-bar.is-off { opacity: 0.45; }
+.tu-pop-lbl { color: var(--muted); }
+.tu-pop-track { display: block; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 11%, transparent); overflow: hidden; }
+.tu-pop-fill { display: block; height: 100%; border-radius: 2px; }
+.tu-pop-val { color: var(--text); white-space: nowrap; }
+.tu-pop-val.is-warn { color: var(--tu-warn); }
+.tu-pop-val.is-danger { color: var(--danger); }
+.tu-pop-reset { color: var(--muted); font-weight: 400; }
+.tu-pop-meta { font: 400 11px/1.4 var(--font-mono); color: var(--muted); }
+.tu-pop-group { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 3px; }
+.tu-pop-bucket { font-size: 10.5px; color: var(--text); }
+.tu-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+.tu-pop-link { border: 0; background: transparent; color: var(--accent); font: 600 11px/1 var(--font-sans); cursor: pointer; padding: 2px 0; }
+.tu-pop-link:hover { text-decoration: underline; }
 .board-shell.under-topbar { top: var(--topbar-h); }
 .app.with-topbar { height: calc(100% - var(--topbar-h)); margin-top: var(--topbar-h); }
 .brand.brand-slim { padding: 8px 14px; }

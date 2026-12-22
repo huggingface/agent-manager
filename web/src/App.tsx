@@ -1576,6 +1576,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenUsage={() => { setSettingsPage('usage'); setSettingsOpen(true); }}
         onOpenBoard={(id) => { setActiveBoardId(id); openBoardsView(); }}
         boards={boards}
         links={boardLinks}

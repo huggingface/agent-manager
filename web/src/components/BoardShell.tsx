@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import * as api from '../api';
 import {
@@ -18,6 +18,8 @@ import WatchRemoteLog from './WatchRemoteLog';
 import WatchTerminal from './WatchTerminal';
 import StateLogo from './StateLogo';
 import { AM_MARK_ICON, AmMark, BarsGlyph, CloseGlyph, InfoGlyph, MoonGlyph, PlusGlyph, SlidersGlyph, SunGlyph } from './icons';
+
+const TopBarUsage = lazy(() => import('./TopBarUsage'));
 
 
 export interface PendingOpenDm {
@@ -50,6 +52,7 @@ export default function BoardShell({
   theme,
   onToggleTheme,
   onOpenSettings,
+  onOpenUsage,
   onOpenBoard,
   boards,
   links,
@@ -83,6 +86,7 @@ export default function BoardShell({
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  onOpenUsage: () => void;
   onOpenBoard: (id: string) => void;
   boards: BoardInfo[];
   links: BoardLink[];
@@ -737,6 +741,7 @@ export default function BoardShell({
           <PlusGlyph className="board-tab-ico" />
         </button>
       </div>
+      {unified && <Suspense fallback={null}><TopBarUsage onOpenUsage={onOpenUsage} /></Suspense>}
       {unified && (
         <div className="board-tabs-right">
           {chrome?.welcome && (
