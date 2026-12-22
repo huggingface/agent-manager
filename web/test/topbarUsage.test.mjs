@@ -192,6 +192,7 @@ try {
     stdin: {
       contents: `
         import React, { useState } from 'react';
+        import { flushSync } from 'react-dom';
         import { createRoot } from 'react-dom/client';
         import TopBarUsage, { _resetTopBarUsageCache } from './src/components/TopBarUsage';
         import { AmMark, PlusGlyph, SlidersGlyph, SunGlyph, MoonGlyph } from './src/components/icons';
@@ -204,10 +205,12 @@ try {
           const [run, setRun] = useState(0);
           window.__setScenario = (nextTheme, nextMode) => {
             document.documentElement.dataset.theme = nextTheme;
-            setTheme(nextTheme);
             _resetTopBarUsageCache();
-            setMode(nextMode);
-            setRun((n) => n + 1);
+            flushSync(() => {
+              setTheme(nextTheme);
+              setMode(nextMode);
+              setRun((n) => n + 1);
+            });
           };
           const fetchUsage = () => fetch('/api/usage?mode=' + mode).then((r) => r.json());
           return (
