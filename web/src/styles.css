@@ -2585,13 +2585,16 @@ a.btn-ghost { text-decoration: none; }
 .tu-pop-link { border: 0; background: transparent; color: var(--accent); font: 600 11px/1 var(--font-sans); cursor: pointer; padding: 2px 0; }
 .tu-pop-link:hover { text-decoration: underline; }
 .board-shell.under-topbar { top: var(--topbar-h); }
-.app.with-topbar { height: calc(100% - var(--topbar-h)); margin-top: var(--topbar-h); }
+/* Use padding-top (with border-box height: 100%) instead of margin-top so the
+   offset does not collapse out of #root/body and make the document scroll by
+   --topbar-h pixels. */
+.app.with-topbar { padding-top: var(--topbar-h); }
 .brand.brand-slim { padding: 8px 14px; }
 /* Phones: a taller bar for fingers. The app follows the visual viewport (see the phone block
-   above), so the bar's height comes off its top and its height, not off a margin. */
+   above), so the bar's height comes off its top and its height, not off padding. */
 @media (max-width: 720px) {
   :root { --topbar-h: 40px; }
-  .app.with-topbar { top: calc(var(--vv-top, 0px) + var(--topbar-h)); height: calc(var(--vvh, 100dvh) - var(--topbar-h)); margin-top: 0; }
+  .app.with-topbar { top: calc(var(--vv-top, 0px) + var(--topbar-h)); height: calc(var(--vvh, 100dvh) - var(--topbar-h)); padding-top: 0; }
   /* The bar and the board follow the same visual-viewport rectangle as the app, so with the
      keyboard up the bar stays on screen and the board's composer stays above the keyboard. */
   .board-tabs-bar.am-topbar { top: var(--vv-top, 0px); left: var(--vv-left, 0px); right: auto; width: var(--vvw, 100%); }
