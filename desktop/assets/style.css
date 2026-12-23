@@ -1,0 +1,18 @@
+:root { color-scheme: light dark; font: 15px/1.5 system-ui; background: light-dark(#f7f8fa, #0e1217); color: light-dark(#171d26, #eef2f6) }
+main { margin: 36px auto; width: min(400px, 88%) }
+header, #spaces div, #find { display: flex; align-items: center; gap: 10px; font-weight: 600 }
+#find { margin: 12px }
+#find input { margin: 0 }
+img { border-radius: 9px }
+label, summary { display: block; font-weight: 550; margin-top: 16px }
+summary { display: list-item; cursor: pointer }
+input, button { box-sizing: border-box; font: inherit; color: inherit; background: light-dark(white, #19212c); border: 1px solid #8994a54d; border-radius: 9px; padding: 10px 13px }
+input { width: 100%; margin-top: 6px }
+button { cursor: pointer; font-weight: 600 }
+button:hover { border-color: #7f93bc }
+.primary { color: #141820; background: #ffcf55; width: 100% }
+small, p { font-size: 13px; font-weight: normal; opacity: .76; overflow-wrap: anywhere }
+[role=alert] { color: light-dark(#a12020, #ffada7) }
+#spaces div { margin: 8px auto }
+#spaces button:first-child { flex: 1; text-align: left; overflow-wrap: anywhere }
+#spaces small { display: block }

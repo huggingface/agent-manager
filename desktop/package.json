@@ -1,0 +1,38 @@
+{
+  "name": "agent-manager-desktop",
+  "version": "0.1.0",
+  "description": "A desktop home for your Hugging Face Agent Manager Spaces",
+  "author": "Hugging Face <opensource@huggingface.co>",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "pack": "npm run build && electron-builder --dir --publish never",
+    "package": "npm run build && electron-builder --publish never"
+  },
+  "allowScripts": {
+    "electron": true,
+    "app-builder-bin": true,
+    "electron-winstaller": true
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "semver@7": "7.8.6",
+    "tar@7": "8.2.0",
+    "minimatch@9": "11.0.22",
+    "minimatch@10": "11.0.22"
+  },
+  "homepage": "https://github.com/huggingface/agent-manager"
+}

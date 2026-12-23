@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Agent Manager · Spaces</title>
+<link rel="stylesheet" href="style.css">
+<main>
+  <header><img src="icon.png" alt="" width="42" height="42"> Agent Manager</header>
+  <h1>Your Spaces</h1>
+  <div id="spaces"></div>
+  <form>
+    <label>Space URL<input type="url" name="url" required placeholder="https://you-agent-manager.hf.space" autofocus></label>
+    <label>Label <small>Optional</small><input name="label" maxlength="50" placeholder="Work"></label>
+    <details><summary>Use a Hugging Face token</summary>
+      <p>Use a fine-grained token for this Space only. Saving the same URL without a token removes its saved token.</p>
+      <input name="token" aria-label="Token" autocomplete="off" type="password" placeholder="hf_…">
+    </details>
+    <p role="alert"></p>
+    <button class="primary">Save and open</button>
+  </form>
+  <p>For private Spaces, choose Spaces → Sign in on Hugging Face after opening.</p>
+</main>
+<script src="ui.js"></script>
+</html>

@@ -1,0 +1,38 @@
+appId: co.huggingface.agentmanager.desktop
+productName: Agent Manager
+directories:
+  output: release
+files:
+  - dist/**
+  - assets/**
+artifactName: Agent-Manager-${version}-${arch}.${ext}
+publish:
+  provider: github
+  owner: huggingface
+  repo: agent-manager
+  tagNamePrefix: app-v
+mac:
+  icon: assets/icon.png
+  category: public.app-category.developer-tools
+  hardenedRuntime: true
+  entitlements: assets/entitlements.mac.plist
+  entitlementsInherit: assets/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+linux:
+  icon: assets/icon.png
+  category: Development
+  synopsis: Agent Manager for Hugging Face Spaces
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]

@@ -1,0 +1,17 @@
+:root { color-scheme: light dark; --bg: #f7f8fa; --ink: #171d26; --card: white; font: 16px/1.45 system-ui }
+@media(prefers-color-scheme:dark) { :root { --bg: #0e1217; --ink: #eef2f6; --card: #19212c } }
+body { background: var(--bg); color: var(--ink); margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+main { padding: 32px 20px; max-width: 440px; margin: auto }
+header { display: flex; align-items: center; gap: 12px; font-weight: 650 }
+h1 { font-size: 28px; margin: 32px 0 16px }
+img { border-radius: 9px }
+label { display: block; margin: 16px 0; font-weight: 600 }
+input, button { color: inherit; background: var(--card); font: inherit; border: 1px solid #8994a54d; border-radius: 12px; box-sizing: border-box; padding: 12px; width: 100%; margin: 6px 0 }
+button { font-weight: 600; min-height: 44px; cursor: pointer; overflow-wrap: anywhere }
+.primary { color: #141820; background: #ffcf55 }
+small, p { font-weight: 400; opacity: .76; font-size: 14px; overflow-wrap: anywhere }
+article { background: var(--card); border: 1px solid #8994a54d; border-radius: 12px; margin-bottom: 12px; padding: 4px 8px }
+article button, #help { margin: 0; border: 0; background: transparent; font-size: 14px; width: auto; padding: 8px }
+article button:first-child { width: 100%; font-size: 17px; text-align: left }
+article small { display: block }
+#error { color: #ce5252 }

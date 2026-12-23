@@ -1,0 +1,8 @@
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+google-services.json
+*.ipa
+*.xcarchive
