@@ -121,6 +121,13 @@ function connect(space: Space, login = false) {
   if (b?.maximized) win.maximize()
   const wc = win.webContents
   navigation(wc, space.origin)
+  const page = hubPage(space.origin)
+  // Private Space edges may answer with a generic 404 until Hub login.
+  wc.on('did-navigate', (_event, url, status) => {
+    if (!login && !token && page && url === space.origin + '/' && [401, 403, 404].includes(status)) {
+      void wc.loadURL(page).catch(() => {})
+    }
+  })
   partition.webRequest.onBeforeSendHeaders((request, done) => {
     const trusted = workspace === win && request.webContentsId === wc.id &&
       (request.resourceType === 'mainFrame' ||
@@ -150,8 +157,8 @@ function connect(space: Space, login = false) {
   })
   launcher?.close()
   menus()
-  const page = hubPage(space.origin)
-  void win.loadURL(login ? page ?? 'https://huggingface.co/login' : space.origin).catch(() => {})
+  const signIn = 'https://huggingface.co/login' + (page ? '?next=' + encodeURIComponent(new URL(page).pathname) : '')
+  void win.loadURL(login ? signIn : space.origin).catch(() => {})
 }
 
 function find() {
@@ -166,6 +173,13 @@ function find() {
   finder.focus()
 }
 
+function toggle() {
+  const win = launcher ?? workspace
+  if (win?.isVisible() && !win.isMinimized()) win.hide()
+  else if (launcher) switcher()
+  else show()
+}
+
 function menus() {
   const spaces: MenuItemConstructorOptions[] = [
     { label: 'Switch Space…', accelerator: 'CmdOrCtrl+Shift+S', click: switcher },
@@ -174,12 +188,6 @@ function menus() {
     { type: 'separator' },
     ...state.spaces.map(s => ({ label: s.label.replaceAll('&', '&&'), click: () => connect(s) })),
   ]
-  const toggle = () => {
-    const win = launcher ?? workspace
-    if (win?.isVisible() && !win.isMinimized()) win.hide()
-    else if (launcher) switcher()
-    else show()
-  }
   const controls: MenuItemConstructorOptions[] = [
     { label: 'Show / hide', click: toggle }, ...spaces,
     { type: 'separator' }, { label: 'Reload Space', click: () => workspace?.reload() }, { role: 'quit' },
@@ -198,7 +206,10 @@ function menus() {
       { role: 'reload' }, { label: 'Find…', accelerator: 'CmdOrCtrl+F', click: find },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' },
     ] },
-    { role: 'windowMenu' },
+    { label: 'Window', submenu: [
+      { role: 'minimize' }, { role: 'zoom' }, { role: 'close', accelerator: 'CmdOrCtrl+W' },
+      ...(mac ? [{ role: 'front' as const }] : []),
+    ] },
   ]))
 }
 
@@ -260,7 +271,7 @@ app.whenReady().then(() => {
   registerIPC()
   tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 18, height: 18 }))
   tray.setToolTip('Agent Manager')
-  tray.on('click', show)
+  if (!mac) tray.on('click', toggle)
   menus()
   if (active()) connect(active()!)
   else switcher()

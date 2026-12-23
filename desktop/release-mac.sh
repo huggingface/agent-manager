@@ -9,7 +9,7 @@ fi
 : "${MAC_CERTIFICATE_P12_BASE64:?}" "${MAC_CERTIFICATE_PASSWORD:?}" "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
 export CSC_LINK="$MAC_CERTIFICATE_P12_BASE64" CSC_KEY_PASSWORD="$MAC_CERTIFICATE_PASSWORD"
 npm pkg set --json signedRelease=true
-npm run package -- --mac -c.forceCodeSigning=true
+npm run package -- --mac -c.forceCodeSigning=true -c.dmg.sign=true
 for app in release/mac*/*.app; do
   codesign --verify --deep --strict "$app"
   xcrun stapler validate "$app"

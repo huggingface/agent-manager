@@ -34,5 +34,6 @@
     "minimatch@9": "11.0.22",
     "minimatch@10": "11.0.22"
   },
-  "homepage": "https://github.com/huggingface/agent-manager"
+  "homepage": "https://github.com/huggingface/agent-manager",
+  "desktopName": "agent-manager-desktop.desktop"
 }

@@ -3,6 +3,9 @@ package co.huggingface.agentmanager;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.SharedPreferences;
+import android.content.Intent;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import android.net.Uri;
 import android.text.InputType;
 import android.view.ViewGroup;
@@ -20,6 +23,26 @@ import javax.net.ssl.HttpsURLConnection;
 public class SpacePlugin extends Plugin {
     private Dialog screen;
     private WebView page;
+    private ValueCallback<Uri[]> pending;
+    private ActivityResultLauncher<Intent> picker;
+
+    @Override public void load() {
+        picker = getBridge().registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (pending == null) return;
+            Uri[] files = WebChromeClient.FileChooserParams.parseResult(result.getResultCode(), result.getData());
+            if (files != null) {
+                for (Uri file : files) {
+                    if (!"content".equals(file.getScheme()) ||
+                            (getContext().getPackageName() + ".fileprovider").equals(file.getAuthority())) {
+                        files = null;
+                        break;
+                    }
+                }
+            }
+            pending.onReceiveValue(files);
+            pending = null;
+        });
+    }
 
     private String origin(PluginCall call) {
         String value = call.getString("origin", "");
@@ -106,6 +129,8 @@ public class SpacePlugin extends Plugin {
         if (screen == null) return;
         screen.dismiss();
         screen = null;
+        if (pending != null) pending.onReceiveValue(null);
+        pending = null;
         page.stopLoading();
         page.destroy();
         page = null;
@@ -155,7 +180,19 @@ public class SpacePlugin extends Plugin {
             settings.setAllowFileAccess(false);
             settings.setAllowContentAccess(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-            view.setWebChromeClient(new WebChromeClient());
+            view.setWebChromeClient(new WebChromeClient() {
+                @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                    if (pending != null) return false;
+                    pending = callback;
+                    try {
+                        picker.launch(params.createIntent());
+                    } catch (android.content.ActivityNotFoundException ignored) {
+                        pending = null;
+                        return false;
+                    }
+                    return true;
+                }
+            });
             view.setWebViewClient(new WebViewClient() {
                 private boolean navigate(Uri dest) {
                     if (internal(site, dest)) return false;

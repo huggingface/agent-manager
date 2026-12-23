@@ -202,6 +202,16 @@ class SpacePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelega
         if webView === page && (error as NSError).code != NSURLErrorCancelled { finish(true) }
     }
 
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard let presenter = bridge?.viewController, presenter.presentedViewController == nil,
+              webView === page else { completionHandler(false); return }
+        let prompt = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+        prompt.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        presenter.present(prompt, animated: true)
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === page { finish(true) }
     }

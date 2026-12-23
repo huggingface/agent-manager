@@ -61,7 +61,11 @@ async function connect(space: Space, choice: typeof mode = 'auto', attempt = 0) 
     if (result === 'offline' || result === 'waking') return waiting(attempt, result === 'waking')
     const hub = mode === 'hub' || (mode === 'auto' && (result === 'login' || authenticated))
     viewing = true
-    await native.open({ origin: space.origin, url: hub ? hubFor(space.origin) : space.origin })
+    const target = hub ? hubFor(space.origin) : space.origin
+    const url = mode === 'hub' && target.includes('/spaces/')
+      ? 'https://huggingface.co/login?next=' + encodeURIComponent(new URL(target).pathname)
+      : target
+    await native.open({ origin: space.origin, url })
   } catch {
     if (id !== generation) return
     viewing = false
@@ -102,14 +106,15 @@ function render() {
   }))
 }
 
-async function link(raw: string) {
+function link(raw: string) {
   const origin = fromLink(raw)
   if (!origin || viewing) return
   reset()
   // Require a tap even for saved Spaces. The scheme is callable by other apps.
   originInput.value = origin
   const saved = spaces.find(s => s.origin === origin)
-  ;(el('label') as HTMLInputElement).value = saved?.label ?? ''
+  const label = el('label') as HTMLInputElement
+  label.value = saved?.label ?? ''
   originInput.scrollIntoView({ block: 'center' })
 }
 
@@ -150,12 +155,12 @@ async function start() {
     }
   }
   const { value } = await Preferences.get({ key })
-  spaces = JSON.parse(value ?? '[]').filter((s: Space) => typeof s.origin === 'string' &&
+  spaces = JSON.parse(value ?? '[]').filter((s: Space) => s && typeof s.origin === 'string' &&
     spaceOrigin(s.origin) === s.origin && typeof s.label === 'string')
   render()
   if (Capacitor.isNativePlatform()) {
     const launch = await App.getLaunchUrl()
-    if (launch) await link(launch.url)
+    if (launch) link(launch.url)
   }
 }
 
