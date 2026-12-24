@@ -94,9 +94,12 @@ export function mount(run: Run, push?: () => void) {
         '<button class="primary" id="again">Open browser ↗</button><button id="cancel" class="quiet">Cancel</button>')
       if (result.code) {
         el('code').textContent = result.code
-        on('code', () => void navigator.clipboard.writeText(result.code!).then(() => {
-          el('again').textContent = 'Code copied · Open browser ↗'
-        }).catch(() => message('Enter the code manually in your browser.')))
+        on('code', async () => {
+          try {
+            await navigator.clipboard.writeText(result.code!)
+            el('again').textContent = 'Code copied · Open browser ↗'
+          } catch { message('Enter the code manually in your browser.') }
+        })
       }
       on('again', () => void call('browser'))
       on('cancel', cancel)

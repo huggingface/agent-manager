@@ -77,7 +77,7 @@ export class Hub {
   private user?: User
   private rows: Row[] = []
   private orgs: string[] = []
-  private target?: { id: string, since: number, creating: boolean }
+  private target?: { id: string, since: number, creating: boolean, origin?: string | null }
   private refreshing?: Promise<Grant>
   private attempt = 0
 
@@ -97,7 +97,7 @@ export class Hub {
     const attempt = this.attempt
     const profile = await request('whoami-v2', grant.access)
     if (attempt !== this.attempt) return {}
-    if (!/^[\w-]+$/.test(profile.name)) throw new Notice('Use a personal Hugging Face account.')
+    if (typeof profile.name !== 'string' || !/^[\w-]+$/.test(profile.name)) throw new Notice('Use a personal Hugging Face account.')
     const temporary = !(await this.platform.write(JSON.stringify(grant)))
     const avatar = /^https:\/\/(cdn-avatars\.)?huggingface\.co\//.test(profile.avatarUrl) ? profile.avatarUrl : undefined
     this.orgs = (profile.orgs ?? []).map((org: {name: string}) => org.name).filter((s: string) => /^[\w-]+$/.test(s))
@@ -157,7 +157,9 @@ export class Hub {
       }
       if (stage !== 'SLEEPING' && stage !== 'RUNNING') return waiting('Building your Space…')
       const origin = spaceHost(s.host ?? '')
-      if (!origin) throw new Notice('The Hub did not provide a valid Space host.')
+      if (!origin || (t.origin && origin !== t.origin)) {
+        throw new Notice('The Space host changed or is invalid. Verify the name on the Hub.')
+      }
       const { token, exp } = await request(path + '/jwt', access)
       if (typeof token !== 'string' || !/^[\w.-]+$/.test(token) || !(exp * 1000 > Date.now())) {
         throw new Notice('Could not obtain a Space session. Check your private repository permissions.')
@@ -233,7 +235,7 @@ export class Hub {
     if (action === 'open') {
       const id = await this.resolve(value)
       if (attempt !== this.attempt) return {}
-      this.target = { id, since: Date.now(), creating: false }
+      this.target = { id, since: Date.now(), creating: false, origin: spaceHost(value.trim()) }
     } else if (action === 'create' || action === 'duplicate') {
       const id = this.user.name + '/' + value.trim()
       if (!validId(id) || !/^[\w][\w.-]*[\w]$/.test(value.trim())) throw new Notice('Enter a valid Space name.')

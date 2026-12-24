@@ -158,3 +158,36 @@ test('no remote page on public repos, other hosts, non-Docker apps or masked 404
   assert.ok((await run('open', id)).error)
   assert.equal(opened.length, 0)
 })
+
+test('stale discovery cannot silently send a Space credential to a replacement host', async t => {
+  const { run, options, probes } = await fixture(t)
+  await run('list')
+  options.space.host = 'https://huggingfaceswarms-msgboard.hf.space'
+  assert.ok((await run('open', site)).error)
+  assert.equal(probes.length, 0)
+})
+
+test('health retries offline and unavailable instances without opening early', async t => {
+  const { run, options, opened } = await fixture(t)
+  options.status = 0
+  assert.equal((await run('open', id)).delay, 5000)
+  for (const status of [202, 429, 503]) {
+    options.status = status
+    assert.equal((await run('watch')).delay, 5000)
+  }
+  assert.equal(opened.length, 0)
+  options.status = 200
+  await run('watch')
+  assert.equal(opened.length, 1)
+})
+
+test('an expired device request never reaches token exchange', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const login = new Login('', async endpoint => {
+    assert.equal(endpoint, 'device')
+    return { verification_uri: 'https://hf.co/oauth/device', user_code: 'visible', device_code: 'hidden', expires_in: 300 }
+  })
+  await login.begin()
+  t.mock.timers.tick(300000)
+  await assert.rejects(login.poll(), /expired/)
+})
