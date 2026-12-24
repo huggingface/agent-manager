@@ -21,6 +21,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { ApiError } from './api-errors.js';
+import { boardDispatcher, boardUrl, resolveBoard } from './board-address.js';
+
+export { boardUrl } from './board-address.js';
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -72,15 +75,6 @@ function writeSecret(file, value) {
   fs.chmodSync(file, 0o600);
 }
 
-// An external board address: https only (the relay fetches it from the server),
-// no credentials or path tricks. Returns the normalized origin + path, or null.
-export function boardUrl(value) {
-  let u;
-  try { u = new URL(String(value || '').trim()); } catch { return null; }
-  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) return null;
-  return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
-}
-
 // Board handles: letters, digits, . - _ (see the board guide). AM names are freer.
 // A board treats a repeated handle from the same inviter as that agent restarting
 // (and rotates its token), so every session gets its own handle: its name plus a
@@ -103,7 +97,11 @@ async function boardFetch(base, token, method, p, body, { signal, timeout = 1500
   const onAbort = () => ctl.abort(signal.reason);
   signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    // The local personal board uses HTTP on loopback. External boards use TLS.
+    const external = base.startsWith('https:');
+    if (external && !boardUrl(base)) throw new Error('Invalid external board address.');
     const res = await fetch(`${base}/v1${p}`, {
+      ...(external ? { dispatcher: boardDispatcher } : {}),
       method, signal: ctl.signal, redirect: 'error',
       headers: { ...headers, ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -547,7 +545,7 @@ Brief: ${note}`;
   }
 
   // ------------------------------------------------ API
-  function routes(api) {
+  function routes(api, { hubToken } = {}) {
     api.get('/api/boards', (_req, res) => {
       res.json({
         boards: boards().map(({ id, name, url, personal }) => (personal
@@ -556,13 +554,13 @@ Brief: ${note}`;
         links: state.links.map(({ boardId, principalId, sessionId, name, owner }) => ({ boardId, principalId, sessionId, name, owner })),
       });
     });
-    api.post('/api/boards', (req, res) => {
-      const url = boardUrl(req.body?.url);
-      if (!url) throw new ApiError(400, 'invalid-url', 'Give the board address as https://… with no query or credentials.');
-      const name = String(req.body?.name || new URL(url).hostname).slice(0, 60);
+    api.post('/api/boards', async (req, res) => {
+      const resolved = await resolveBoard(req.body?.url, { token: hubToken?.() });
+      const { url, suggestedName } = resolved;
+      const name = (String(req.body?.name || '').trim() || suggestedName).slice(0, 60);
       let board = state.boards.find((b) => b.url === url);
       if (!board) { board = { id: `b-${crypto.randomBytes(4).toString('hex')}`, name, url }; state.boards.push(board); save(); }
-      res.status(201).json({ ...board, personal: false });
+      res.status(201).json({ ...resolved, ...board, personal: false });
     });
     api.delete('/api/boards/:id', (req, res) => {
       const board = state.boards.find((b) => b.id === req.params.id);
