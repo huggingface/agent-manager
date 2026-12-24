@@ -8,8 +8,7 @@ class LauncherController: CAPBridgeViewController {
     }
 }
 
-// Health requests have no cookies, cache or redirects. A token never enters
-// the launcher, the browsing view or a second request to a redirect target.
+// Never forward a credential or OAuth form to a redirect target.
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
@@ -22,7 +21,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 class SpacePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelegate {
     let identifier = "SpacePlugin"
     let jsName = "Space"
-    let pluginMethods: [CAPPluginMethod] = ["open", "close", "probe", "token"].map {
+    let pluginMethods: [CAPPluginMethod] = ["open", "close", "probe", "vault", "browser", "oauth"].map {
         CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise)
     }
     private var page: WKWebView?
@@ -41,7 +40,7 @@ class SpacePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelega
 
     private func query(_ site: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "co.huggingface.agentmanager.wake",
+         kSecAttrService as String: "co.huggingface.agentmanager.hub",
          kSecAttrAccount as String: site]
     }
 
@@ -52,10 +51,6 @@ class SpacePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelega
             status = SecItemDelete(key as CFDictionary)
             if status == errSecItemNotFound { status = errSecSuccess }
         } else {
-            guard value.range(of: #"\Ahf_[A-Za-z0-9]+\z"#, options: .regularExpression) != nil else {
-                call.reject("Invalid token")
-                return
-            }
             let data: [String: Any] = [
                 kSecValueData as String: Data(value.utf8),
                 kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -68,43 +63,71 @@ class SpacePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelega
         if status == errSecSuccess { call.resolve() } else { call.reject("Keychain unavailable") }
     }
 
-    @objc func token(_ call: CAPPluginCall) {
-        guard let site = origin(call) else { return }
-        if call.getBool("clear") == true { store(call, site, ""); return }
+    @objc func vault(_ call: CAPPluginCall) {
+        if let value = call.getString("value") { store(call, "session", value); return }
+        var key = query("session")
+        key[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(key as CFDictionary, &value)
+        if status == errSecItemNotFound { call.resolve(["value": ""]); return }
+        guard status == errSecSuccess, let data = value as? Data,
+              let text = String(data: data, encoding: .utf8) else { call.reject("Keychain unavailable"); return }
+        call.resolve(["value": text])
+    }
+
+    @objc func browser(_ call: CAPPluginCall) {
+        guard let url = URL(string: call.getString("url") ?? ""), url.scheme == "https",
+              url.user == nil, url.password == nil, url.port == nil,
+              url.host == "huggingface.co" || url.host == "hf.co" else { call.reject("Invalid URL"); return }
         DispatchQueue.main.async {
-            let prompt = UIAlertController(title: "Wake token", message:
-                "Only for \(site)/api/health. Leave blank to remove. Sign in separately in the web view.",
-                preferredStyle: .alert)
-            prompt.addTextField { field in
-                field.isSecureTextEntry = true
-                field.placeholder = "hf_…"
-                field.autocapitalizationType = .none
+            UIApplication.shared.open(url, options: [.universalLinksOnly: false]) { ok in
+                if ok { call.resolve() } else { call.reject("Browser unavailable") }
             }
-            prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in call.resolve() })
-            prompt.addAction(UIAlertAction(title: "Save", style: .default) { [weak prompt] _ in
-                self.store(call, site, prompt?.textFields?.first?.text?.trimmingCharacters(in: .whitespaces) ?? "")
-            })
-            self.bridge?.viewController?.present(prompt, animated: true)
         }
     }
 
+    @objc func oauth(_ call: CAPPluginCall) {
+        guard let endpoint = call.getString("endpoint"), ["device", "token"].contains(endpoint),
+              let url = URL(string: "https://huggingface.co/oauth/" + endpoint),
+              let form = call.getString("form") else { call.reject("Invalid request"); return }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpShouldHandleCookies = false
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(form.utf8)
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        session.dataTask(with: request) { data, response, _ in
+            defer { session.finishTasksAndInvalidate() }
+            guard let http = response as? HTTPURLResponse, [200, 400].contains(http.statusCode),
+                  let data = data, let body = String(data: data, encoding: .utf8) else {
+                call.reject("OAuth unavailable")
+                return
+            }
+            call.resolve(["body": body])
+        }.resume()
+    }
+
+    private func cookie(_ call: CAPPluginCall) -> String? {
+        guard let jwt = call.getString("jwt"),
+              jwt.range(of: #"\A[A-Za-z0-9._-]+\z"#, options: .regularExpression) != nil else {
+            call.reject("Invalid session")
+            return nil
+        }
+        return "spaces-jwt=" + jwt
+    }
+
     @objc func probe(_ call: CAPPluginCall) {
-        guard let site = origin(call), let url = URL(string: site + "/api/health") else { return }
-        var key = query(site)
-        key[kSecReturnData as String] = true
-        var value: CFTypeRef?
-        let found = SecItemCopyMatching(key as CFDictionary, &value) == errSecSuccess
+        guard let site = origin(call), let url = URL(string: site + "/api/health"),
+              let cookie = cookie(call) else { return }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.httpShouldHandleCookies = false
-        if found, let data = value as? Data, let token = String(data: data, encoding: .utf8) {
-            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        }
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.timeoutIntervalForResource = 15
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
         session.dataTask(with: request) { _, response, _ in
-            call.resolve(["status": (response as? HTTPURLResponse)?.statusCode ?? 0, "authenticated": found])
+            call.resolve(["status": (response as? HTTPURLResponse)?.statusCode ?? 0])
             session.finishTasksAndInvalidate()
         }.resume()
     }
@@ -115,14 +138,20 @@ class SpacePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelega
     }
 
     @objc func open(_ call: CAPPluginCall) {
-        guard let site = origin(call) else { return }
+        guard let site = origin(call), let url = URL(string: site), let value = cookie(call) else { return }
         DispatchQueue.main.async {
+            let fields = ["Set-Cookie": value + "; Path=/; Secure; HttpOnly; SameSite=None"]
             guard let parent = self.bridge?.viewController?.view, self.page == nil,
-                  let url = URL(string: call.getString("url") ?? "") else { call.reject("Cannot open"); return }
-            self.host = URL(string: site)?.host
-            guard self.allowed(url) else { call.reject("Invalid URL"); return }
+                  let cookie = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url).first,
+                  cookie.isHTTPOnly, cookie.isSecure, cookie.domain == url.host else {
+                call.reject("Cannot open session")
+                return
+            }
+            self.host = url.host
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
             // Never attach Capacitor script message handlers to remote content.
-            let page = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+            let page = WKWebView(frame: .zero, configuration: config)
             page.navigationDelegate = self
             page.uiDelegate = self
             page.allowsBackForwardNavigationGestures = true
@@ -147,8 +176,11 @@ class SpacePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelega
             ])
             self.container = box
             self.page = page
-            page.load(URLRequest(url: url, timeoutInterval: 30))
-            call.resolve()
+            config.websiteDataStore.httpCookieStore.setCookie(cookie) {
+                guard self.page === page else { call.reject("Closed"); return }
+                page.load(URLRequest(url: url, timeoutInterval: 30))
+                call.resolve()
+            }
         }
     }
 
@@ -188,7 +220,7 @@ class SpacePlugin: CAPPlugin, CAPBridgedPlugin, WKNavigationDelegate, WKUIDelega
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 500 {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
             decisionHandler(.cancel)
             if webView === page { finish(true) }
         } else { decisionHandler(.allow) }

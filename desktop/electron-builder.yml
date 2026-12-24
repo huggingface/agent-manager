@@ -12,7 +12,7 @@ publish:
   repo: agent-manager
   tagNamePrefix: app-v
 mac:
-  icon: assets/icon.png
+  icon: assets/icon.icns
   category: public.app-category.developer-tools
   hardenedRuntime: true
   entitlements: assets/entitlements.mac.plist

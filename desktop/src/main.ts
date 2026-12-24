@@ -3,8 +3,50 @@ import type { IpcMainEvent, IpcMainInvokeEvent, MenuItemConstructorOptions, WebC
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { autoUpdater } from 'electron-updater'
-import { decryptToken, readSettings, save, upsert, type Settings, type Space } from './store'
-import { headersFor, hubPage, inside, webUrl } from './policy'
+import { readSettings, save, upsert, type Settings, type Space } from './store'
+import { headersFor, inside, webUrl } from './policy'
+
+import { Hub } from '../../apps/hub.ts'
+import { exchange } from '../../apps/auth.ts'
+import { redirect, stop } from './loopback'
+
+declare const HF_OAUTH_CLIENT_ID: string
+let prefill = ''
+const hub = new Hub({
+  client: HF_OAUTH_CLIENT_ID, exchange, redirect, stop,
+  browser: url => shell.openExternal(url),
+  async read() {
+    if (!state.encrypted) return ''
+    if (!canEncrypt()) throw Error()
+    return safeStorage.decryptString(Buffer.from(state.encrypted, 'base64'))
+  },
+  async write(value) {
+    if (value && !canEncrypt()) return false
+    state.encrypted = value ? safeStorage.encryptString(value).toString('base64') : undefined
+    persist()
+    return true
+  },
+  async probe(origin, jwt) {
+    const response = await fetch(origin + '/api/health', {
+      headers: { Authorization: 'Bearer ' + jwt }, credentials: 'omit',
+      redirect: 'manual', signal: AbortSignal.timeout(12000),
+    })
+    await response.body?.cancel()
+    return response.status
+  },
+  async open(id, origin, jwt, exp) {
+    connect(upsert(state, origin, id), jwt, exp)
+  },
+  async clear() {
+    workspace?.destroy()
+    const spaces = state.spaces
+    state.spaces = []
+    delete state.active
+    persist()
+    menus()
+    await Promise.all(spaces.map(s => session.fromPartition('persist:am-space-' + s.id).clearData()))
+  },
+})
 
 const asset = (file: string) => path.join(__dirname, '../assets', file)
 const icon = asset('icon.png')
@@ -38,8 +80,8 @@ function local(file: string, width: number, height: number, parent?: BrowserWind
 
 function switcher() {
   if (!launcher) {
-    launcher = local('index.html', 540, 650)
-    launcher.on('closed', () => { launcher = undefined })
+    launcher = local('index.html', 580, 680)
+    launcher.on('closed', () => { launcher = undefined; hub.cancel() })
   }
   launcher.show()
   launcher.focus()
@@ -91,17 +133,7 @@ function navigation(contents: WebContents, origin: string, popup = false) {
   contents.on('did-create-window', win => navigation(win.webContents, origin, true))
 }
 
-function connect(space: Space, login = false) {
-  let token = ''
-  try {
-    token = decryptToken(space, bytes => {
-      if (!canEncrypt()) throw Error()
-      return safeStorage.decryptString(bytes)
-    })
-  } catch {
-    dialog.showErrorBox('Keyring unavailable', 'Unlock your keyring or save this Space again without a token.')
-    return
-  }
+function connect(space: Space, token: string, exp: number) {
   rememberBounds()
   workspace?.destroy()
   state.active = space.id
@@ -121,12 +153,17 @@ function connect(space: Space, login = false) {
   if (b?.maximized) win.maximize()
   const wc = win.webContents
   navigation(wc, space.origin)
-  const page = hubPage(space.origin)
-  // Private Space edges may answer with a generic 404 until Hub login.
+  const expired = () => {
+    if (win !== workspace) return
+    rememberBounds()
+    switcher()
+    win.destroy()
+    void dialog.showMessageBox(launcher!, { message: 'Space access expired or unavailable',
+      detail: 'Open the Space again to renew access. Check your Hugging Face permissions if this continues.' })
+  }
+  const expiry = setTimeout(expired, Math.max(0, exp * 1000 - Date.now()))
   wc.on('did-navigate', (_event, url, status) => {
-    if (!login && !token && page && url === space.origin + '/' && [401, 403, 404].includes(status)) {
-      void wc.loadURL(page).catch(() => {})
-    }
+    if (webUrl(url)?.origin === space.origin && [401, 403, 404].includes(status)) expired()
   })
   partition.webRequest.onBeforeSendHeaders((request, done) => {
     const trusted = workspace === win && request.webContentsId === wc.id &&
@@ -140,6 +177,7 @@ function connect(space: Space, login = false) {
   })
   win.on('closed', () => {
     partition.webRequest.onBeforeSendHeaders(null)
+    clearTimeout(expiry)
     token = ''
     workspace = undefined
     badge()
@@ -157,8 +195,7 @@ function connect(space: Space, login = false) {
   })
   launcher?.close()
   menus()
-  const signIn = 'https://huggingface.co/login' + (page ? '?next=' + encodeURIComponent(new URL(page).pathname) : '')
-  void win.loadURL(login ? signIn : space.origin).catch(() => {})
+  void win.loadURL(space.origin).catch(() => {})
 }
 
 function find() {
@@ -183,10 +220,12 @@ function toggle() {
 function menus() {
   const spaces: MenuItemConstructorOptions[] = [
     { label: 'Switch Space…', accelerator: 'CmdOrCtrl+Shift+S', click: switcher },
-    { label: 'Sign in on Hugging Face', enabled: !!active(), click: () => connect(active()!, true) },
-    { label: 'Open direct URL', enabled: !!active(), click: () => connect(active()!) },
     { type: 'separator' },
-    ...state.spaces.map(s => ({ label: s.label.replaceAll('&', '&&'), click: () => connect(s) })),
+    ...state.spaces.map(s => ({ label: s.label.replaceAll('&', '&&'), click: () => {
+      prefill = s.label
+      if (launcher) launcher.reload()
+      switcher()
+    } })),
   ]
   const controls: MenuItemConstructorOptions[] = [
     { label: 'Show / hide', click: toggle }, ...spaces,
@@ -235,32 +274,15 @@ function registerIPC() {
   const check = (e: IpcMainInvokeEvent) => {
     if (!trusted(e, launcher, 'index.html')) throw Error('Invalid sender')
   }
-  ipcMain.handle('list', e => {
+  ipcMain.handle('launcher', async (e, action, value) => {
     check(e)
-    return { secure: canEncrypt(), spaces: state.spaces.map(({ id, origin, label }) => ({ id, origin, label })) }
-  })
-  ipcMain.handle('save', (e, url, label, token) => {
-    check(e)
-    if (token && !canEncrypt()) throw Error('Secure storage required')
-    connect(upsert(state, url, label, token, text => safeStorage.encryptString(text)))
-  })
-  ipcMain.handle('connect', (e, id) => {
-    check(e)
-    const space = state.spaces.find(s => s.id === id)
-    if (space) connect(space)
-  })
-  ipcMain.handle('remove', async (e, id) => {
-    check(e)
-    const space = state.spaces.find(s => s.id === id)
-    if (!space) return
-    if (state.active === id) {
-      workspace?.destroy()
-      delete state.active
+    if (typeof action !== 'string' || (value !== undefined && typeof value !== 'string')) throw Error()
+    const result = await hub.run(action, value)
+    if (action === 'restore' && prefill) {
+      result.prefill = prefill
+      prefill = ''
     }
-    state.spaces = state.spaces.filter(s => s.id !== id)
-    persist()
-    menus()
-    await session.fromPartition('persist:am-space-' + id).clearData()
+    return result
   })
 }
 
@@ -269,12 +291,15 @@ app.on('window-all-closed', () => setImmediate(() => { if (!mac && !workspace &&
 app.whenReady().then(() => {
   state = readSettings(config)
   registerIPC()
-  tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 18, height: 18 }))
+  if (mac) app.dock?.setIcon(icon)
+  const trayIcon = mac ? nativeImage.createFromPath(asset('trayTemplate.png')) :
+    nativeImage.createFromPath(icon).resize({ width: 18, height: 18 })
+  if (mac) trayIcon.setTemplateImage(true)
+  tray = new Tray(trayIcon)
   tray.setToolTip('Agent Manager')
   if (!mac) tray.on('click', toggle)
   menus()
-  if (active()) connect(active()!)
-  else switcher()
+  switcher()
   app.on('activate', show)
   if (signedRelease() && state.updates !== false) {
     autoUpdater.logger = null

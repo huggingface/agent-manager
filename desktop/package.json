@@ -8,7 +8,7 @@
   "main": "dist/main.js",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
+    "build": "npm run typecheck && node build.cjs",
     "start": "npm run build && electron .",
     "test": "npm run build && node --test test/*.test.cjs",
     "pack": "npm run build && electron-builder --dir --publish never",
@@ -16,6 +16,7 @@
   },
   "allowScripts": {
     "electron": true,
+    "esbuild": true,
     "app-builder-bin": true,
     "electron-winstaller": true
   },
@@ -26,6 +27,7 @@
     "@types/node": "24.19.5",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
     "typescript": "5.9.3"
   },
   "overrides": {

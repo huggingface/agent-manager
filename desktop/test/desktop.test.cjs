@@ -3,15 +3,13 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
-const { spaceOrigin, webUrl, inside, headersFor, hubPage } = require('../dist/policy')
-const { save, readSettings, upsert, decryptToken } = require('../dist/store')
+const { spaceOrigin, webUrl, inside, headersFor } = require('../dist/policy')
+const { save, readSettings, upsert } = require('../dist/store')
 const origin = 'https://you-agent-manager.hf.space'
 const token = 'hf_fixture'
 
-test('canonical Space and corresponding Hub page', () => {
+test('canonical Space', () => {
   assert.equal(spaceOrigin('  ' + origin.toUpperCase() + '/ '), origin)
-  assert.equal(hubPage(origin), 'https://huggingface.co/spaces/you/agent-manager')
-  assert.equal(hubPage('https://x-other.hf.space'), undefined)
 })
 
 test('reject credentials, schemes, host tricks, paths, ports and URL data', () => {
@@ -47,24 +45,32 @@ test('only exact HTTPS and WSS match, including on redirects', () => {
   assert.deepEqual(headersFor(origin, { authorization: 'Basic other' }, origin, token, true), { authorization: 'Basic other' })
 })
 
-test('disk round trip, token binding, unique partitions and removal by resaving', t => {
+test('disk round trip, unique partitions and stable IDs', t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'am-desktop-'))
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
   const file = path.join(tmp, 'config.json')
   const data = readSettings(file)
-  const space = upsert(data, origin, 'Home', token, text => Buffer.from(text).reverse())
-  const second = upsert(data, 'https://two.hf.space', 'Work', '')
+  const space = upsert(data, origin, 'you/agent-manager')
+  const second = upsert(data, 'https://two.hf.space', 'Work')
   assert.notEqual(second.id, space.id)
   data.active = space.id
   data.bounds = { x: 0, y: 0, width: 980, height: 720, maximized: true }
   save(file, data)
   assert.deepEqual(readSettings(file), data)
   assert.equal(fs.readFileSync(file, 'utf8').includes(token), false)
-  const decrypt = buf => buf.reverse().toString()
-  assert.equal(decryptToken(space, decrypt), token)
-  assert.throws(() => decryptToken({ ...space, origin: second.origin }, decrypt))
-  assert.throws(() => upsert(data, origin, '', token, () => { throw Error('keyring locked') }))
-  assert.equal(upsert(data, origin, 'Again', '').id, space.id)
+  assert.equal(upsert(data, origin, 'Again').id, space.id)
   assert.equal(data.spaces.length, 2)
   assert.ok(data.spaces.every(s => !s.encrypted))
 })
+
+test('loopback accepts the matching request only on its ephemeral callback URI', async t => {
+  const { redirect, stop } = require('../dist/loopback')
+  t.after(stop)
+  const uri = await redirect(value => value === uri + '?state=fixture')
+  assert.match(uri, /^http:\/\/127\.0\.0\.1:\d+\/callback$/)
+  assert.equal((await fetch(uri + '/x?state=fixture')).status, 400)
+  assert.equal((await fetch(uri + '?state=wrong')).status, 400)
+  assert.equal((await fetch(uri + '?state=fixture')).status, 200)
+})
+
+require('../../apps/tests.mjs')

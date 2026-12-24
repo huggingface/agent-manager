@@ -1,13 +1,12 @@
 package co.huggingface.agentmanager;
 
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import android.net.Uri;
-import android.text.InputType;
+import java.nio.charset.StandardCharsets;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.*;
@@ -51,59 +50,88 @@ public class SpacePlugin extends Plugin {
         return null;
     }
 
-    private SharedPreferences vault() throws Exception {
+    private SharedPreferences storage() throws Exception {
         MasterKey key = new MasterKey.Builder(getContext()).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build();
-        return EncryptedSharedPreferences.create(getContext(), "wake", key,
+        return EncryptedSharedPreferences.create(getContext(), "hub", key,
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
     }
 
-    // No token crosses the Capacitor bridge, even on first entry.
+    // Only the bundled launcher has this bridge. Remote views never receive it.
     @PluginMethod
-    public void token(PluginCall call) {
-        String site = origin(call);
-        if (site == null) return;
-        if (call.getBoolean("clear", false)) {
-            store(call, site, "");
-            return;
-        }
-        getActivity().runOnUiThread(() -> {
-            EditText field = new EditText(getActivity());
-            field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            field.setSaveEnabled(false);
-            field.setHint("hf_…");
-            AlertDialog prompt = new AlertDialog.Builder(getActivity())
-                .setTitle("Wake token")
-                .setMessage("Only for " + site + "/api/health. Leave blank to remove. Sign in separately in the web view.")
-                .setView(field)
-                .setNegativeButton("Cancel", (dialog, which) -> call.resolve())
-                .setOnCancelListener(dialog -> call.resolve())
-                .setPositiveButton("Save", (dialog, which) -> store(call, site, field.getText().toString().trim()))
-                .create();
-            prompt.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            prompt.show();
+    public void vault(PluginCall call) {
+        try {
+            SharedPreferences prefs = storage();
+            String value = call.getString("value");
+            JSObject result = new JSObject();
+            if (value == null) result.put("value", prefs.getString("session", ""));
+            else {
+                SharedPreferences.Editor edit = prefs.edit();
+                if (value.isEmpty()) edit.remove("session");
+                else edit.putString("session", value);
+                if (!edit.commit()) { call.reject("Storage unavailable"); return; }
+            }
+            call.resolve(result);
+        } catch (Exception ignored) { call.reject("Keystore unavailable"); }
+    }
+
+    @PluginMethod
+    public void browser(PluginCall call) {
+        Uri url = Uri.parse(call.getString("url", ""));
+        if (!"https".equals(url.getScheme()) || !("huggingface.co".equals(url.getEncodedAuthority()) ||
+                "hf.co".equals(url.getEncodedAuthority()))) { call.reject("Invalid URL"); return; }
+        try {
+            getActivity().startActivity(new Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE));
+            call.resolve();
+        } catch (Exception ignored) { call.reject("Browser unavailable"); }
+    }
+
+    @PluginMethod
+    public void oauth(PluginCall call) {
+        String endpoint = call.getString("endpoint", "");
+        if (!"device".equals(endpoint) && !"token".equals(endpoint)) { call.reject("Invalid endpoint"); return; }
+        android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
+            HttpsURLConnection connection = null;
+            try {
+                connection = (HttpsURLConnection) new URL("https://huggingface.co/oauth/" + endpoint).openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setUseCaches(false);
+                connection.setConnectTimeout(8000);
+                connection.setReadTimeout(15000);
+                connection.setRequestMethod("POST");
+                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                connection.setDoOutput(true);
+                byte[] form = call.getString("form", "").getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(form.length);
+                try (java.io.OutputStream out = connection.getOutputStream()) { out.write(form); }
+                int status = connection.getResponseCode();
+                if (status != 200 && status != 400) { call.reject("OAuth unavailable"); return; }
+                try (java.io.InputStream body = status == 200 ? connection.getInputStream() : connection.getErrorStream();
+                     java.util.Scanner reader = new java.util.Scanner(body, "UTF-8")) {
+                    JSObject result = new JSObject();
+                    result.put("body", reader.useDelimiter("\\A").next());
+                    call.resolve(result);
+                }
+            } catch (Exception ignored) { call.reject("OAuth unavailable"); }
+            finally { if (connection != null) connection.disconnect(); }
         });
     }
 
-    private void store(PluginCall call, String site, String value) {
-        try {
-            SharedPreferences.Editor edit = vault().edit();
-            if (value.isEmpty()) edit.remove(site);
-            else if (value.matches("hf_[A-Za-z0-9]+")) edit.putString(site, value);
-            else { call.reject("Invalid token"); return; }
-            if (edit.commit()) call.resolve();
-            else call.reject("Storage unavailable");
-        } catch (Exception ignored) { call.reject("Keystore unavailable"); }
+    private String credential(PluginCall call) {
+        String value = call.getString("jwt", "");
+        if (value.matches("[a-zA-Z0-9._-]+")) return "spaces-jwt=" + value;
+        call.reject("Invalid session");
+        return null;
     }
 
     @PluginMethod
     public void probe(PluginCall call) {
         String site = origin(call);
         if (site == null) return;
+        String cookie = credential(call);
+        if (cookie == null) return;
         android.os.AsyncTask.THREAD_POOL_EXECUTOR.execute(() -> {
             int status = 0;
-            String token = null;
-            try { token = vault().getString(site, null); } catch (Exception ignored) {}
             HttpsURLConnection connection = null;
             try {
                 connection = (HttpsURLConnection) new URL(site + "/api/health").openConnection();
@@ -111,7 +139,7 @@ public class SpacePlugin extends Plugin {
                 connection.setUseCaches(false);
                 connection.setConnectTimeout(8000);
                 connection.setReadTimeout(10000);
-                if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
+                connection.setRequestProperty("Cookie", cookie);
                 status = connection.getResponseCode();
             } catch (Exception ignored) {
                 // Offline. Never log credentials or upstream responses.
@@ -120,10 +148,12 @@ public class SpacePlugin extends Plugin {
             }
             JSObject result = new JSObject();
             result.put("status", status);
-            result.put("authenticated", token != null);
             call.resolve(result);
         });
     }
+
+    private String activeSite;
+    private static final String COOKIE_FLAGS = "; Path=/; Secure; HttpOnly; SameSite=None";
 
     private void finish(boolean failed) {
         if (screen == null) return;
@@ -131,6 +161,8 @@ public class SpacePlugin extends Plugin {
         screen = null;
         if (pending != null) pending.onReceiveValue(null);
         pending = null;
+        CookieManager.getInstance().setCookie(activeSite, "spaces-jwt=; Max-Age=0" + COOKIE_FLAGS, null);
+        activeSite = null;
         page.stopLoading();
         page.destroy();
         page = null;
@@ -154,10 +186,11 @@ public class SpacePlugin extends Plugin {
     public void open(PluginCall call) {
         String site = origin(call);
         if (site == null) return;
-        String url = call.getString("url", "");
-        if (!internal(site, Uri.parse(url))) { call.reject("Invalid URL"); return; }
+        String cookie = credential(call);
+        if (cookie == null) return;
         getActivity().runOnUiThread(() -> {
             if (screen != null) { call.reject("Already open"); return; }
+            activeSite = site;
             screen = new Dialog(getActivity(), android.R.style.Theme_DeviceDefault_NoActionBar) {
                 @Override public void onBackPressed() {
                     if (page.canGoBack()) page.goBack();
@@ -213,13 +246,17 @@ public class SpacePlugin extends Plugin {
                     if (v == page && req.isForMainFrame()) finish(true);
                 }
                 @Override public void onReceivedHttpError(WebView v, WebResourceRequest req, WebResourceResponse res) {
-                    if (v == page && req.isForMainFrame() && res.getStatusCode() >= 500) finish(true);
+                    if (v == page && req.isForMainFrame() && res.getStatusCode() >= 400) finish(true);
                 }
             });
             screen.setContentView(layout);
             screen.show();
-            view.loadUrl(url);
-            call.resolve();
+            CookieManager.getInstance().setCookie(site, cookie + COOKIE_FLAGS, accepted -> {
+                if (page != view) { call.reject("Closed"); return; }
+                if (!accepted) { finish(true); call.reject("Session unavailable"); return; }
+                view.loadUrl(site);
+                call.resolve();
+            });
         });
     }
 

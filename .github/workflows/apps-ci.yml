@@ -2,6 +2,7 @@ name: Apps CI
 on:
   pull_request:
     paths: &paths
+      - apps/**
       - desktop/**
       - mobile/**
       - .github/workflows/apps-*.yml

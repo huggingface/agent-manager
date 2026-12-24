@@ -14,11 +14,6 @@ export function webUrl(value: string) {
   return undefined
 }
 
-export function hubPage(origin: string) {
-  const owner = new URL(origin).hostname.match(/^(.+)-agent-manager\.hf\.space$/)?.[1]
-  return owner ? 'https://huggingface.co/spaces/' + owner + '/agent-manager' : undefined
-}
-
 export function inside(value: string, origin: string, popup = false) {
   const url = webUrl(value)
   if (!url) return false

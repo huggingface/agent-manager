@@ -17,6 +17,9 @@ on:
 permissions:
   contents: read
 
+env:
+  HF_OAUTH_CLIENT_ID: ${{ vars.HF_OAUTH_CLIENT_ID }}
+
 jobs:
   version:
     runs-on: ubuntu-latest
