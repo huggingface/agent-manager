@@ -1,12 +1,11 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import * as api from '../api';
+import AddBoardForm from './AddBoardForm';
 import {
   boardEmbedUrl,
-  boardInputKeyStatus,
   boardOrigin,
   normalizedBoardUrl,
-  parseBoardInput,
   type PendingBoardAuthorize,
   type PendingBoardSignIn,
 } from '../lib/boardLink';
@@ -151,10 +150,8 @@ export default function BoardShell({
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
-  const [addName, setAddName] = useState('');
-  const [addUrl, setAddUrl] = useState('');
   const [addBusy, setAddBusy] = useState(false);
-  const [addErr, setAddErr] = useState<string | null>(null);
+
 
   // Centered Add-agent modal opened by Msgboard's own + Agents button (M2 / M4).
   const [agentModal, setAgentModal] = useState<{ boardId: string; channelId: number | null } | null>(null);
@@ -638,35 +635,6 @@ export default function BoardShell({
     }
   }, [activeBoard]);
 
-  const submitAddBoard = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddErr(null);
-    if (/[?&]invite=/i.test(addName)) {
-      setAddErr('Paste the sign-in link in the address field, not the label.');
-      return;
-    }
-    const parsed = parseBoardInput(addUrl);
-    if ('error' in parsed) { setAddErr(parsed.error); return; }
-    setAddBusy(true);
-    try {
-      // Strictly strip `?invite=` in the browser: AM's server only ever receives the clean board URL.
-      const label = addName.trim() || new URL(parsed.cleanUrl).hostname;
-      const added = await api.addBoard(label, parsed.cleanUrl);
-      setAddName('');
-      setAddUrl('');
-      setAddBoardOpen(false);
-      onBoardsChanged();
-      onSelectBoard(added.id);
-      if (parsed.inviteCode) {
-        onSignInBoard({ boardId: added.id, cleanUrl: parsed.cleanUrl, code: parsed.inviteCode });
-      }
-    } catch (e2) {
-      setAddErr((e2 as Error).message || 'Could not add board');
-    } finally {
-      setAddBusy(false);
-    }
-  };
-
   // Show AM's fallback switch ONLY when the active board isn't currently showing its own switch
   // (e.g. while loading, errored, signed out on login screen, after sign-out, or on an older board).
   const showFallbackAm = !activeBoard || !switchVisibleIds.has(activeBoard.id);
@@ -750,7 +718,7 @@ export default function BoardShell({
           type="button"
           className={`board-tab board-tab-add${addBoardOpen ? ' on' : ''}`}
           onClick={() => {
-            setAddErr(null);
+            if (addBusy) return;
             // The add-board form lives in the board view; from AM, go there first.
             if (unified && amActive && activeBoard) { onOpenBoard(activeBoard.id); setAddBoardOpen(true); }
             else setAddBoardOpen((v) => !v);
@@ -807,12 +775,11 @@ export default function BoardShell({
       <div className="board-stage">
         {addBoardOpen && (
           <div className="am-popover-backdrop" onClick={() => { if (!addBusy) setAddBoardOpen(false); }}>
-            <form
+            <div
               className="am-add-board-popover"
               role="dialog"
               aria-label="Add external board"
               onClick={(e) => e.stopPropagation()}
-              onSubmit={submitAddBoard}
             >
               <div className="am-add-board-head">
                 <strong>Add a board</strong>
@@ -826,43 +793,16 @@ export default function BoardShell({
                   <CloseGlyph />
                 </button>
               </div>
-              <div className="s-help">
-                Paste a board URL, or a <em>Sign in on another device</em> link (<code>?invite=…</code> stays in this browser) to sign in right away. On that board, find it in <strong>Settings → Personal</strong> (or click your name in the bottom left).
-              </div>
-              <input
-                type="text"
-                placeholder="Label (optional, e.g. Team)"
-                value={addName}
-                onChange={(e) => setAddName(e.target.value)}
-                maxLength={40}
+              <AddBoardForm
+                onBusyChange={setAddBusy}
+                onSettings={() => { setAddBoardOpen(false); onOpenBoardSettings(); }}
+                onAdded={(req) => {
+                  setAddBoardOpen(false);
+                  onBoardsChanged();
+                  onSignInBoard(req);
+                }}
               />
-              <input
-                type="url"
-                autoFocus
-                placeholder="https://… or https://…/?invite=…"
-                value={addUrl}
-                onChange={(e) => setAddUrl(e.target.value)}
-                required
-              />
-              {boardInputKeyStatus(addUrl) === 'no-key' && (
-                <div className="board-key-warn" role="status">
-                  No <code>?invite=</code> sign-in key in this link — you&apos;ll need to sign in on the board tab after adding it, or paste a <em>Sign in on another device</em> link to sign in right away.
-                </div>
-              )}
-              {addErr && <div className="board-err" role="alert">{addErr}</div>}
-              <div className="am-add-board-foot">
-                <button
-                  type="button"
-                  className="am-drawer-link-btn"
-                  onClick={() => { setAddBoardOpen(false); onOpenBoardSettings(); }}
-                >
-                  Board settings →
-                </button>
-                <button type="submit" className="btn-primary" disabled={addBusy}>
-                  {addBusy ? 'Adding…' : 'Add board'}
-                </button>
-              </div>
-            </form>
+            </div>
           </div>
         )}
 
