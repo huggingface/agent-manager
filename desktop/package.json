@@ -32,9 +32,10 @@
   },
   "overrides": {
     "semver@7": "7.8.6",
-    "tar@7": "8.2.0",
-    "minimatch@9": "11.0.22",
-    "minimatch@10": "11.0.22"
+    "tar@7": "8.1.12",
+    "minimatch@9": "11.0.20",
+    "minimatch@10": "11.0.20",
+    "@isaacs/nonrecursive-glob-match": "1.1.9"
   },
   "homepage": "https://github.com/huggingface/agent-manager",
   "desktopName": "agent-manager-desktop.desktop"
