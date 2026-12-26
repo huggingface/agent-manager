@@ -259,7 +259,11 @@ export function createBoards(cfg, { getSession: anySession, promptable, sessionS
     if (reason) return res.status(403).set('Cache-Control', 'no-store').json({ code: 'request-not-allowed', reason });
     if (req.originalUrl === '/board') return res.redirect(301, '/board/'); // the board uses relative URLs
     if (!ready) return res.status(503).set('Retry-After', '3').json({ error: 'personal board is starting' });
-    const headers = { ...req.headers, host: `127.0.0.1:${cfg.port}` };
+    // Tell the board where the outside world reaches it, so its guide and invites print
+    // addresses that work from outside (…/board/v1/join, not …/v1/join). The Host was checked
+    // above; whatever prefix a client sent is replaced.
+    const headers = { ...req.headers, host: `127.0.0.1:${cfg.port}`,
+      'x-forwarded-host': req.headers.host, 'x-forwarded-prefix': '/board' };
     delete headers['x-am-request'];
     const upstream = http.request({ host: '127.0.0.1', port: cfg.port, method: req.method, path: req.url || '/', headers }, (up) => {
       res.writeHead(up.statusCode || 502, up.headers);
