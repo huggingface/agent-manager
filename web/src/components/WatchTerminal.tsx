@@ -7,7 +7,9 @@ import { MODE_CTRL, THEMES } from './TerminalPane';
 // It connects with ?watch=1: the server never starts a stopped session for it,
 // never gives it control of the grid and ignores anything it sends. On this
 // side the terminal takes no keys (disableStdin), never focuses and sends
-// nothing. The font shrinks so the agent's full width fits the card.
+// nothing. The font shrinks so the agent's full width fits the card, and the
+// card then takes the height of the drawn screen: an agent pane that is wider
+// than the card would otherwise leave an empty band under its last row.
 const FONT = "'Geist Mono', ui-monospace, 'SF Mono', Menlo, 'Cascadia Code', monospace";
 
 export default function WatchTerminal({ sessionId }: { sessionId: string }) {
@@ -43,19 +45,36 @@ export default function WatchTerminal({ sessionId }: { sessionId: string }) {
     };
     // xterm rounds cells to whole pixels, so start from an estimate a little too
     // large and step down until the drawn screen fits (scaling it would blur).
+    // The room the screen may take: the card's own height limit less its header.
+    // Read from the card, not from this box, because the box is sized to the
+    // drawn screen below and would otherwise feed its own result back in.
+    const wrap = box.parentElement as HTMLElement;
+    const card = wrap.closest('.am-term-preview') as HTMLElement | null;
+    const roomH = () => {
+      if (!card) return wrap.clientHeight;
+      const limit = parseFloat(getComputedStyle(card).maxHeight);
+      const head = card.querySelector('.am-term-preview-head') as HTMLElement | null;
+      if (!Number.isFinite(limit)) return wrap.clientHeight;
+      return Math.max(60, Math.floor(limit - (head?.offsetHeight || 0) - 2));
+    };
+    const hug = (h: number) => { if (card) wrap.style.height = `${Math.round(h)}px`; };
+    hug(roomH());
     let tries = 0;
     const shrinkToFit = () => {
       const screen = box.querySelector('.xterm-screen') as HTMLElement | null;
       if (!screen || !screen.offsetWidth) return;
-      const over = screen.offsetWidth > box.clientWidth - 8 || screen.offsetHeight > box.clientHeight - 8;
+      const room = roomH();
+      const over = screen.offsetWidth > box.clientWidth - 8 || screen.offsetHeight > room - 8;
       const cur = term.options.fontSize || 11;
       if (over && cur > 6 && tries++ < 12) {
         term.options.fontSize = cur - 0.5;
         requestAnimationFrame(() => requestAnimationFrame(shrinkToFit));
+        return;
       }
+      hug(Math.min(room, screen.offsetHeight + 8));
     };
     const fitFont = () => {
-      const w = box.clientWidth - 8, h = box.clientHeight - 8;
+      const w = box.clientWidth - 8, h = roomH() - 8;
       if (w <= 0 || h <= 0 || !term.cols || !term.rows) return;
       const byW = w / (term.cols * charRatio());
       const byH = h / (term.rows * 1.2);
