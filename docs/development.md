@@ -224,3 +224,25 @@ delete_bucket("you/am-dev-2-data")   # buckets are not a repo_type — own funct
 ```
 
 pi stores its sessions in `PI_CODING_AGENT_DIR`; Agent Manager checkpoints that tree and pins each pane with `--session-id`. See [pi trace format](trace-schemas/pi.md) for current limitations.
+
+## Public template sync
+
+The public installation template is `huggingface/agent-manager-template`.
+`.github/workflows/sync-template.yml` syncs it after every push to `main` and
+can be run manually from Actions on `main`. Before enabling it, transfer the
+existing template to that ID and configure the repository Actions secret
+`HF_TEMPLATE_DEPLOY_TOKEN` with write access to **only that Space**. Do not
+use a broad personal token.
+
+The job reuses `deployUpstreamTree`: it fetches the current Space tip and
+GitHub `main` into an empty repository, transfers LFS objects explicitly,
+and fast-forwards one exact-tree commit containing an `Upstream-Commit:`
+marker. A concurrent Space update rejects the push instead of overwriting it.
+It never creates a Space or changes visibility, hardware, buckets or secrets.
+
+The job waits up to 60 checks, 30 seconds apart, for HF to report the new
+revision as `RUNNING`, then verifies health and the public installation-page
+lock (including HTTP 403 on the agent API). A failed build or missing
+credential fails the job. Existing users' private instances are not updated
+by this workflow. To retry a failed release, use **Run workflow** on `main`;
+if the tree is already present it verifies that revision without rebuilding.
