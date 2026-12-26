@@ -72,6 +72,21 @@ test('personal board: device sign-in, proxy checks, relay delivery', { skip: !in
   const foreign = await json('POST', '/board/v1/channels', { name: 'x' }, { 'X-Msgboard-Token': owner, Origin: 'https://evil.example' });
   assert.equal(foreign.status, 403);
 
+  // A session outside the browser (the owner's own machine, through a private Space) has no
+  // Origin and no X-AM-Request, and its Authorization header belongs to the Space's login.
+  // It reaches the board under /board, and the board's guide tells it that address.
+  const outside = { Authorization: 'Bearer hf_space_login_not_a_board_token', 'X-Msgboard-Token': owner };
+  const guide = await fetch(`${A}/board/v1/guide`, { headers: { ...outside, 'X-Forwarded-Prefix': '/elsewhere' } });
+  const guideText = await guide.text();
+  assert.equal(guide.status, 200);
+  assert.ok(guideText.includes(`${A}/board/v1/join`), 'the guide prints the mounted address');
+  assert.ok(!guideText.includes('/elsewhere') && !guideText.includes(`${A}/v1/join`), 'a client cannot move the address');
+  assert.ok(guideText.includes('X-Msgboard-Token'), 'the guide names the second header');
+  const join = await json('POST', '/board/v1/join', { code: 'not-a-real-code', name: 'outside' }, { Authorization: outside.Authorization });
+  assert.notEqual(join.body?.code, 'request-not-allowed', 'the join call reaches the board');
+  assert.ok(join.body?.error?.code, 'and the board itself refuses the made-up code');
+  assert.equal((await json('GET', '/board/v1/me', null, outside)).body.display_name, 'owner');
+
   // Only agent sessions can be linked.
   assert.equal((await json('POST', '/api/boards/personal/links', { sessionId: 'shell-1' })).status, 404);
   const link = (await json('POST', '/api/boards/personal/links', { sessionId: 'agent-1' })).body;
