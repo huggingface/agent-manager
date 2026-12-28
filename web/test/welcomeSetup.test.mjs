@@ -47,6 +47,7 @@ await build({
         clis: s.clis, spaceId: s.spaceId === null ? null : (s.spaceId ?? 'you/am'),
         presentSecrets: s.secrets || [], bucketUnverified: !!s.unverified,
         onStartSession: (c) => window.started.push(c),
+        hasSessions: !!s.hasSessions,
       }));
     };
   ` },
@@ -163,6 +164,25 @@ try {
   await mount({ clis: CATALOG([]) });
   await check('and says nothing when the bucket is verified', async () =>
     assert.ok(!/Check this Space is private/.test(await text())));
+
+  console.log('\nthe tour, with and without a session');
+  await mount({ clis: CATALOG(['claude']) });
+  await check('with no session the main button leads to setup, and there is no second way back', async () => {
+    assert.equal(await page.getByRole('button', { name: 'Start your first agent →' }).count(), 1);
+    assert.equal(await page.getByRole('button', { name: '← Set up agents' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Get started' }).count(), 0);
+  });
+  await page.getByRole('button', { name: 'Start your first agent →' }).click();
+  await check('it opens setup, with the key-only agents folded away', async () => {
+    assert.match(await page.locator('.welcome-card').innerText(), /Connect your first agent/);
+    assert.equal(await page.locator('.setup-more').evaluate((d) => d.open), false);
+  });
+  await mount({ clis: CATALOG(['claude']), hasSessions: true });
+  await check('with a session the tour ends with "Get started" and offers setup beside it', async () => {
+    assert.equal(await page.getByRole('button', { name: 'Get started' }).count(), 1);
+    assert.equal(await page.getByRole('button', { name: '← Set up agents' }).count(), 1);
+    assert.equal(await page.getByRole('button', { name: 'Start your first agent →' }).count(), 0);
+  });
 
   console.log('\nwhich step opens, and the way between them');
   await mount({ clis: CATALOG(['claude']) });

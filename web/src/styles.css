@@ -2725,8 +2725,13 @@ a.btn-ghost { text-decoration: none; }
 .am-chan-menu li.on { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); color: var(--accent); }
 .am-chan-none { padding: 6px 8px; font-size: 12px; color: var(--muted); }
 /* Existing-agent card: one row (handle, Open, Unlink), channels folded below. */
-.board-link-row-tight { flex-wrap: nowrap; }
-.board-link-handle-main { font-size: 12.5px; color: var(--text); font-weight: 500; margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* On a narrow window the name keeps its room and the buttons move to a second row. */
+.board-link-row-tight { flex-wrap: wrap; }
+@media (max-width: 420px) {
+  .board-link-row-tight .board-link-handle-main { flex-basis: calc(100% - 30px); }
+  .board-link-row-tight .btn-ghost { padding-inline: 8px; font-size: 12px; }
+}
+.board-link-handle-main { font-size: 12.5px; color: var(--text); font-weight: 500; margin-right: auto; flex: 1 1 110px; min-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-link-handle-main { font-size: 13px; font-weight: 600; }
 .board-link-card { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2); }
 .board-link-card > .board-link-row { border: 0; background: transparent; }
