@@ -1,3 +1,4 @@
+import { recoverCodexDelivery } from './delivery-recovery.js';
 import { assertCodexLaunchAllowed, assertLegacyCodexCreationAllowed } from './codex-launch-policy.js';
 import { sharedCodexRollout } from './codex-reader.js';
 import { conversationActivity, agentListOptions, filterAgentRows } from './agent-list.js';
@@ -39,7 +40,7 @@ import * as crons from './crons.js';
 import { ensureClaudeDialogDefaults, trustWorkspacesRoot } from './first-run.js';
 import {
   attach, agentInfo, deriveState, stop, stopAll, ensureRunning, sendInput, pasteInput, isRunning,
-  waitForInputReady, INPUT_READY_TIMEOUT_MS, PROMPT_RETRY_SCHEDULE_MS, beginDeliveryRetry, endDeliveryRetry, clearUnsentLine, runIdOf, capturePane, ghosttyReady, ghosttyError, startedAt, restart as restartSession,
+  waitForInputReady, INPUT_READY_TIMEOUT_MS, PROMPT_RETRY_SCHEDULE_MS, beginDeliveryRetry, endDeliveryRetry, clearUnsentLine, runIdOf, capturePane, unsubmittedInput, ghosttyReady, ghosttyError, startedAt, restart as restartSession,
   installClaudeRepinHook, installOpencodeRepinPlugin,
 } from './runner.js';
 
@@ -757,6 +758,7 @@ api.get('/api/meta/:id', async (req, res) => {
   const s = store.get(req.params.id);
   if (!s) return res.status(404).json({ error: 'not found' });
   const digest = await digestFor(s);
+  recoverDeliveryError(s, digest);
   // The same output/read pair the bulk pass publishes: a tile filled by this
   // targeted route has to be able to say whether it is unread too, or it would
   // read as "all caught up" purely because it loaded down a different path.
@@ -766,6 +768,15 @@ api.get('/api/meta/:id', async (req, res) => {
 api.get('/api/meta', async (req, res) => {
   // ?fresh=1: digests built after this request arrived (see traceDigests).
   const digests = await traceDigests({ since: req.query.fresh === '1' ? Date.now() : 0 });
+  // Only warnings need a targeted read. Do not use cwd-fallback attribution
+  // from the bulk scan as proof that this particular conversation got input.
+  const warnings = store.list().filter(s => s.cli === 'codex' && s.codexRollout
+    && s.deliveryError && !sessionRuntime.shared(s));
+  for (let offset = 0; offset < warnings.length; offset += 4) {
+    await Promise.all(warnings.slice(offset, offset + 4).map(async s => {
+      recoverDeliveryError(s, await digestFor(s));
+    }));
+  }
   const hs = demo.active() ? demo.hiddenSessions() : null;
   const sessions = sessionsWithState()
     .filter((s) => s.cli !== 'shell' && !PASSIVE_CLIS.includes(s.cli))
@@ -961,6 +972,12 @@ function markDeliveryFailed(id, from, error) {
 }
 function clearDeliveryError(id) {
   if (store.get(id)?.deliveryError) store.update(id, { deliveryError: undefined });
+}
+
+function recoverDeliveryError(observed, digest) {
+  return recoverCodexDelivery(observed, digest, {
+    store, isShared: s => sessionRuntime.shared(s), unsubmittedInput,
+  });
 }
 
 // `runId` pins the delivery to one launch of the pane (boot revival's
@@ -1291,8 +1308,9 @@ async function agentEvidence(session, bulk) {
       return {digest,trace:{format:'jsonl',path:file},error:digest ? digest.activityError || null : 'activity-unavailable'};
     } catch { return {digest:null,trace:null,error:'codex-reader-unavailable'}; }
   }
-  const digest = await digestFor(session) || (bulk ?? await traceDigests({fresh:true})).get(session.id) || null;
-  return {digest,trace:await traceLocation(session),error:digest?.activityError || null};
+  const targeted = await digestFor(session);
+  const digest = targeted || (bulk ?? await traceDigests({fresh:true})).get(session.id) || null;
+  return {digest,targeted:!!targeted,trace:await traceLocation(session),error:digest?.activityError || null};
 }
 
 api.get('/api/agents', async (req, res) => {
@@ -1310,7 +1328,8 @@ api.get('/api/agents', async (req, res) => {
     const batch = await Promise.all(sessions.slice(offset,offset+4).map(async s => {
     const evidence = await agentEvidence(s, digests);
     const state = await sessionRuntime.coordinationState(s);
-    const row = agentRow(s, info.get(s.id), evidence.digest, selfId, mates);
+    const current = evidence.targeted ? recoverDeliveryError(s, evidence.digest) : s;
+    const row = agentRow(current, info.get(s.id), evidence.digest, selfId, mates);
     if (state !== null) row.state = state;
     row.trace = evidence.trace;
     row.activityError = evidence.error;
@@ -1338,7 +1357,8 @@ api.get('/api/agents/:id', async (req, res) => {
   const selfId = String(req.query.from || req.query.self || '').trim() || null;
   const evidence = await agentEvidence(s);
   const state = await sessionRuntime.coordinationState(s);
-  const row = agentRow(s, agentInfo().get(s.id), evidence.digest, selfId, folderMates());
+  const current = evidence.targeted ? recoverDeliveryError(s, evidence.digest) : s;
+  const row = agentRow(current, agentInfo().get(s.id), evidence.digest, selfId, folderMates());
   if (state !== null) row.state = state;
   row.trace = evidence.trace;
   row.activityError = evidence.error;

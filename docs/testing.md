@@ -127,3 +127,20 @@ env -i PATH="$PATH" HOME="$H" TMPDIR="$H" LANG=C.UTF-8 \
 ```
 
 The same applies to the default run on a machine that hosts live agents.
+
+## Late Codex delivery receipts
+
+`npm test -- delivery-recovery submit-confirm trace-activity` checks terminal
+submission warnings and their later recovery. A legacy Codex TUI may accept a
+restart prompt after AM's screen-confirmation deadline. Metadata/agent reads
+then reconcile the warning using a later native user-input timestamp from that
+session's pinned rollout. This matches the existing rule that a subsequent
+confirmed prompt clears an earlier delivery warning. An idle state or a later
+assistant answer is insufficient. A currently protected unsent composer,
+unknown/unreadable history, or explicitly incomplete activity evidence retains
+the warning. No input is resent, and no model is started by recovery.
+
+The recovery integration test uses scratch sessions and native transcript
+records only. It verifies persisted recovery on metadata and agent endpoints,
+retention of real failures, and agreement on subsequent tree/session reads.
+The existing submit-confirm suite exercises the actual PTY input guards.
