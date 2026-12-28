@@ -47,6 +47,7 @@ await build({
         clis: s.clis, spaceId: s.spaceId === null ? null : (s.spaceId ?? 'you/am'),
         presentSecrets: s.secrets || [], bucketUnverified: !!s.unverified,
         onStartSession: (c) => window.started.push(c),
+        hasSessions: !!s.hasSessions,
       }));
     };
   ` },
@@ -74,15 +75,22 @@ try {
     await page.waitForSelector('.welcome-card');
     await page.waitForTimeout(120);
   };
-  const text = () => page.locator('.welcome-card').innerText();
+  // Agents that need a key before anything works are folded under one line; open it so their rows are read too.
+  const text = async () => {
+    await page.evaluate(() => document.querySelectorAll('.setup-more').forEach((d) => { d.open = true; }));
+    return page.locator('.welcome-card').innerText();
+  };
 
   console.log('\na fresh Space, nothing configured');
   await mount({ clis: CATALOG([]) });
   const fresh = await text();
   await check('opens on setup, not on the tour', () => assert.match(fresh, /Connect your first agent/));
   await check('says nothing is signed in', () => assert.match(fresh, /Nothing is signed in yet/));
-  await check('every agent reads as needing setup', () => {
-    assert.equal((fresh.match(/needs setup/g) || []).length, 3);
+  await check('agents a session can sign in get the same button; the rest fold under one line', async () => {
+    assert.equal((fresh.match(/Start session/g) || []).length, 2);
+    assert.match(fresh, /1 more agent needs an API key/);
+    const widths = await page.$$eval('.setup-go', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+    assert.equal(new Set(widths).size, 1, `buttons differ in width: ${widths}`);
   });
   // Launching each agent in a PTY with no credentials showed that opening a
   // session IS the sign-in for claude and codex, so the card must not ask for
@@ -125,12 +133,13 @@ try {
   await check('is not offered, and the count drops to the others', () => {
     assert.ok(!/Antigravity CLI/.test(without), 'offered a deprecated agent');
     assert.ok(!/GEMINI_API_KEY/.test(without), 'asked for a deprecated agent\'s key');
-    assert.equal((without.match(/needs setup/g) || []).length, 2);
+    assert.equal((without.match(/Start session/g) || []).length, 2);
+    assert.ok(!/more agents? needs? an API key/.test(without), 'kept the folded list for no agent');
   });
 
   console.log('\npartly configured');
   await mount({ clis: CATALOG(['claude']), secrets: ['OPENAI_API_KEY'] });
-  await page.locator('.welcome-foot .btn-ghost').click();   // one agent works, so it opened on the tour
+  await page.locator('.welcome-foot button').first().click();   // one agent works, so it opened on the tour
   await page.waitForTimeout(80);
   const part = await text();
   await check('counts what already works', () => assert.match(part, /1 of 3/));
@@ -144,7 +153,7 @@ try {
     assert.match(part, /signed in/));
 
   await mount({ clis: CATALOG(['codex']), secrets: ['OPENAI_API_KEY'] });
-  await page.locator('.welcome-foot .btn-ghost').click();   // one agent works, so it opened on the tour
+  await page.locator('.welcome-foot button').first().click();   // one agent works, so it opened on the tour
   await check('and says WHICH secret is doing the work', async () =>
     assert.match(await text(), /via the OPENAI_API_KEY secret/));
 
@@ -156,14 +165,33 @@ try {
   await check('and says nothing when the bucket is verified', async () =>
     assert.ok(!/Check this Space is private/.test(await text())));
 
+  console.log('\nthe tour, with and without a session');
+  await mount({ clis: CATALOG(['claude']) });
+  await check('with no session the main button leads to setup, and there is no second way back', async () => {
+    assert.equal(await page.getByRole('button', { name: 'Start your first agent →' }).count(), 1);
+    assert.equal(await page.getByRole('button', { name: '← Set up agents' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Get started' }).count(), 0);
+  });
+  await page.getByRole('button', { name: 'Start your first agent →' }).click();
+  await check('it opens setup, with the key-only agents folded away', async () => {
+    assert.match(await page.locator('.welcome-card').innerText(), /Connect your first agent/);
+    assert.equal(await page.locator('.setup-more').evaluate((d) => d.open), false);
+  });
+  await mount({ clis: CATALOG(['claude']), hasSessions: true });
+  await check('with a session the tour ends with "Get started" and offers setup beside it', async () => {
+    assert.equal(await page.getByRole('button', { name: 'Get started' }).count(), 1);
+    assert.equal(await page.getByRole('button', { name: '← Set up agents' }).count(), 1);
+    assert.equal(await page.getByRole('button', { name: 'Start your first agent →' }).count(), 0);
+  });
+
   console.log('\nwhich step opens, and the way between them');
   await mount({ clis: CATALOG(['claude']) });
   await check('an already-working Space opens on the tour', async () =>
     assert.match(await text(), /Welcome to Agent Manager/));
-  await page.locator('.welcome-foot .btn-ghost').click();
+  await page.locator('.welcome-foot button').first().click();
   await check('and setup is one click back from it', async () =>
     assert.match(await text(), /Connect your first agent/));
-  await page.locator('.welcome-foot .btn-ghost').click();
+  await page.locator('.welcome-foot button').first().click();
   await check('the tour is one click forward from setup', async () =>
     assert.match(await text(), /Welcome to Agent Manager/));
 
@@ -191,7 +219,7 @@ try {
   await check('with CLIs installed every row still has an action', () =>
     assert.equal(localActions, 3, `expected one action per agent, got ${localActions}`));
   await check('the sign-in route is not gated on being a Space', () =>
-    assert.match(localActions > 0 ? localReady : '', /Open a Claude Code session/));
+    assert.match(localActions > 0 ? localReady : '', /Start session/));
   await check('and the key route is the environment, not a Space secret', () => {
     assert.match(localReady, /Set it in the environment Agent Manager runs in/);
     assert.ok(!/Space secret|restarts the Space/.test(localReady), 'offered Space secrets locally');
@@ -272,7 +300,7 @@ try {
     // the left once its command was removed, because the note was optional —
     // so this asserts the shape rather than that one row, and the actions
     // share an edge rather than each finding its own.
-    const shape = await page.$$eval('.setup-act', (rows) => rows.map((r) => {
+    const shape = await page.$$eval('.setup-row', (rows) => rows.map((r) => {
       const btn = r.querySelector('.setup-go'); const note = r.querySelector('.setup-note');
       return { note: !!note && !!note.textContent.trim(), right: btn ? Math.round(btn.getBoundingClientRect().right) : null };
     }));
@@ -285,7 +313,7 @@ try {
 
     // Nothing in a row may run under the button beside it — the secret names
     // for an agent that accepts three of them did exactly that.
-    const overlap = await page.$$eval('.setup-act', (els) => els.flatMap((row) => {
+    const overlap = await page.$$eval('.setup-row', (els) => els.flatMap((row) => {
       const note = row.querySelector('.setup-note'); const btn = row.querySelector('.setup-go');
       if (!note || !btn) return [];
       const a = note.getBoundingClientRect(); const b = btn.getBoundingClientRect();

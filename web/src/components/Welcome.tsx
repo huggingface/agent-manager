@@ -51,7 +51,7 @@ const ITEMS: { icon: ReactNode; title: string; body: ReactNode }[] = [
 ];
 
 export default function Welcome({
-  onClose, clis, spaceId, presentSecrets, bucketUnverified, onStartSession,
+  onClose, clis, spaceId, presentSecrets, bucketUnverified, onStartSession, hasSessions = false,
 }: {
   onClose: () => void;
   clis: Cli[];
@@ -59,6 +59,8 @@ export default function Welcome({
   presentSecrets: string[];
   bucketUnverified: boolean;
   onStartSession: (cli: string) => void;
+  /** With no session yet, the tour ends on the page that starts one, not on an empty app. */
+  hasSessions?: boolean;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -110,9 +112,11 @@ export default function Welcome({
           ))}
         </div>
         <div className="welcome-foot">
-          <button className="btn-ghost" onClick={() => setStep('setup')}>← Set up agents</button>
+          {hasSessions && <button className="btn-ghost" onClick={() => setStep('setup')}>← Set up agents</button>}
           <span className="welcome-reopen mono">reopen anytime from Settings</span>
-          <button className="btn-primary" ref={closeRef} onClick={onClose}>Get started</button>
+          {hasSessions
+            ? <button className="btn-primary" ref={closeRef} onClick={onClose}>Get started</button>
+            : <button className="btn-primary" ref={closeRef} onClick={() => setStep('setup')}>Start your first agent →</button>}
         </div>
         </>
         )}

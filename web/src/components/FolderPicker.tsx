@@ -22,7 +22,7 @@ function NewFolderRow({ base, depth, onPick }: {
   };
   if (!adding) {
     return (
-      <button className="fp-row fp-new" style={{ paddingLeft: `${depth * 14 + 8}px` }} onClick={() => setAdding(true)}>
+      <button type="button" className="fp-row fp-new" style={{ paddingLeft: `${depth * 14 + 8}px` }} onClick={() => setAdding(true)}>
         + new folder…
       </button>
     );
@@ -33,7 +33,7 @@ function NewFolderRow({ base, depth, onPick }: {
         autoFocus className="fp-input" placeholder="folder name" value={name}
         onChange={(e) => setName(e.target.value)}
         onBlur={commit}
-        onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { setAdding(false); setName(''); } }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } if (e.key === 'Escape') { setAdding(false); setName(''); } }}
       />
     </div>
   );
@@ -62,12 +62,13 @@ function Level({ path, depth, value, onPick }: {
           <div key={f}>
             <div className={`fp-row${value === p ? ' picked' : ''}`} style={{ paddingLeft: `${depth * 14 + 8}px` }}>
               <button
+                type="button"
                 className="fp-caret"
                 aria-label={expanded ? 'Collapse' : 'Expand'}
                 onClick={() => setOpen((s) => { const n = new Set(s); n.has(f) ? n.delete(f) : n.add(f); return n; })}
               >{expanded ? '▾' : '▸'}</button>
               <FolderGlyph className="fp-ico" open={expanded} />
-              <button className="fp-name" onClick={() => onPick(p)}>{f}</button>
+              <button type="button" className="fp-name" onClick={() => onPick(p)}>{f}</button>
             </div>
             {expanded && <Level path={p} depth={depth + 1} value={value} onPick={onPick} />}
           </div>
@@ -95,15 +96,21 @@ export default function FolderPicker({ value, onChange, disabled = false, placeh
   const root = isRoot(value);
   return (
     <div className="fp">
-      <button className="fp-current" disabled={disabled} onClick={() => setOpen((o) => !o)}
+      <button type="button" className="fp-current" aria-expanded={open} disabled={disabled} onClick={() => setOpen((o) => !o)}
         title={placeholder || 'Choose where this agent runs'}>
         <FolderGlyph className="fp-ico" open={open || root} />
-        <span className={`fp-path${placeholder ? ' fp-why' : ''}`}>{placeholder || (root ? 'workspaces' : value)}</span>
-        {!placeholder && <span className="fp-toggle">{open ? '▾' : '▸'}</span>}
+        <span className={`fp-path${placeholder ? ' fp-why' : ''}`}>
+          {placeholder || (root ? 'workspaces' : <><span className="fp-base">workspaces /</span> {value}</>)}
+        </span>
+        {!placeholder && (
+          <svg className={`fp-toggle${open ? ' open' : ''}`} viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        )}
       </button>
       {open && !disabled && (
         <div className="fp-tree">
-          <button className={`fp-row fp-root${root ? ' picked' : ''}`} onClick={() => onChange(ROOT)}>
+          <button type="button" className={`fp-row fp-root${root ? ' picked' : ''}`} onClick={() => onChange(ROOT)}>
             <FolderGlyph className="fp-ico" open />
             <span>workspaces</span>
           </button>
