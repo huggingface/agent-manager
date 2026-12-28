@@ -67,6 +67,8 @@ export default function WelcomeSetup({
   // a session works identically in both, so nothing about it is gated here.
   const local = !spaceId;
   const settingsUrl = spaceId ? `https://huggingface.co/spaces/${spaceId}/settings` : null;
+  const startable = agents.filter((c) => c.ready || c.signIn);
+  const needKey = agents.filter((c) => !c.ready && !c.signIn);
   const anySignIn = agents.some((c) => !c.ready && c.signIn);
   const anyKeyOnly = agents.some((c) => !c.ready && !c.signIn && c.secrets?.length);
 
@@ -147,71 +149,61 @@ export default function WelcomeSetup({
         </div>
       )}
 
+      {/* Every row has the same three parts: which agent, one line on what it
+          needs, and one button of one width. Agents a session can start right
+          now come first; the ones that need a key before anything works fold
+          away under one line, so the window fits without scrolling. */}
       <div className="setup-list">
-        {agents.map((c) => {
+        {startable.map((c) => {
           const held = (c.secrets || []).filter((k) => have.has(k));
           return (
             <div key={c.id} className={`setup-row${c.ready ? ' ok' : ''}`}>
               <span className="setup-logo">
-                {/* One mark for both questions: which agent, and is it ready.
-                    Same vocabulary as the sidebar — a live frame for an agent
-                    that can run, the off frame for one that cannot yet. */}
                 <StateLogo cli={c.id} state={c.ready ? 'idle' : 'stopped'} size={16} tint={c.color} />
               </span>
-              <span className="setup-name">{c.label}</span>
-              <span className="setup-state mono">{c.ready ? 'ready' : 'needs setup'}</span>
-              <div className="setup-act">
-                {c.ready ? (
-                  <>
-                    <span className="setup-note">
-                      {held.length ? <>via the <span className="mono">{held[0]}</span> secret</> : <>signed in</>}
-                    </span>
-                    <button className="btn-primary setup-go" onClick={() => onStartSession(c.id)}>Start a session</button>
-                  </>
-                ) : c.signIn ? (
-                  <>
-                    {/* Every row is a line of text and an action, so the note is
-                        not optional: `note` carries the one thing a particular
-                        pane does not make obvious, and otherwise this says what
-                        the session will do. Without it an agent that needs no
-                        caveat — Claude — had a button alone on the left. */}
-                    <span className="setup-note">
-                      {c.signIn.note
-                        || <>Sign in when the session opens — it shows a link, and a code to paste back.</>}
-                    </span>
-                    <button className="btn-primary setup-go" onClick={() => onStartSession(c.id)}>
-                      Open a {c.label} session
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span className="setup-note">
-                      <KeyGlyph /> Needs a key:{' '}
-                      {(c.secrets || []).map((k, i) => (
-                        <span key={k}>{i ? ' / ' : ''}<span className={`mono${have.has(k) ? ' setup-have' : ''}`}>{k}</span></span>
-                      ))}
-                    </span>
-                    {settingsUrl ? (
-                      <a className="btn-ghost setup-go" href={settingsUrl} target="_blank" rel="noreferrer">
-                        Add a secret ↗
-                      </a>
-                    ) : (
-                      // Local: there is no settings page to send them to, so the
-                      // action is the line they have to add themselves.
-                      <button
-                        className="btn-ghost setup-go"
-                        onClick={() => copy(`export ${(c.secrets || [])[0]}=…`)}
-                      >
-                        {copied === `export ${(c.secrets || [])[0]}=…` ? 'copied' : 'Copy export line'}
-                      </button>
-                    )}
-                  </>
-                )}
+              <div className="setup-text">
+                <span className="setup-name">{c.label}</span>
+                <span className="setup-note">
+                  {c.ready
+                    ? (held.length ? <>Ready, via the <span className="mono">{held[0]}</span> secret</> : <>Ready, signed in</>)
+                    : (c.signIn?.note || <>Sign in when the session opens: it shows a link, and a code to paste back.</>)}
+                </span>
               </div>
+              <button className="btn-primary setup-go" onClick={() => onStartSession(c.id)}>Start session</button>
             </div>
           );
         })}
       </div>
+      {needKey.length > 0 && (
+        <details className="setup-more" open={!startable.length}>
+          <summary>{needKey.length} more {needKey.length === 1 ? 'agent needs' : 'agents need'} an API key</summary>
+          <div className="setup-list">
+            {needKey.map((c) => (
+              <div key={c.id} className="setup-row">
+                <span className="setup-logo"><StateLogo cli={c.id} state="stopped" size={16} tint={c.color} /></span>
+                <div className="setup-text">
+                  <span className="setup-name">{c.label}</span>
+                  <span className="setup-note">
+                    <KeyGlyph /> Needs a key:{' '}
+                    {(c.secrets || []).map((k, i) => (
+                      <span key={k}>{i ? ' / ' : ''}<span className={`mono${have.has(k) ? ' setup-have' : ''}`}>{k}</span></span>
+                    ))}
+                  </span>
+                </div>
+                {settingsUrl ? (
+                  <a className="btn-ghost setup-go" href={settingsUrl} target="_blank" rel="noreferrer">Add a secret ↗</a>
+                ) : (
+                  // Local: there is no settings page to send them to, so the
+                  // action is the line they have to add themselves.
+                  <button className="btn-ghost setup-go" onClick={() => copy(`export ${(c.secrets || [])[0]}=…`)}>
+                    {copied === `export ${(c.secrets || [])[0]}=…` ? 'Copied' : 'Copy export line'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       <div className="welcome-foot">
         <button className="btn-ghost" onClick={onTour}>What else can it do? →</button>

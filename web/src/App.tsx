@@ -1615,6 +1615,7 @@ export default function App() {
           spaceId={info?.spaceId ?? null}
           presentSecrets={info?.secrets || []}
           bucketUnverified={!!info?.bucketUnverified}
+          hasSessions={tree.sessions.length > 0}
           onStartSession={(cli) => {
             dismissWelcome();
             const label = cliMap[cli]?.label || cli;

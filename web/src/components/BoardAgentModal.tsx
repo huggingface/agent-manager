@@ -203,7 +203,7 @@ export default function BoardAgentModal({
     if (createdBanner.explicitNote) return createdBanner.explicitNote;
     if (createdBanner.awaitingAutoPersonal && personalBoard) {
       const autoLink = links.find((l) => l.boardId === personalBoard.id && l.sessionId === createdBanner.id);
-      if (autoLink) return `Linked to ${personalBoard.name} (@${autoLink.name}).`;
+      if (autoLink) return `Linked to ${personalBoard.name}${autoLink.name === createdBanner.name ? '' : ` as ${autoLink.name}`}.`;
     }
     return 'Created in Agent Manager.';
   }, [createdBanner, links, personalBoard]);
@@ -591,7 +591,7 @@ export default function BoardAgentModal({
 
         {createdBanner && !failedLinks && (
           <div className="am-modal-ok">
-            <span><strong>{createdBanner.name}</strong> — {resolvedBannerNote}</span>
+            <span><span className="am-modal-ok-mark" aria-hidden="true">✓</span><strong>{createdBanner.name}</strong> — {resolvedBannerNote}</span>
             <div className="am-modal-ok-actions">
               <button
                 type="button"
@@ -868,7 +868,15 @@ export default function BoardAgentModal({
                               <div key={s.id} className="board-link-card">
                                 <div className="board-link-row board-link-row-tight">
                                   <StateLogo cli={s.cli} state={s.state} size={13} tint={cliMap[s.cli]?.color} />
-                                  <span className="board-link-handle-main mono" title={s.name}>@{link.name}</span>
+                                  <span className="board-link-handle-main" title={s.name}>{link.name}</span>
+                                  <button
+                                    type="button"
+                                    className="btn-ghost"
+                                    aria-expanded={isExpanded}
+                                    onClick={() => toggleExpandAgentChannels(s.id)}
+                                  >
+                                    Channels {isExpanded ? '▴' : '▾'}
+                                  </button>
                                   <button
                                     type="button"
                                     className="btn-ghost"
@@ -885,21 +893,13 @@ export default function BoardAgentModal({
                                     Unlink
                                   </button>
                                 </div>
-                                <button
-                                  type="button"
-                                  className="am-agent-channels-toggle"
-                                  aria-expanded={isExpanded}
-                                  onClick={() => toggleExpandAgentChannels(s.id)}
-                                >
-                                  {isExpanded ? '▾' : '▸'} Channels
-                                </button>
                                 {isExpanded && (
                                   <div className="am-agent-channels-box">
                                     {loadingChannelsFor === s.id && !chList ? (
                                       <div className="s-help">Loading channels…</div>
                                     ) : (
                                       <ChannelPills
-                                        label={`Channels for @${link.name}`}
+                                        label={`Channels for ${link.name}`}
                                         channels={chList || []}
                                         selected={new Set((chList || []).filter((c) => c.joined).map((c) => c.id))}
                                         busyIds={busyKey?.startsWith(`ch:${s.id}:`) ? new Set([Number(busyKey.split(':')[2])]) : undefined}

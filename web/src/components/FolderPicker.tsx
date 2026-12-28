@@ -95,11 +95,17 @@ export default function FolderPicker({ value, onChange, disabled = false, placeh
   const root = isRoot(value);
   return (
     <div className="fp">
-      <button className="fp-current" disabled={disabled} onClick={() => setOpen((o) => !o)}
+      <button type="button" className="fp-current" aria-expanded={open} disabled={disabled} onClick={() => setOpen((o) => !o)}
         title={placeholder || 'Choose where this agent runs'}>
         <FolderGlyph className="fp-ico" open={open || root} />
-        <span className={`fp-path${placeholder ? ' fp-why' : ''}`}>{placeholder || (root ? 'workspaces' : value)}</span>
-        {!placeholder && <span className="fp-toggle">{open ? '▾' : '▸'}</span>}
+        <span className={`fp-path${placeholder ? ' fp-why' : ''}`}>
+          {placeholder || (root ? 'workspaces' : <><span className="fp-base">workspaces /</span> {value}</>)}
+        </span>
+        {!placeholder && (
+          <svg className={`fp-toggle${open ? ' open' : ''}`} viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        )}
       </button>
       {open && !disabled && (
         <div className="fp-tree">
