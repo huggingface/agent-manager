@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
-const { spaceOrigin, webUrl, inside, headersFor } = require('../dist/policy')
+const { spaceOrigin, webUrl, inside, headersFor, sumTabBarBadges } = require('../dist/policy')
 const { save, readSettings, upsert } = require('../dist/store')
 const origin = 'https://you-agent-manager.hf.space'
 const token = 'hf_fixture'
@@ -71,6 +71,14 @@ test('loopback accepts the matching request only on its ephemeral callback URI',
   assert.equal((await fetch(uri + '/x?state=fixture')).status, 400)
   assert.equal((await fetch(uri + '?state=wrong')).status, 400)
   assert.equal((await fetch(uri + '?state=fixture')).status, 200)
+})
+
+test('tab bar unread badges sum cleanly across numeric, capped and invalid values', () => {
+  assert.equal(sumTabBarBadges([]), 0)
+  assert.equal(sumTabBarBadges(['3']), 3)
+  assert.equal(sumTabBarBadges(['3', ' 12 ', '0']), 15)
+  assert.equal(sumTabBarBadges(['99+', '4']), 103)
+  assert.equal(sumTabBarBadges(['', null, undefined, 'abc', '-5', '12px', '2']), 2)
 })
 
 require('../../apps/tests.mjs')

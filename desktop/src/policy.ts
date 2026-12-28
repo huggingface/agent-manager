@@ -46,3 +46,14 @@ export function headersFor(url: string, headers: Headers, origin: string, token:
   }
   return next
 }
+
+export function sumTabBarBadges(texts: Iterable<string | null | undefined>): number {
+  let total = 0
+  for (const raw of texts) {
+    const match = /^\s*(\d+)\+?\s*$/.exec(raw ?? '')
+    if (!match) continue
+    const value = Number(match[1])
+    if (Number.isSafeInteger(value) && value > 0) total += value
+  }
+  return total
+}

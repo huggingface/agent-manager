@@ -102,7 +102,7 @@ function rememberBounds() {
 
 function badge(count = 0) {
   if (process.platform === 'win32') {
-    workspace?.setOverlayIcon(count ? nativeImage.createFromPath(icon) : null, count + ' need attention')
+    workspace?.setOverlayIcon(count ? nativeImage.createFromPath(icon) : null, count + ' unread')
   } else app.setBadgeCount(count)
 }
 
