@@ -2947,6 +2947,18 @@ export function inputEchoedOnScreen(text, screen, { paste = false, before = '' }
   return countMatches(placeholder, screen) > countMatches(placeholder, before);
 }
 
+// The rows a composer occupies: the cursor's row and the few above it. History
+// scrolls by higher up, and an old prompt or placeholder repainted there must
+// not be read as the echo of what was just typed. Null when the cursor cannot
+// be read; the caller then falls back to the whole screen.
+const COMPOSER_ROWS_UP = 12;
+export function rowsNearCursor(snapshot, up = COMPOSER_ROWS_UP) {
+  const lines = snapshot?.visibleLines;
+  if (!Array.isArray(lines) || !Number.isInteger(snapshot.cursorRow)) return null;
+  return lines.filter((l) => l.row <= snapshot.cursorRow && l.row >= snapshot.cursorRow - up)
+    .map((l) => l.text).join('\n');
+}
+
 async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
   // Typing a prompt onto a line that already holds something submits both as
   // one message. Clearing the line first would destroy what the operator
@@ -2988,7 +3000,10 @@ async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
     let attempt = 0;
     let echoed = false;
     let beforeScreen = '';
-    const readScreen = () => { try { return host.vt.getVisibleText(); } catch { return ''; } };
+    const readScreen = () => {
+      try { const near = rowsNearCursor(host.vt.snapshot({ includeCells: false })); if (near !== null) return near; } catch {}
+      try { return host.vt.getVisibleText(); } catch { return ''; }
+    };
     while (Date.now() < deadline && !echoed) {
       if (hosts.get(id) !== host) throw new ApiError(409, 'input-not-ready', 'session stopped while waiting for input acknowledgement', { typed: attempt > 0 });
       if (attempt++) {
@@ -3015,6 +3030,18 @@ async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
     }
     // Typed (each attempt cleared with Ctrl+U before the next), never echoed.
     if (!echoed) throw new ApiError(409, 'input-not-ready', 'session did not acknowledge the input before the timeout — prompt was not submitted', { typed: true });
+    if (!confirm) {
+      // The last look is the one that counts: right before the Enter, the text
+      // must still be at the cursor.
+      await new Promise((r) => setTimeout(r, 300));
+      if (hosts.get(id) !== host || !inputEchoedOnScreen(text, readScreen(), { paste, before: beforeScreen })) {
+        throw new ApiError(409, 'input-not-ready', 'the typed prompt was no longer on the input line when it was time to send it — prompt was not submitted', { typed: true });
+      }
+      host.inputEchoed = true;
+      host.pty.write('\r');
+      clearPaneInput(id);   // our own Enter emptied it
+      return;
+    }
     host.inputEchoed = true;
   } else {
     host.pty.write(payload);

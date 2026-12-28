@@ -3,7 +3,7 @@
 // Run with: node test/input-echo.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inputEchoedOnScreen } from '../src/runner.js';
+import { inputEchoedOnScreen, rowsNearCursor } from '../src/runner.js';
 
 const box = (...rows) => rows.map((r) => `  ┃  ${r}`).join('\n');
 
@@ -61,4 +61,27 @@ test('words must stay apart: "foo bar" is not found in "foobar"', () => {
   assert.equal(inputEchoedOnScreen('foo bar', box('foo', 'bar')), true);
   // a long word cut by the composer's edge still matches
   assert.equal(inputEchoedOnScreen('abcdefghij', box('abcde', 'fghij')), true);
+});
+
+// Second review: history that scrolls into view must not count, and a paste must be seen even when an identical
+// placeholder scrolled out at the same moment. Both follow from reading only the rows at the cursor.
+const snap = (rows, cursorRow) => ({ cursorRow, visibleLines: rows.map((text, row) => ({ row, text })) });
+
+test('only the rows at the cursor are read', () => {
+  const prompt = ['a', 'b', 'c', 'd', 'e', 'f'].join('\n');
+  const tail = ['  ┃  Ask anything…', '  ┃', '  ┃  Build · Big Pickle'];
+  const filler = Array.from({ length: 14 }, (_, i) => `  answer line ${i}`);
+  // before: no placeholder anywhere; after: one scrolled into the history, far above an empty composer
+  const before = snap([...filler, ...filler, ...tail], 28);
+  const after = snap(['  [Pasted ~6 lines]', ...filler, ...filler.slice(1), ...tail], 28);
+  assert.equal(inputEchoedOnScreen(prompt, rowsNearCursor(after), { paste: true, before: rowsNearCursor(before) }), false);
+  // an identical placeholder leaves the history while the paste lands in the composer
+  const b2 = snap(['  [Pasted ~6 lines]', ...filler, ...filler.slice(1), ...tail], 28);
+  const a2 = snap([...filler, ...filler, '  ┃  [Pasted ~6 lines]', ...tail.slice(1)], 28);
+  assert.equal(inputEchoedOnScreen(prompt, rowsNearCursor(a2), { paste: true, before: rowsNearCursor(b2) }), true);
+});
+
+test('a screen without a readable cursor is read whole', () => {
+  assert.equal(rowsNearCursor(null), null);
+  assert.equal(rowsNearCursor({ visibleLines: [{ row: 0, text: 'x' }] }), null);
 });
