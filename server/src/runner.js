@@ -2947,16 +2947,29 @@ export function inputEchoedOnScreen(text, screen, { paste = false, before = '' }
   return countMatches(placeholder, screen) > countMatches(placeholder, before);
 }
 
-// The rows a composer occupies: the cursor's row and the few above it. History
-// scrolls by higher up, and an old prompt or placeholder repainted there must
-// not be read as the echo of what was just typed. Null when the cursor cannot
-// be read; the caller then falls back to the whole screen.
-const COMPOSER_ROWS_UP = 12;
-export function rowsNearCursor(snapshot, up = COMPOSER_ROWS_UP) {
+// The composer's own rows: the cursor's row, and the rows directly above it
+// that carry the same left bar (OpenCode draws `┃` down the side of its input
+// box). The walk stops at the first row without the bar, so nothing from the
+// history above the box is read, however close it is: an old prompt or an old
+// `[Pasted ~N lines]` there must not be taken for the echo of what was just
+// typed. A cursor row without a bar is read alone. With no readable cursor
+// there is nothing to trust, and the answer is empty: no Enter is pressed.
+const COMPOSER_BAR = /^\s*[┃│]/;
+const COMPOSER_ROWS_MAX = 40;
+export function composerRows(snapshot) {
   const lines = snapshot?.visibleLines;
-  if (!Array.isArray(lines) || !Number.isInteger(snapshot.cursorRow)) return null;
-  return lines.filter((l) => l.row <= snapshot.cursorRow && l.row >= snapshot.cursorRow - up)
-    .map((l) => l.text).join('\n');
+  if (!Array.isArray(lines) || !Number.isInteger(snapshot.cursorRow)) return '';
+  const byRow = new Map(lines.map((l) => [l.row, l.text || '']));
+  const at = byRow.get(snapshot.cursorRow);
+  if (at === undefined) return '';
+  if (!COMPOSER_BAR.test(at)) return at;
+  const rows = [at];
+  for (let r = snapshot.cursorRow - 1; rows.length < COMPOSER_ROWS_MAX; r--) {
+    const text = byRow.get(r);
+    if (text === undefined || !COMPOSER_BAR.test(text)) break;
+    rows.unshift(text);
+  }
+  return rows.join('\n');
 }
 
 async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
@@ -3000,10 +3013,7 @@ async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
     let attempt = 0;
     let echoed = false;
     let beforeScreen = '';
-    const readScreen = () => {
-      try { const near = rowsNearCursor(host.vt.snapshot({ includeCells: false })); if (near !== null) return near; } catch {}
-      try { return host.vt.getVisibleText(); } catch { return ''; }
-    };
+    const readScreen = () => { try { return composerRows(host.vt.snapshot({ includeCells: false })); } catch { return ''; } };
     while (Date.now() < deadline && !echoed) {
       if (hosts.get(id) !== host) throw new ApiError(409, 'input-not-ready', 'session stopped while waiting for input acknowledgement', { typed: attempt > 0 });
       if (attempt++) {

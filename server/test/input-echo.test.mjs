@@ -3,7 +3,7 @@
 // Run with: node test/input-echo.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inputEchoedOnScreen, rowsNearCursor } from '../src/runner.js';
+import { inputEchoedOnScreen, composerRows } from '../src/runner.js';
 
 const box = (...rows) => rows.map((r) => `  ┃  ${r}`).join('\n');
 
@@ -63,25 +63,31 @@ test('words must stay apart: "foo bar" is not found in "foobar"', () => {
   assert.equal(inputEchoedOnScreen('abcdefghij', box('abcde', 'fghij')), true);
 });
 
-// Second review: history that scrolls into view must not count, and a paste must be seen even when an identical
-// placeholder scrolled out at the same moment. Both follow from reading only the rows at the cursor.
+// Reviews 2 and 3: history must never count, however near the composer, and a paste must be seen even when an
+// identical placeholder leaves the history at the same moment. Both follow from reading only the composer's rows.
 const snap = (rows, cursorRow) => ({ cursorRow, visibleLines: rows.map((text, row) => ({ row, text })) });
+const EMPTY = ['  ┃  Ask anything…', '  ┃', '  ┃  Build · Big Pickle'];
+const PASTED = ['  ┃  [Pasted ~6 lines]', '  ┃', '  ┃  Build · Big Pickle'];
+const prompt6 = ['a', 'b', 'c', 'd', 'e', 'f'].join('\n');
 
-test('only the rows at the cursor are read', () => {
-  const prompt = ['a', 'b', 'c', 'd', 'e', 'f'].join('\n');
-  const tail = ['  ┃  Ask anything…', '  ┃', '  ┃  Build · Big Pickle'];
-  const filler = Array.from({ length: 14 }, (_, i) => `  answer line ${i}`);
-  // before: no placeholder anywhere; after: one scrolled into the history, far above an empty composer
-  const before = snap([...filler, ...filler, ...tail], 28);
-  const after = snap(['  [Pasted ~6 lines]', ...filler, ...filler.slice(1), ...tail], 28);
-  assert.equal(inputEchoedOnScreen(prompt, rowsNearCursor(after), { paste: true, before: rowsNearCursor(before) }), false);
-  // an identical placeholder leaves the history while the paste lands in the composer
-  const b2 = snap(['  [Pasted ~6 lines]', ...filler, ...filler.slice(1), ...tail], 28);
-  const a2 = snap([...filler, ...filler, '  ┃  [Pasted ~6 lines]', ...tail.slice(1)], 28);
-  assert.equal(inputEchoedOnScreen(prompt, rowsNearCursor(a2), { paste: true, before: rowsNearCursor(b2) }), true);
+test('a placeholder in the history right above an empty composer is not an echo', () => {
+  const before = snap(['  answer', '', '', ...EMPTY], 3);
+  // history scrolls: an old user message with the same placeholder is now three rows above the composer
+  const after = snap(['  ┃  [Pasted ~6 lines]', '', '  pong', ...EMPTY], 3);
+  assert.equal(composerRows(after), '  ┃  Ask anything…');
+  assert.equal(inputEchoedOnScreen(prompt6, composerRows(after), { paste: true, before: composerRows(before) }), false);
 });
 
-test('a screen without a readable cursor is read whole', () => {
-  assert.equal(rowsNearCursor(null), null);
-  assert.equal(rowsNearCursor({ visibleLines: [{ row: 0, text: 'x' }] }), null);
+test('a paste is seen even when an identical placeholder leaves the history', () => {
+  const before = snap(['  ┃  [Pasted ~6 lines]', '', '  pong', ...EMPTY], 3);
+  const after = snap(['  pong', '', '  more', ...PASTED], 3);
+  assert.equal(inputEchoedOnScreen(prompt6, composerRows(after), { paste: true, before: composerRows(before) }), true);
+});
+
+test('typed rows of one composer are read together, and no cursor means no echo', () => {
+  const rows = ['  old answer', '', '  ┃  first line of the prompt that is long enough', '  ┃  second line ends here', '  ┃', '  ┃  Build'];
+  assert.equal(inputEchoedOnScreen('first line of the prompt that is long enough\nsecond line ends here', composerRows(snap(rows, 3)), { paste: true }), true);
+  assert.equal(composerRows(null), '');
+  assert.equal(composerRows({ visibleLines: [{ row: 0, text: 'x' }] }), '');
+  assert.equal(composerRows(snap(['  some text', '> typed here'], 1)), '> typed here');
 });
