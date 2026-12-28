@@ -2905,6 +2905,23 @@ export async function sendInput(id, text, opts = {}) {
   }
 }
 
+// Has the TUI painted back the text we just typed into its composer?
+//
+// Compared with whitespace and the composer's border removed: a prompt of
+// several rows (pasted lines, or one long line wrapped) is painted with the
+// box's border between its rows, so the end of the text is not one run on the
+// screen. A paste of three or more lines is not painted at all: OpenCode shows
+// `[Pasted ~N lines]` in its place, and that placeholder is the echo. Without
+// this a fresh OpenCode session never got its Enter for a multi-line prompt
+// (every board message is one), and the prompt sat in the composer unsent.
+const squashScreen = (s) => String(s || '').replace(/[\s│┃]+/g, '');
+const PASTED_PLACEHOLDER = /\[Pasted ~\d+ lines?\]/;
+export function inputEchoedOnScreen(text, screen, { paste = false } = {}) {
+  const probe = squashScreen(text).slice(-48);
+  if (probe && squashScreen(screen).includes(probe)) return true;
+  return paste && PASTED_PLACEHOLDER.test(String(screen || ''));
+}
+
 async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
   // Typing a prompt onto a line that already holds something submits both as
   // one message. Clearing the line first would destroy what the operator
@@ -2942,8 +2959,6 @@ async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
     // input handler is installed. Probe with the real composer text, but do
     // not press Enter until the TUI has painted that text back. Retrying only
     // the unsubmitted composer is safe; Ctrl+U clears a late/partial attempt.
-    const expected = text.replace(/\s+/g, ' ').trim();
-    const probe = expected.slice(-Math.min(48, expected.length));
     const deadline = Date.now() + INPUT_ECHO_TIMEOUT_MS;
     let attempt = 0;
     let echoed = false;
@@ -2963,7 +2978,7 @@ async function typeAndSubmit(host, id, text, { confirmEcho = false } = {}) {
         let screen = '';
         try { screen = host.vt.getVisibleText(); } catch {}
         echoed = host.outputSeq > beforeOutput && screen !== beforeScreen
-          && screen.replace(/\s+/g, ' ').includes(probe);
+          && inputEchoedOnScreen(text, screen, { paste });
         if (echoed) break;
         await new Promise((r) => setTimeout(r, 50));
       }
