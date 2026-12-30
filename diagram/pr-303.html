@@ -196,7 +196,7 @@
 <rect x="145" y="9" width="8" height="3.6"/><text text-anchor="middle" class="lbl-s" style="fill:white" x="149" y="11.6">MOD</text>
 <circle class="of" cx="175" cy="9" r="2.6"/><text x="175" y="9.85" text-anchor="middle" class="lbl">2</text>
 <text x="160.0" y="19.0" text-anchor="middle" class="lbl">USAGEPANEL</text>
-<text x="160.0" y="22.35" text-anchor="middle" class="lbl-s">SUBSCRIPTION QUOTA</text>
+<text x="160.0" y="22.35" text-anchor="middle" class="lbl-s">ACCOUNT QUOTA</text>
 <rect x="145" y="45" width="30" height="18" class="new"/>
 <rect x="145" y="45" width="8" height="3.6"/><text text-anchor="middle" class="lbl-s" style="fill:white" x="149" y="47.6">MOD</text>
 <circle class="of" cx="175" cy="45" r="2.6"/><text x="175" y="45.85" text-anchor="middle" class="lbl">3</text>
@@ -212,8 +212,8 @@
 <text x="143" y="71.7" text-anchor="start" class="lbl-s">CHANGED FLOW</text>
 <text x="178" y="77" text-anchor="end" class="code">AGY-501A</text>
 </svg><figcaption><span class="n">Figure 1.</span>Account Quota and Local Usage Data Paths</figcaption></figure>
-<section class="para"><div class="num">2</div><div><h2>HOW IT WORKS.</h2><p>The collector (1) reads the CLI report even when GEMINI_API_KEY is set. It checks the command name and status, accepts remaining fractions from zero through one and converts reset times to Unix seconds. The local transcript scan runs independently. The Usage panel (2) and top-bar popover (3) show the weekly and five-hour balances. Both use up to two decimal places so that 99.75 percent stays visible. The popover labels the dollar amounts as estimates.</p></div></section>
-<section class="para"><div class="num">2.1</div><div><h3>Cache behavior.</h3><p>Concurrent reads share one query. After five minutes the server returns the previous value while it refreshes. A failed refresh keeps the previous value. When the first query fails or returns no valid buckets, quota is null and the local estimates remain available.</p></div></section>
+<section class="para"><div class="num">2</div><div><h2>HOW IT WORKS.</h2><p>The collector (1) reads the CLI report even when GEMINI_API_KEY is set. It checks the command name and status, accepts remaining fractions from zero through one and converts reset times to Unix seconds. The local transcript scan runs independently. The Usage panel (2) and top-bar popover (3) show the weekly and five-hour balances, reset times and age of the last successful quota check. Both label dollar amounts as estimates.</p></div></section>
+<section class="para"><div class="num">2.1</div><div><h3>Cache behavior.</h3><p>Concurrent reads share one query. After five minutes the server returns the previous value while it refreshes. A failed refresh keeps the original balance and its timestamp. When the first query fails or returns no valid buckets, quota is null and the local estimates remain available.</p></div></section>
 <figure><svg viewBox="0 0 180 54" role="img" aria-label="First Quota Lookup with an Empty Cache">
 <rect x="2" y="16" width="35" height="18" class="old"/>
 <text x="19.5" y="24.25" text-anchor="middle" class="lbl">AGY USAGE --JSON</text>
@@ -254,9 +254,9 @@
 <tr><td>Valid fraction</td><td class="v">0 through 1</td></tr>
 <tr><td>Percentage precision</td><td class="v">Up to 2 decimals</td></tr>
 </tbody></table></div><div>
-<div class="notice"><span class="tag">NOTE</span><p>Quota can include activity on other machines. Local cost estimates cannot establish the account bill.</p></div>
-<div class="card"><div class="bar"><span>USAGE CHECK</span><span>OPERATOR</span></div><ol><li><span>1</span><span>Run agy usage --json</span></li><li><span>2</span><span>Check status SUCCESS</span></li><li><span>3</span><span>Open Full Usage</span></li><li><span>4</span><span>Find Antigravity CLI</span></li><li><span>5</span><span>Expand Subscription quota</span></li><li><span>6</span><span>Compare balances and resets</span></li></ol></div></div></div>
-<footer class="foot"><div class="rule"></div>PR #303 - fix/agy-account-quota - opened 30 Dec 2026 - last commit 30 Dec 2026 - 1 commit, +96 / −42</footer></div><script>
+<div class="notice"><span class="tag">NOTE</span><p>Sessions may be billed separately via the API. A balance cannot identify how a session is billed.</p></div>
+<div class="card"><div class="bar"><span>USAGE CHECK</span><span>OPERATOR</span></div><ol><li><span>1</span><span>Run agy usage --json</span></li><li><span>2</span><span>Check status SUCCESS</span></li><li><span>3</span><span>Open Full Usage</span></li><li><span>4</span><span>Find Antigravity CLI</span></li><li><span>5</span><span>Expand Account quota</span></li><li><span>6</span><span>Check age, balances and resets</span></li></ol></div></div></div>
+<footer class="foot"><div class="rule"></div>PR #303 - fix/agy-account-quota - opened 30 Dec 2026 - last commit 30 Dec 2026 - 2 commits, +130 / −58</footer></div><script>
   // Fit check: room left between the last content block and the footer.
   // .page hides overflow, so without this an overfull page fails silently.
   // render.sh prints the result from <html data-fit>.
