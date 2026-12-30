@@ -85,7 +85,8 @@ try {
     antigravity: {
       tokensToday: 18_000_000, costToday: 3.22,
       tokensWeek: 646_000_000, costWeek: 188.45,
-      quota: { groups: [{
+      // A fresh /api/usage response can contain a much older last-good balance.
+      quota: { updatedAt: Date.now() - 3 * 60 * 60_000, groups: [{
         name: 'Gemini Models',
         buckets: [
           { id: 'gemini-weekly', name: 'Weekly Limit Remaining', remainingFraction: 0.9975, resetsAt: Date.now() / 1000 + 518_400 },
@@ -395,12 +396,15 @@ try {
   assert.ok(popText.includes('Claude Code') && popText.includes('Codex') && popText.includes('Antigravity CLI'));
   assert.ok(popText.includes('4 unused hidden'));
   const agyDetail = await page.locator('.tu-pop-item[data-provider="antigravity"]').innerText();
-  assert.match(agyDetail, /est\. \$.*Account quota · Gemini Models/s);
+  assert.match(agyDetail, /est\. \$.*Account quota · Checked 3h ago.*Gemini Models/s);
+  assert.match(agyDetail, /signed-in account.*billed separately via the API/s);
   assert.match(agyDetail, /Weekly: 99\.75% left · resets in 6d/);
   assert.match(agyDetail, /5-hour: 62\.5% left · resets in 2h/);
 
   if (shotsDir) {
-    await page.screenshot({ path: path.join(shotsDir, 'live-light-popover.png'), clip: { x: 0, y: 0, width: 1180, height: 390 } });
+    await page.setViewportSize({ width: 1180, height: 520 });
+    await page.screenshot({ path: path.join(shotsDir, 'live-light-popover.png') });
+    await page.setViewportSize({ width: 1180, height: 420 });
   }
 
   // Clicking Full Usage invokes onOpenUsage, uncovers frame, and closes popover

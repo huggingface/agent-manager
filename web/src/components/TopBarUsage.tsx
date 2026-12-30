@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
 import type { Usage } from '../api';
 import {
+  ACCOUNT_QUOTA_NOTE,
   buildTopBarUsage,
+  fmtAgo,
   fmtBarCost,
   fmtDetailCost,
   fmtDetailTokens,
@@ -383,9 +385,10 @@ export default function TopBarUsage({
                     ) : item.groups?.length ? (
                       <div className="tu-pop-meta">
                         {item.tokensWeek != null ? `${fmtDetailTokens(item.tokensWeek)} tok (7d)` : null}
+                        <div>Account quota{item.quotaUpdatedAt != null && ` · Checked ${fmtAgo(item.quotaUpdatedAt)}`}</div>
                         {item.groups.map((g) => (
                           <div key={g.name} className="tu-pop-group">
-                            <span>Account quota · {g.name}</span>
+                            <span>{g.name}</span>
                             {g.buckets.slice(0, 3).map((b) => {
                               const reset = quotaResetLabel(b.resetsAt);
                               return (
@@ -397,6 +400,7 @@ export default function TopBarUsage({
                             })}
                           </div>
                         ))}
+                        <div>{ACCOUNT_QUOTA_NOTE}</div>
                       </div>
                     ) : (
                       <div className="tu-pop-meta">

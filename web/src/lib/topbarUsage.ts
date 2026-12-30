@@ -88,6 +88,17 @@ export function fmtDetailTokens(n = 0): string {
   return String(n);
 }
 
+export const ACCOUNT_QUOTA_NOTE = 'This balance belongs to the signed-in account. Sessions may be billed separately via the API.';
+
+export const fmtAgo = (ts: number) => {
+  if (!ts) return '—';
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'now';
+  if (m < 60) return `${m}m ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)}h ago`;
+  return `${Math.round(m / 1440)}d ago`;
+};
+
 // The CLI names these windows "… Limit Remaining". Both views already label the balance.
 export function quotaBucketLabel(bucket: AntigravityQuotaBucket): string {
   if (bucket.id === 'gemini-weekly') return 'Weekly';

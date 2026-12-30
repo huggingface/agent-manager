@@ -151,7 +151,7 @@ export const getUsage = (provider, days = 7) => {
           date: new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 10), tokens: 200, costUSD: 2.5,
         }] : [])] : undefined,
         quota: provider === 'antigravity' && window.__traceMode === 'quota' ? {
-          updatedAt: Date.now(),
+          updatedAt: now - 3 * 60 * 60_000,
           groups: [{
             name: 'Gemini Models',
             buckets: [
@@ -225,7 +225,7 @@ try {
 
   const providerBefore = await page.locator('.usage-card').allTextContents();
   const antigravityCard = providerBefore.find((text) => text.includes('Antigravity CLI')) || '';
-  assert.match(antigravityCard, /1\.2K tok.*\$1\.25\+ est\..*5\.7K tok.*\$9\.50\+ est\..*Subscription quota is unavailable\..*lower bound — missing pricing for model_placeholder_m427\./s,
+  assert.match(antigravityCard, /1\.2K tok.*\$1\.25\+ est\..*5\.7K tok.*\$9\.50\+ est\..*Account quota is unavailable\..*lower bound — missing pricing for model_placeholder_m427\./s,
     'Antigravity CLI card renders today/week tokens, lower-bound cost cue, and quota note');
   const piCard = providerBefore.find((text) => text.startsWith('piToday')) || '';
   assert.match(piCard, /\$1\.25 est\..*\$9\.50 est\./s, 'priced provider cards render normal est. cost');
@@ -354,7 +354,10 @@ try {
   await timeline.close();
 
   const quota = await openPanel('quota', 390);
-  await quota.getByText('Subscription quota', { exact: true }).click();
+  await quota.getByText('Account quota', { exact: true }).click();
+  const account = quota.locator('.usage-card').filter({ hasText: 'Antigravity CLI' });
+  assert.match(await account.innerText(), /Checked 3h ago/);
+  assert.match(await account.innerText(), /signed-in account.*billed separately via the API/s);
   const quotaTable = quota.getByRole('table', { name: 'Gemini Models' });
   assert.match(await quotaTable.getByRole('row', { name: /Weekly/ }).textContent(), /99\.75%.*resets in 6d/);
   assert.match(await quotaTable.getByRole('row', { name: /5-hour/ }).textContent(), /62\.5%.*resets in 2h/);
