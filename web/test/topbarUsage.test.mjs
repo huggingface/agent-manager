@@ -428,7 +428,7 @@ try {
 
   if (shotsDir) {
     fs.mkdirSync(shotsDir, { recursive: true });
-    await page.screenshot({ path: path.join(shotsDir, 'live-light.png'), clip: { x: 0, y: 0, width: 1180, height: 110 } });
+    await page.locator('.board-tabs-bar').screenshot({ path: path.join(shotsDir, 'live-light.png') });
   }
 
   // Click opens popover, covers board frame, moves focus into dialog, and Full Usage works
@@ -519,7 +519,7 @@ try {
     assert.match(await item.getAttribute('title'), /Estimated 1d/);
   }
   if (shotsDir) {
-    await page.screenshot({ path: path.join(shotsDir, 'estimates-light.png'), clip: { x: 0, y: 0, width: 1180, height: 110 } });
+    await page.locator('.board-tabs-bar').screenshot({ path: path.join(shotsDir, 'estimates-light.png') });
   }
   await page.evaluate(() => window.__setScenario('light', 'live'));
   await page.locator('.tu-item[data-provider="antigravity"] .tu-fill').first().waitFor();
