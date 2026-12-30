@@ -2479,7 +2479,7 @@ alongside plain shells and a file browser.
 
 ## Where you are
 - Your working directory is a **workspace folder** under \`/data/workspaces/\`. Everything you create here is saved.
-- Your live \`$HOME\` (\`$AM_LOCAL/home\`) sits on fast local disk; ordinary dotfiles, credentials, shell history, and skills in \`$HOME\` are restored from and checkpointed to \`/data/home\` (\`$AM_DURABLE_HOME\`) across restarts (caches such as \`~/.cache\` stay local).
+- Your live \`$HOME\` (\`$AM_LOCAL/home\`) sits on fast local disk; ordinary dotfiles, credentials, shell history, and skills in \`$HOME\` are restored from and checkpointed to \`/data/home\` (\`$AM_DURABLE_HOME\`) across restarts (caches and re-downloadable toolchains such as \`~/.cache\`, \`~/.npm\` and \`~/.elan/toolchains\` stay local).
 - \`$AM_SESSION\` is your workspace folder (path relative to \`/data/workspaces\`); \`$AM_NAME\` is your display name in the manager; \`$AM_USER\` is the operator.
 
 ## What persists (and what doesn't)

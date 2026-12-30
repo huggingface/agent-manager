@@ -50,12 +50,49 @@ having all three files is not proof that the copy is a consistent database.
 | Hermes | `$AM_LOCAL/hermes` | `/data/state/hermes` | file tree plus online `state.db` backup |
 | fx | `$AM_LOCAL/fx-home` | `/data/state/fx` | file tree; locks and `index.pending` excluded |
 | Antigravity CLI | `$AM_LOCAL/antigravity-home` (`~/.gemini/antigravity-cli` and `~/.gemini/config` link here) | `/data/state/antigravity` | file tree plus an online backup of every changed `*.db`; WAL/SHM, locks, `bin/`, `log/`, `crashes/`, `updater/`, `presence/` excluded |
-| Home (`$HOME`) | `$AM_LOCAL/home` (`AM_LIVE_HOME`) | `/data/home` (`AM_DURABLE_HOME`) | ordinary user dotfiles and skills; managed harness paths, `*.pre-agent-state*`, `*.bucket-*`, caches (`~/.cache`, `~/.npm`, `~/.local/share/uv`), locks, WAL/SHM and symlinks excluded |
+| Home (`$HOME`) | `$AM_LOCAL/home` (`AM_LIVE_HOME`) | `/data/home` (`AM_DURABLE_HOME`) | ordinary user dotfiles and skills; managed harness paths, `*.pre-agent-state*`, `*.bucket-*`, caches (`~/.cache`, `~/.npm`, `~/.local/share/uv`), locks, WAL/SHM and symlinks excluded; so is what tools download or generate there (`~/.elan/{bin,tmp,toolchains}`, `~/.bun/install`, `~/.config/google-chrome-for-testing{,-headless}`, `~/.config/opencode/node_modules`), which is also pruned from the bucket at boot |
 
 Live `HOME` itself sits on `$AM_LOCAL/home` rather than `/data/home`, so the
 five harness symlinks (`~/.local/share/opencode`, `~/.hermes`, `~/.fx`,
 `~/.gemini/antigravity-cli`, `~/.gemini/config`) live on ordinary POSIX storage
 where `hf-mount` can never drop them.
+
+The home adapter is for what a user keeps in `$HOME`: dotfiles, tokens,
+`~/.config/<tool>/…`, `~/.agents/skills`. Tools also keep things there that
+they download or generate, and that can be made again: those are left alone.
+The trees are listed once, in `scripts/agent-state.sh` (`HOME_MANAGED`,
+`HOME_CACHES`, `HOME_REGENERABLE`): the rsync filters of both directions, the
+listing of changed files, the filters of the API download and the prune are
+all built from those lists. A tree is a directory; a file of that name is an
+ordinary file. To leave another tree alone, add it there, and to the same list
+in `server/test/local-home.test.mjs`. Only add what can be downloaded or
+generated again, and not the config beside it: of `~/.elan` the adapter leaves
+`bin`, `tmp` and `toolchains` alone and saves `settings.toml`.
+
+A tree under `HOME_REGENERABLE` is also deleted from `/data/home` by the
+boot-time prune, whatever wrote it there. Nothing in it works after a restart
+anyway: programs come back without their exec bit (`~/.elan/bin/elan` did),
+and the adapter copies no symlinks. A toolchain that has to be there after a
+restart is installed by `/data/install.sh`, like any other tool. The prune
+deletes in batches under the checkpoint lock and then leaves the lock free for
+as long as the batch held it, so that timed checkpoints, which skip their pass
+when the lock is taken, get their turn while a large tree is deleted.
+
+Why: on 2026-12-30, after a restart, the app warned "Agent sessions are not
+being saved." The eight harness adapters had been saved in 40 s; the home
+adapter then held the checkpoint lock for ten minutes over 29,922 files, 500
+at a time. Counted an hour later, 28,281 of the 29,924 files it listed (4.4 of
+5.1 GB) were Lean toolchains and downloads (`~/.elan`, 13,908 files), two
+Chrome for Testing profile folders (10,716), opencode's `node_modules` (3,648)
+and Bun's install folder (9). They were listed at all because of the next
+rule.
+
+For the home adapter, only a file it saves counts as local state; for the
+other adapters every file does, as before. A restore that finds such a file
+and no stamp forces one full checkpoint, so that a local file newer than the
+bucket's copy becomes durable. On a fresh container the restore's own `hf`
+calls had left three files in `~/.cache/huggingface` before anything was
+copied into `$HOME`, and every boot took that branch.
 
 Remote agents already use a good object-store pattern: one closed, immutable
 Markdown file per message. Shell sessions have no model transcript; workspace
@@ -80,7 +117,8 @@ the plan; the rsync restore described above then runs from that mirror instead
 of from `/data`, so its filters, newest-N Claude backups, SQLite validation and
 `--update` semantics are unchanged. Bulk junk (Codex `tmp/`, caches, `*.db`,
 `mcp-oauth-locks/`; fx locks and `index.pending`; Claude's `skills/synced/`
-and all but the newest Claude backups) is filtered out of the download itself. The newest backups come from
+and all but the newest Claude backups; the trees the home adapter leaves alone)
+is filtered out of the download itself. The newest backups come from
 one API listing; a listing that fails, hangs or does not parse is never read as
 "no backups" — Claude then falls back to the mount. Every restore is a full
 one: it deletes any mirror an earlier, killed restore left, each attempt fills
@@ -216,7 +254,10 @@ minutes (`stalled`).
 rename; an rsync that died left some in the durable trees. No restore or
 checkpoint copies them any more, a pass removes the one beside a path that
 failed on its own, and the boot-time prune removes the rest, a few at a time,
-each while holding the checkpoint lock (so no rsync is using them).
+each while holding the checkpoint lock (so no rsync is using them). Its
+listing has `AGENT_STATE_PRUNE_TMP_SECONDS` (default 300) per durable tree and
+does not enter the trees the home adapter leaves alone: no checkpoint writes
+there, and under `/data/home` they were 22,714 of 23,759 directories.
 
 The first version does not propagate deletions from live trees. A stale durable
 file is safer than deleting history based on a transient or partially restored
@@ -288,6 +329,13 @@ knob falls back to its default. `AM_LIFECYCLE_CGROUP_ROOT`
   Gemini CLI files under `$AM_DURABLE_HOME/.gemini` are no longer restored or
   checkpointed after Gemini CLI's removal; they remain untouched on disk as
   orphaned files until deleted manually.
+- `bin`, `tmp` and `toolchains` under `~/.elan`, `~/.bun/install`, the Chrome
+  for Testing profile folders and opencode's `node_modules` are deleted from
+  `/data/home` by the boot-time prune (at most `AGENT_STATE_PRUNE_MAX` files a
+  boot). `/data/home/.cache`, `.npm` and `.local/share/uv` are not: they date
+  from when `HOME` itself was `/data/home`, and `entrypoint.sh` still carries
+  the Hub login over from `/data/home/.cache/huggingface`. They are never
+  restored, and can be deleted by hand once that login is in `$HF_HOME`.
 
 Before the first production deployment, any currently open Codex rollout must
 be copied to a new closed migration object and verified through the bucket API.
@@ -330,3 +378,13 @@ isolated while every pass saves more; a checkpoint bigger than the time limit
 is saved batch by batch; a path that hangs the copy is isolated; other adapters
 are not affected; the warning appears only after its threshold. `web/test/checkpointWarning.test.mjs` shows
 the warning in the built app.
+
+`server/test/local-home.test.mjs` covers the home adapter: every tree it
+leaves alone stays out of the restore (from the mount, and from the API
+download), out of the checkpoint and out of the prune's listing, while config
+beside such a tree, a file named like one, or a folder merely named like one,
+is saved; the prune deletes the regenerable trees from the bucket and nothing
+else, never through a symlink, never when the bucket home is the live home,
+and lets a timed checkpoint in between its batches; and a fresh container
+whose `$HOME` holds only files the adapter never saves starts its first
+checkpoint from the restore, not from 1970.
