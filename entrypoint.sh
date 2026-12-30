@@ -150,7 +150,9 @@ fi
 # ~/.hermes, ~/.fx, ~/.local/share/opencode) and SQLite/lock files never touch
 # the hf-mount FUSE bucket, which can drop symlinks and lacks durable fsync.
 # Ordinary user dotfiles and skills in $HOME are restored from and checkpointed
-# back to AM_DURABLE_HOME ($DATA_DIR/home) by scripts/agent-state.sh.
+# back to AM_DURABLE_HOME ($DATA_DIR/home) by scripts/agent-state.sh. The
+# harness paths above, caches and what tools download there stay local
+# (HOME_EXCLUDED in that script).
 export AM_DURABLE_HOME="${AM_DURABLE_HOME:-$DATA_DIR/home}"
 export AM_LIVE_HOME="${AM_LIVE_HOME:-$AM_LOCAL/home}"
 export HOME="$AM_LIVE_HOME"
@@ -368,10 +370,10 @@ if [ -s "$SKILLS_MANIFEST" ] && command -v jq >/dev/null 2>&1; then
 fi
 
 # Junk an older version checkpointed (Codex tmp/plugin cache, Claude's
-# skills/synced/ cache, old Claude config backups) is excluded from every restore
-# now, but still costs bucket space and listing time. Remove it in the
-# background: the app does not wait for it, and it deletes only paths no restore
-# reads and no checkpoint writes.
+# skills/synced/ cache, old Claude config backups, the toolchains and browser
+# profiles in $HOME) is excluded from every restore now, but still costs bucket
+# space and listing time. Remove it in the background: the app does not wait
+# for it, and it deletes only paths no restore reads and no checkpoint writes.
 # In its own process group (setsid), so stop_prune below can stop it and its
 # rm workers together; -w keeps $! meaningful even if setsid has to fork.
 AGENT_STATE_LOG_PREFIX='[boot] ' setsid -w sh "$AGENT_STATE_SCRIPT" prune &

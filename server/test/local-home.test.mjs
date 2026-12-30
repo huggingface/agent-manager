@@ -18,6 +18,14 @@
 //   4. Managed-skills manifest records pointing at $DATA_DIR/home/.agents/skills
 //      are repointed to local $HOME/.agents/skills after restore.
 //   5. NON_SECRET in server/src/index.js covers every entrypoint.sh export.
+//   6. Toolchains, browser profiles and package caches that tools keep in $HOME
+//      (HOME_EXCLUDED in scripts/agent-state.sh) stay out of the restore, the
+//      bucket download and the checkpoint, while the config beside them and
+//      anything merely named like them is saved; the prune deletes the
+//      regenerable ones from the bucket and nothing else, never from the live
+//      home, and lets a timed checkpoint in between its batches.
+//   7. A fresh container is not taken for a populated one because of files the
+//      adapter never saves: its first checkpoint sends nothing again.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
@@ -439,4 +447,344 @@ test('home adapter preserves newer local dotfiles on hot restart, re-ensures bro
   const c = spawnSync('sh', [stateScript, 'checkpoint'], { env: stateEnv, encoding: 'utf8' });
   assert.equal(c.status, 0, c.stderr + c.stdout);
   assert.equal(read(path.join(durableHome, '.gitconfig')), '[user]\n\tname = NewerLocal\n');
+});
+
+// ---------------------------------------------------------------------------
+// What the home adapter leaves alone.
+//
+// 2026-12-30, after a restart: "Agent sessions are not being saved." The eight
+// harness adapters were done in 40 seconds; the home adapter then held the
+// checkpoint lock for ten minutes over 29,922 files, all but some 1,640 of
+// them a Lean toolchain, two Chrome for Testing profile folders and opencode's
+// node_modules. They were listed at all because the restore's own `hf` calls
+// had left three files in ~/.cache/huggingface, and the restore took those for
+// local state that still had to be saved.
+// ---------------------------------------------------------------------------
+
+// The three lists of scripts/agent-state.sh, each tree with a file found in it.
+const HOME_TREES = {
+  HOME_MANAGED: {
+    '.gemini': 'settings.json',
+    '.openclaw': 'openclaw.json',
+    '.openclaw.pre-symlink': 'openclaw.json',
+    '.local/share/opencode': 'auth.json',
+    '.hermes': 'config.yaml',
+    '.fx': 'state.json',
+  },
+  HOME_CACHES: {
+    '.cache': 'huggingface/hub/models--org--name/blobs/abc',
+    '.npm': '_cacache/index-v5/aa/bb/entry',
+    '.local/share/uv': 'python/cpython-3.12/lib/libpython3.12.so',
+  },
+  HOME_REGENERABLE: {
+    '.elan/bin': 'elan',
+    '.elan/tmp': 'download-1/lean-4.30.0-linux.tar.zst',
+    '.elan/toolchains': 'leanprover--lean4---v4.30.0/lib/lean/Init.olean',
+    '.bun/install': 'cache/left-pad@1.3.0/index.js',
+    '.config/google-chrome-for-testing': 'Crash Reports/pending/a.dmp',
+    '.config/google-chrome-for-testing-headless': 'scoped_dir1234_5678/Default/Preferences',
+    '.config/opencode/node_modules': '@opencode-ai/plugin/dist/index.js',
+  },
+};
+const leftAlone = Object.values(HOME_TREES).flatMap((trees) => Object.entries(trees));
+// A user's own files: right beside those trees, named like them, or under the
+// same name further down. All of them are saved.
+const HOME_KEPT = [
+  '.config/opencode/opencode.json',
+  '.config/opencode/package.json',
+  '.config/gh/hosts.yml',
+  '.config/google-chrome/Local State',
+  '.agents/skills/my-skill/SKILL.md',
+  '.agents/skills/my-skill/node_modules/dep/index.js',
+  '.bun/bin/bun',
+  '.npmrc',
+  '.elan/settings.toml',
+  '.elan.toml',
+  'projects/app/.cache/keep.txt',
+  'projects/app/.elan/keep.txt',
+  'projects/app/node_modules/dep/index.js',
+];
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const old = (file) => { const then = Date.now() / 1000 - 3600; fs.utimesSync(file, then, then); };
+// Every regular file under dir, links not followed, as paths relative to it.
+const filesUnder = (dir, rel = '') => fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => {
+  const sub = path.join(rel, e.name);
+  return e.isDirectory() ? filesUnder(dir, sub) : e.isFile() ? [sub] : [];
+});
+
+// agent-state.sh on its own, with HOME on local disk as entrypoint.sh sets it.
+// `api` puts the bucket behind the fake `hf`, so the restore downloads a mirror.
+function homeWorld(t, { api = false, hf = null } = {}) {
+  const sb = makeSandbox(t);
+  const durableHome = path.join(sb.data, 'home');
+  const liveHome = path.join(sb.local, 'home');
+  const env = { ...sb.env, HOME: liveHome, AM_LIVE_HOME: liveHome, AM_DURABLE_HOME: durableHome };
+  const hfLog = path.join(sb.root, 'hf.log');
+  if (api) {
+    const binDir = path.join(sb.root, 'hf-bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.copyFileSync(fakeHfPath, path.join(binDir, 'fake-hf'));
+    fs.chmodSync(path.join(binDir, 'fake-hf'), 0o755);
+    put(path.join(binDir, 'hf'), `#!/bin/sh\n${hf || ''}\nexec "${path.join(binDir, 'fake-hf')}" "$@"\n`);
+    fs.chmodSync(path.join(binDir, 'hf'), 0o755);
+    Object.assign(env, {
+      PATH: `${binDir}:${env.PATH}`,
+      AGENT_STATE_BUCKET: 'test/bucket',
+      FAKE_BUCKET_ROOT: sb.data,
+      FAKE_HF_LOG: hfLog,
+    });
+  }
+  const run = (mode) => {
+    const r = spawnSync('sh', [stateScript, mode], { env, encoding: 'utf8' });
+    assert.equal(r.status, 0, `${mode} failed:\n${r.stdout}\n${r.stderr}`);
+    return r.stdout + r.stderr;
+  };
+  const stamp = path.join(sb.local, 'agent-state-stamps/home');
+  return { sb, durableHome, liveHome, env, hfLog, run, stamp };
+}
+
+test('the suite covers every tree the home adapter is told to leave alone', () => {
+  const src = fs.readFileSync(stateScript, 'utf8');
+  for (const [list, trees] of Object.entries(HOME_TREES)) {
+    const m = src.match(new RegExp(`^${list}='([^']*)'$`, 'm'));
+    assert.ok(m, `${list} is a single-quoted list in scripts/agent-state.sh`);
+    assert.deepEqual(m[1].split(' ').sort(), Object.keys(trees).sort(),
+      `${list} changed: give the tree a file in HOME_TREES, so the tests below cover it`);
+  }
+});
+
+for (const api of [false, true]) {
+  const route = api ? 'downloaded over the bucket API' : 'read from the mount';
+  test(`toolchains, browser profiles and caches in $HOME are neither restored nor saved (${route}); the config beside them is`, (t) => {
+    const w = homeWorld(t, { api });
+    for (const [tree, file] of leftAlone) put(path.join(w.durableHome, tree, file), 'in the bucket\n');
+    for (const rel of HOME_KEPT) put(path.join(w.durableHome, rel), `bucket ${rel}\n`);
+
+    w.run('restore');
+    for (const [tree, file] of leftAlone) {
+      assert.ok(!fs.existsSync(path.join(w.liveHome, tree, file)), `${tree} is not restored`);
+    }
+    // Nor anywhere else: a tree that came down at a harness link path would be
+    // moved aside by the restore, and its files would still be in $HOME.
+    assert.deepEqual(filesUnder(w.liveHome).filter((rel) => read(path.join(w.liveHome, rel)) === 'in the bucket\n'), []);
+    for (const rel of HOME_KEPT) {
+      assert.equal(read(path.join(w.liveHome, rel)), `bucket ${rel}\n`, `${rel} is restored`);
+    }
+    if (api) {
+      // Not even downloaded: the filters of the mirror name the same trees.
+      const log = fs.readFileSync(w.hfLog, 'utf8');
+      assert.match(log, /hf buckets sync hf:\/\/buckets\/test\/bucket\/home /);
+      for (const [tree] of leftAlone) {
+        assert.doesNotMatch(log, new RegExp(`^download ${escapeRe(tree)}/`, 'm'), `${tree} is not downloaded`);
+      }
+      for (const rel of HOME_KEPT) {
+        assert.match(log, new RegExp(`^download ${escapeRe(rel)}$`, 'm'), `${rel} is downloaded`);
+      }
+    }
+
+    // The tools fill their trees again, and the user edits their files. Even a
+    // pass that lists all of $HOME (no stamp) leaves the trees where they are:
+    // also a real directory where the restore had put a harness link.
+    for (const [tree, file] of leftAlone) {
+      const dir = path.join(w.liveHome, tree);
+      if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(dir);
+      put(path.join(dir, `${file}.local`), 'made here\n');
+    }
+    for (const rel of HOME_KEPT) put(path.join(w.liveHome, rel), `local ${rel}\n`);
+    fs.rmSync(w.stamp);
+    w.run('checkpoint');
+    for (const [tree, file] of leftAlone) {
+      assert.ok(!fs.existsSync(path.join(w.durableHome, tree, `${file}.local`)), `${tree} is not checkpointed`);
+      assert.equal(read(path.join(w.durableHome, tree, file)), 'in the bucket\n');
+    }
+    for (const rel of HOME_KEPT) {
+      assert.equal(read(path.join(w.durableHome, rel)), `local ${rel}\n`, `${rel} is checkpointed`);
+    }
+  });
+}
+
+test('the prune deletes the regenerable trees from the bucket home, and only those', (t) => {
+  const w = homeWorld(t);
+  for (const [tree, file] of leftAlone) put(path.join(w.durableHome, tree, file), 'in the bucket\n');
+  for (const rel of HOME_KEPT) put(path.join(w.durableHome, rel), `bucket ${rel}\n`);
+  put(path.join(w.durableHome, '.elan/toolchains/leanprover--lean4---v4.30.tmp/.~tmp~/half'), 'partial');
+  put(path.join(w.durableHome, '.hermes.pre-agent-state/config.yaml'), 'rollback\n');
+  // Temporaries of an rsync that died: beside real config they are removed;
+  // where no checkpoint writes, the listing does not even go.
+  const staleBesideConfig = ['.~tmp~/.gitconfig', '.config/relay/.~tmp~/lock', '.agents/skills/my-skill/.~tmp~/SKILL.md', '.elan/.~tmp~/settings.toml'];
+  const notWalked = [
+    ...[...Object.keys(HOME_TREES.HOME_MANAGED), ...Object.keys(HOME_TREES.HOME_CACHES)].map((tree) => `${tree}/deep/.~tmp~/x`),
+    '.hermes.pre-agent-state/.~tmp~/x', 'projects.bucket-1/app/.~tmp~/x',
+  ];
+  for (const rel of [...staleBesideConfig, ...notWalked]) put(path.join(w.durableHome, rel), 'partial');
+  put(path.join(w.durableHome, '.config/relay/lock'), '');
+
+  const out = w.run('prune');
+  for (const tree of Object.keys(HOME_TREES.HOME_REGENERABLE)) {
+    assert.ok(!fs.existsSync(path.join(w.durableHome, tree)), `${tree} is gone from the bucket`);
+    assert.match(out, new RegExp(`prune: home/${escapeRe(tree)}: removed \\d+ files`));
+  }
+  assert.deepEqual(fs.readdirSync(path.join(w.durableHome, '.elan')), ['settings.toml'], 'what elan keeps beside its toolchains stays');
+  for (const [tree, file] of [...Object.entries(HOME_TREES.HOME_MANAGED), ...Object.entries(HOME_TREES.HOME_CACHES)]) {
+    assert.equal(read(path.join(w.durableHome, tree, file)), 'in the bucket\n', `${tree} is not the prune's to delete`);
+  }
+  for (const rel of HOME_KEPT) assert.equal(read(path.join(w.durableHome, rel)), `bucket ${rel}\n`, `${rel} is kept`);
+  assert.equal(read(path.join(w.durableHome, '.hermes.pre-agent-state/config.yaml')), 'rollback\n');
+  assert.equal(read(path.join(w.durableHome, '.config/relay/lock')), '');
+
+  for (const rel of staleBesideConfig) {
+    assert.ok(!fs.existsSync(path.join(w.durableHome, path.dirname(rel))), `${path.dirname(rel)} is removed`);
+  }
+  assert.match(out, /prune: home: removed 4 stale \.~tmp~ directories/);
+  for (const rel of notWalked) assert.equal(read(path.join(w.durableHome, rel)), 'partial', `${path.dirname(rel)} is not walked`);
+  assert.doesNotMatch(read(path.join(w.sb.data, 'state/agent-state.log')) || '', /did not finish/);
+
+  // Nothing is left to do the second time.
+  assert.doesNotMatch(w.run('prune'), /removed/);
+});
+
+test('the prune of the bucket home follows no symlink', (t) => {
+  const w = homeWorld(t);
+  const outside = path.join(w.sb.root, 'outside');
+  put(path.join(outside, 'elan/toolchains/lean'), 'not in the bucket home\n');
+  put(path.join(outside, 'opencode/node_modules/dep/index.js'), 'not in the bucket home\n');
+  put(path.join(outside, 'opencode/opencode.json'), '{}\n');
+  fs.mkdirSync(path.join(w.durableHome, '.config'), { recursive: true });
+  fs.symlinkSync(path.join(outside, 'elan'), path.join(w.durableHome, '.elan'));
+  fs.symlinkSync(path.join(outside, 'opencode'), path.join(w.durableHome, '.config/opencode'));
+  put(path.join(w.durableHome, '.bun/install/cache/dep/index.js'), 'in the bucket\n');
+
+  const out = w.run('prune');
+  assert.match(out, /prune: left home\/\.elan\/toolchains alone \(a symlink\)/);
+  assert.match(out, /prune: left home\/\.config\/opencode\/node_modules alone \(a symlink\)/);
+  assert.equal(read(path.join(outside, 'elan/toolchains/lean')), 'not in the bucket home\n');
+  assert.equal(read(path.join(outside, 'opencode/node_modules/dep/index.js')), 'not in the bucket home\n');
+  assert.ok(fs.lstatSync(path.join(w.durableHome, '.elan')).isSymbolicLink());
+  assert.ok(!fs.existsSync(path.join(w.durableHome, '.bun/install')), 'a real tree beside the links is still pruned');
+});
+
+test('the prune deletes nothing where the bucket home is the live home, however the path is spelled', (t) => {
+  // HOME left on the bucket: there is no second tree, the adapter is off, and
+  // these are the toolchains the tools are using.
+  const w = homeWorld(t);
+  const inUse = ['.elan/toolchains/lean', '.elan/bin/elan', '.bun/install/cache/dep/index.js', '.config/opencode/node_modules/dep/index.js'];
+  for (const rel of inUse) put(path.join(w.liveHome, rel), 'in use\n');
+  const link = path.join(w.sb.root, 'home-link');
+  fs.symlinkSync(w.liveHome, link);
+  for (const spelling of [w.liveHome, `${w.liveHome}/`, `${w.sb.local}/./home`, link]) {
+    const r = spawnSync('sh', [stateScript, 'prune'], { env: { ...w.env, AM_DURABLE_HOME: spelling }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    for (const rel of inUse) assert.equal(read(path.join(w.liveHome, rel)), 'in use\n', `${rel} survives AM_DURABLE_HOME=${spelling}`);
+  }
+});
+
+test('the prune lets a timed checkpoint in between its batches', async (t) => {
+  // A timed checkpoint skips its pass when the lock is taken. Back to back, the
+  // batches of one large tree would make every pass skip until it is deleted.
+  const w = homeWorld(t);
+  const files = ['a', 'b', 'c', 'd'].map((name) => path.join(w.durableHome, '.elan/toolchains', name));
+  for (const file of files) put(file, 'in the bucket\n');
+  // One file per batch, and a bucket where a deletion takes a second.
+  const slowBin = path.join(w.sb.root, 'slow-bin');
+  const rm = execFileSync('sh', ['-c', 'command -v rm'], { encoding: 'utf8' }).trim();
+  put(path.join(slowBin, 'rm'), `#!/bin/sh\ncase "$*" in *"${w.durableHome}/"*) sleep 1.1 ;; esac\nexec "${rm}" "$@"\n`);
+  fs.chmodSync(path.join(slowBin, 'rm'), 0o755);
+  const env = { ...w.env, PATH: `${slowBin}:${w.env.PATH}`, AGENT_STATE_PRUNE_BATCH: '1' };
+  const pass = path.join(w.sb.local, 'agent-state-status/_pass');
+  const passEnded = () => fs.statSync(pass, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  const left = () => files.filter((file) => fs.existsSync(file)).length;
+
+  const prune = spawn('sh', [stateScript, 'prune'], { env, stdio: 'ignore' });
+  let pruneExit = null;
+  prune.once('close', (code) => { pruneExit = code; });
+  let between = 0;
+  while (pruneExit === null) {
+    const before = passEnded();
+    const cp = spawn('sh', [stateScript, 'checkpoint'], { env, stdio: 'ignore' });
+    assert.equal(await new Promise((r) => cp.once('close', r)), 0);
+    // A pass that ended with some of the files gone and some still there ran
+    // between two batches: a batch holds the lock until its file is deleted.
+    if (passEnded() !== before && left() > 0 && left() < files.length) between += 1;
+    await pause(50);
+  }
+  assert.equal(pruneExit, 0);
+  assert.equal(left(), 0, 'the tree is deleted');
+  assert.ok(between > 0, 'no checkpoint pass ran between two batches of the prune');
+});
+
+for (const api of [false, true]) {
+  const route = api ? 'downloaded over the bucket API' : 'read from the mount';
+  test(`a file that only has the name of such a tree is an ordinary file (${route})`, (t) => {
+    const w = homeWorld(t, { api });
+    const named = ['.npm', '.bun/install', '.elan/tmp', '.config/opencode/node_modules'];
+    for (const rel of named) put(path.join(w.durableHome, rel), `bucket ${rel}\n`);
+
+    w.run('restore');
+    for (const rel of named) assert.equal(read(path.join(w.liveHome, rel)), `bucket ${rel}\n`, `${rel} is restored`);
+    for (const rel of named) put(path.join(w.liveHome, rel), `local ${rel}\n`);
+    w.run('checkpoint');
+    for (const rel of named) assert.equal(read(path.join(w.durableHome, rel)), `local ${rel}\n`, `${rel} is checkpointed`);
+    assert.doesNotMatch(w.run('prune'), /removed/);
+    for (const rel of named) assert.equal(read(path.join(w.durableHome, rel)), `local ${rel}\n`, `${rel} is not pruned`);
+
+    // And it is local state: found before a restore that has no stamp, it
+    // forces the full checkpoint like any other file the adapter saves.
+    fs.rmSync(w.stamp);
+    w.run('restore');
+    assert.ok(fs.statSync(w.stamp).mtimeMs < 2 * 86_400_000, 'a populated $HOME without a stamp is checkpointed in full');
+  });
+}
+
+test('a fresh container is not taken for a populated one: only files the adapter saves count as local state', (t) => {
+  // The real `hf` leaves its update-check markers in ~/.cache/huggingface on
+  // every call, and the restore calls it before it copies anything into $HOME.
+  const markers = ['.agent_harnesses.json', '.check_for_update_done', '.check_for_skill_update_done'];
+  const w = homeWorld(t, {
+    api: true,
+    hf: `mkdir -p "$HOME/.cache/huggingface"\n${markers.map((m) => `: >> "$HOME/.cache/huggingface/${m}"`).join('\n')}`,
+  });
+  const started = Date.now();
+  for (const rel of ['.gitconfig', '.vimrc', '.config/gh/hosts.yml']) {
+    put(path.join(w.durableHome, rel), `bucket ${rel}\n`);
+    old(path.join(w.durableHome, rel));
+  }
+
+  w.run('restore');
+  for (const m of markers) assert.ok(fs.existsSync(path.join(w.liveHome, '.cache/huggingface', m)), `hf left ${m} in $HOME`);
+  assert.equal(read(path.join(w.liveHome, '.vimrc')), 'bucket .vimrc\n');
+  assert.ok(fs.statSync(w.stamp).mtimeMs > started - 5000,
+    `every saved byte in $HOME came from the restore, so the first checkpoint starts from now, not from ${fs.statSync(w.stamp).mtime.toISOString()}`);
+
+  // Nothing is sent again: a file that left the bucket since is not put back.
+  fs.rmSync(path.join(w.durableHome, '.vimrc'));
+  w.run('checkpoint');
+  assert.ok(!fs.existsSync(path.join(w.durableHome, '.vimrc')), 'the first checkpoint does not send the restored tree again');
+  // What changes from here on is saved as usual.
+  put(path.join(w.liveHome, '.config/fish/config.fish'), 'set -g fish_greeting\n');
+  w.run('checkpoint');
+  assert.equal(read(path.join(w.durableHome, '.config/fish/config.fish')), 'set -g fish_greeting\n');
+  assert.ok(!fs.existsSync(path.join(w.durableHome, '.cache')), 'the markers themselves stay local');
+
+  // The same holds for anything else the adapter never saves…
+  fs.rmSync(w.stamp);
+  for (const rel of ['.npm/_logs/debug.log', '.elan/toolchains/lean', '.bun/install/cache/dep/index.js', 'session.lock', 'history.db-wal']) {
+    put(path.join(w.liveHome, rel), 'made here\n');
+  }
+  fs.rmSync(path.join(w.liveHome, '.gitconfig'));
+  fs.rmSync(path.join(w.liveHome, '.vimrc'));
+  fs.rmSync(path.join(w.liveHome, '.config'), { recursive: true });
+  w.run('restore');
+  assert.ok(fs.statSync(w.stamp).mtimeMs > started - 5000, 'caches, toolchains, locks and WAL files are not local state');
+
+  // …while one file it does save, found before a restore that has no stamp,
+  // still forces the full checkpoint: it may be newer than the bucket's copy.
+  fs.rmSync(w.stamp);
+  put(path.join(w.liveHome, '.gitconfig'), 'newer here\n');
+  w.run('restore');
+  assert.ok(fs.statSync(w.stamp).mtimeMs < 2 * 86_400_000, 'a populated $HOME without a stamp is checkpointed in full');
+  assert.equal(read(path.join(w.liveHome, '.gitconfig')), 'newer here\n');
+  fs.rmSync(path.join(w.durableHome, '.config/gh/hosts.yml'));
+  w.run('checkpoint');
+  assert.equal(read(path.join(w.durableHome, '.gitconfig')), 'newer here\n');
+  assert.equal(read(path.join(w.durableHome, '.config/gh/hosts.yml')), 'bucket .config/gh/hosts.yml\n', 'the full pass sends everything again');
 });

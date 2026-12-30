@@ -64,9 +64,57 @@ ANTIGRAVITY_DURABLE="${ANTIGRAVITY_DURABLE:-$DATA_DIR/state/antigravity}"
 HOME_LIVE="${AM_LIVE_HOME:-${HOME:-}}"
 HOME_DURABLE="${AM_DURABLE_HOME:-}"
 HOME_ENABLED=0
-if [ -n "$HOME_DURABLE" ] && [ -n "$HOME_LIVE" ] && [ "$HOME_DURABLE" != "$HOME_LIVE" ]; then
+# -ef: one directory under two spellings (a trailing slash, a symlink) is not
+# two trees either, and the prune deletes under $HOME_DURABLE.
+if [ -n "$HOME_DURABLE" ] && [ -n "$HOME_LIVE" ] && [ "$HOME_DURABLE" != "$HOME_LIVE" ] \
+  && ! [ "$HOME_DURABLE" -ef "$HOME_LIVE" ]; then
   HOME_ENABLED=1
 fi
+# The trees under $HOME the home adapter leaves alone: directories, as paths
+# relative to $HOME, one per word, without spaces or wildcards. A file of such
+# a name is an ordinary file. This is the ONE list. The rsync filters of both
+# directions, the changed-file listing, the API mirror's download filters and
+# the prune are all built from it (rsync_adapter, find_tree, mirror_filters,
+# the prune), so they cannot drift apart.
+#
+#   HOME_MANAGED      a harness's own state, saved by its own adapter through
+#                     the link entrypoint.sh puts there, and the legacy trees
+#                     the migrations kept as rollback copies.
+#   HOME_CACHES       package caches, left out since the adapter exists. What
+#                     $HOME_DURABLE holds of them was written while HOME itself
+#                     was the bucket (Hub downloads, and the login tokens
+#                     entrypoint.sh still carries over): the operator's to
+#                     delete, not the prune's.
+#   HOME_REGENERABLE  what a tool downloads or generates. It is not state: the
+#                     tool, or its installer, makes it again. And it does not
+#                     work after a restart: programs come back without their
+#                     exec bit, and the adapter copies no symlinks.
+#                       .elan/bin .elan/tmp .elan/toolchains
+#                                      Lean: elan itself, its downloads and the
+#                                      toolchains; settings.toml beside them is
+#                                      config and is saved
+#                       .bun/install   Bun's package cache and global installs
+#                       .config/google-chrome-for-testing{,-headless}
+#                                      the profiles of the Chrome that browser
+#                                      automation starts: crash reports, and
+#                                      one scoped_dir* per headless run
+#                       .config/opencode/node_modules
+#                                      what opencode installs for its plugins;
+#                                      opencode.json and package.json beside it
+#                                      are config and are saved
+#                     The adapter used to checkpoint these. On 2026-12-30 they
+#                     were 28,281 of the 29,924 files it saved (4.4 of 5.1 GB):
+#                     one pass over them held the checkpoint lock for ten
+#                     minutes, and no harness was saved meanwhile. The prune
+#                     deletes them from $HOME_DURABLE.
+#
+# Only a tree that can be downloaded or generated again belongs here. A user's
+# dotfiles, tokens and skills (~/.config/<tool>/…, ~/.agents/skills) are what
+# the adapter is for.
+HOME_MANAGED='.gemini .openclaw .openclaw.pre-symlink .local/share/opencode .hermes .fx'
+HOME_CACHES='.cache .npm .local/share/uv'
+HOME_REGENERABLE='.elan/bin .elan/tmp .elan/toolchains .bun/install .config/google-chrome-for-testing .config/google-chrome-for-testing-headless .config/opencode/node_modules'
+HOME_EXCLUDED="$HOME_MANAGED $HOME_CACHES $HOME_REGENERABLE"
 
 # rsyncs one big tree may run at once when it is copied from the local API
 # mirror. Claude and Codex each get a pool, the five small adapters one rsync
@@ -406,20 +454,16 @@ rsync_adapter() {
         --exclude '/antigravity-cli/presence/***' "$@" ;;
     home)
       # User dotfiles and skills only. Managed harnesses use their own adapters
-      # and local symlinks; rollback/bucket-relink dirs, ephemeral caches,
-      # locks, SQLite sidecars, and symlinks (--no-links after $@'s -a) never
-      # cross between live $HOME and $AM_DURABLE_HOME.
+      # and local symlinks; those, the caches and what tools regenerate
+      # (HOME_EXCLUDED), rollback/bucket-relink dirs, locks, SQLite sidecars,
+      # and symlinks (--no-links after $@'s -a) never cross between live $HOME
+      # and $AM_DURABLE_HOME.
+      for _ht in $HOME_EXCLUDED; do set -- --exclude "/$_ht/***" "$@"; done
       rsync_tree \
-        --exclude '/.gemini/***' \
-        --exclude '/.openclaw/***' --exclude '/.openclaw.pre-symlink/***' \
-        --exclude '/.local/share/opencode/***' \
-        --exclude '/.hermes/***' \
-        --exclude '/.fx/***' \
         --exclude '/*.pre-agent-state*' --exclude '/*.pre-agent-state*/***' \
         --exclude '**/*.pre-agent-state*' --exclude '**/*.pre-agent-state*/***' \
         --exclude '/*.bucket-*' --exclude '/*.bucket-*/***' \
         --exclude '**/*.bucket-*' --exclude '**/*.bucket-*/***' \
-        --exclude '/.cache/***' --exclude '/.npm/***' --exclude '/.local/share/uv/***' \
         --exclude '*-wal' --exclude '*-shm' --exclude '*.lock' \
         "$@" --no-links ;;
     *-files)
@@ -429,6 +473,44 @@ rsync_adapter() {
       rsync_tree "$@" ;;
   esac
 }
+
+# find_tree KEY ROOT SECONDS EXPRESSION…: `find` over one adapter's tree, live
+# or durable, from inside it (paths come out as ./…), never descending into
+# the trees rsync_adapter keeps out of both directions. EXPRESSION is the rest
+# of the find expression: what to match, and what to do with it. It must name
+# its action (-print, -print0): left to find's default, the skipped trees' own
+# names would be printed too. SECONDS, unless empty, is the longest it may run
+# (then `timeout` stops it: exit 124).
+# Only home's trees are skipped: they can hold many times the files it saves,
+# and no checkpoint writes into them. What the other adapters exclude is a few
+# files, left to rsync's filters as before. A tree is a directory (-type d): a
+# file of that name is copied by rsync's /tree/*** and downloaded past the
+# mirror's tree/*, so it is listed here too.
+find_tree() {
+  _ft_key="$1" _ft_root="$2" _ft_limit="$3"; shift 3
+  case "$_ft_key" in
+    home)
+      set -- \) -type d -o -name '*.pre-agent-state*' -o -name '*.bucket-*' \) -prune -o \( "$@" \)
+      _ft_or=''
+      for _ht in $HOME_EXCLUDED; do set -- -path "./$_ht" $_ft_or "$@"; _ft_or=-o; done
+      set -- \( \( "$@" ;;
+  esac
+  if [ -n "$_ft_limit" ]; then (cd "$_ft_root" && timeout "$_ft_limit" find . "$@")
+  else (cd "$_ft_root" && find . "$@"); fi
+}
+# The files of a live tree that are its state; "$@" ends the find expression,
+# as for find_tree. For home those are the files its checkpoint copies; for
+# the other adapters every file, as before. One listing answers both questions
+# asked of a live tree: what changed since the last pass (find_changed_files),
+# and whether it held any state before a restore (restore_tree).
+find_live_files() {
+  _fl_key="$1" _fl_live="$2"; shift 2
+  case "$_fl_key" in
+    home) find_tree home "$_fl_live" '' -type f ! -name '*-wal' ! -name '*-shm' ! -name '*.lock' "$@" ;;
+    *) find_tree "$_fl_key" "$_fl_live" '' -type f "$@" ;;
+  esac
+}
+find_changed_files() { find_live_files "$1" "$2" -newer "$3" -print0; }
 
 restore_flags() {
   if [ -n "$DRY_RUN" ]; then echo '-a --update -n --out-format=%n'; else echo '-a --update'; fi
@@ -510,8 +592,14 @@ restore_tree() {
   mkdir -p "$durable" "$live"
   stamp_dir="$AM_LOCAL/agent-state-stamps"
   stamp="$stamp_dir/$key"
+  # For home, local state is a file its checkpoint copies, and nothing else
+  # (find_live_files). By the time home is restored on a fresh container, the
+  # restore's own `hf` calls have left their update-check markers in
+  # ~/.cache/huggingface. Counting those took the "already populated" branch
+  # below on every boot, and the first pass then listed all of $HOME again
+  # (29,922 files on 2026-12-30).
   had_local=false
-  [ -n "$(find "$live" -type f -print -quit 2>/dev/null)" ] && had_local=true
+  [ -n "$(find_live_files "$key" "$live" -print -quit 2>/dev/null)" ] && had_local=true
   # --update matters for hot/dev restarts: local disk survives those and can be
   # newer than the last completed bucket checkpoint. A fresh container starts
   # with an empty destination, so the same command performs a full restore.
@@ -581,19 +669,6 @@ batches0() {
 # them at its end (--delay-updates), so no partial file is ever visible; and
 # `next` is still taken before the tree is listed, so a file changed during
 # the copy is listed again by the next pass.
-find_changed_files() {
-  case "$1" in
-    home)
-      (cd "$2" && find . \( -path ./.gemini -o -path ./.openclaw -o -path ./.openclaw.pre-symlink \
-          -o -path ./.local/share/opencode -o -path ./.hermes -o -path ./.fx \
-          -o -path ./.cache -o -path ./.npm -o -path ./.local/share/uv \
-          -o -name '*.pre-agent-state*' -o -name '*.bucket-*' \) -prune \
-        -o -type f ! -name '*-wal' ! -name '*-shm' ! -name '*.lock' -newer "$3" -print0) ;;
-    *)
-      (cd "$2" && find . -type f -newer "$3" -print0) ;;
-  esac
-}
-
 checkpoint_tree() {
   key="$1" live="$2" durable="$3"
   [ -d "$live" ] || return 0
@@ -1136,11 +1211,10 @@ mirror_filters() {
       printf '%s\n' '- *-wal' '- *-shm' '- *.lock' '- antigravity-cli/bin/*' '- antigravity-cli/log/*' \
         '- antigravity-cli/crashes/*' '- antigravity-cli/updater/*' '- antigravity-cli/presence/*' ;;
     home)
-      printf '%s\n' '- .gemini/*' '- .openclaw/*' '- .openclaw.pre-symlink/*' \
-        '- .local/share/opencode/*' '- .hermes/*' '- .fx/*' \
+      for _ht in $HOME_EXCLUDED; do printf '%s\n' "- $_ht/*"; done
+      printf '%s\n' \
         '- *.pre-agent-state*' '- *.pre-agent-state*/*' '- */*.pre-agent-state*' '- */*.pre-agent-state*/*' \
         '- *.bucket-*' '- *.bucket-*/*' '- */*.bucket-*' '- */*.bucket-*/*' \
-        '- .cache/*' '- .npm/*' '- .local/share/uv/*' \
         '- *-wal' '- *-shm' '- *.lock' ;;
     claude)
       # Only the newest few config backups are restored (restore_claude_backups);
@@ -1497,8 +1571,10 @@ if [ "$MODE" = prune ]; then
   trap 'exit 129' HUP
   budget="$PRUNE_MAX" total=0 t0=$(now)
   # Deletion happens under the checkpoint lock, PRUNE_BATCH files at a time,
-  # so a timer checkpoint skips at most one batch and a final one waits for
-  # at most one batch.
+  # so a final checkpoint waits for at most one batch. After a batch the lock
+  # is left free for as long as the batch held it: a timer checkpoint skips
+  # its pass when the lock is taken, and back to back the batches of one large
+  # tree made every pass skip for as long as its deletion lasted.
   PRUNE_BATCH="${AGENT_STATE_PRUNE_BATCH:-2000}"
   rm_locked() {
     _rm_rc=0
@@ -1506,9 +1582,12 @@ if [ "$MODE" = prune ]; then
     for _b in "$WORK"/batch.*; do
       [ -e "$_b" ] || continue
       flock 9
+      _rm_t0=$(now)
       xargs -0 -r -n 64 -P 16 rm -f -- < "$_b" 2> "$WORK/rm.err" || _rm_rc=$?
       flock -u 9
       rm -f "$_b"
+      _rm_free=$(( $(now) - _rm_t0 ))
+      [ "$_rm_free" -gt 0 ] && sleep "$_rm_free"
     done
     return "$_rm_rc"
   }
@@ -1541,6 +1620,14 @@ if [ "$MODE" = prune ]; then
     prune_subtree "$CODEX_DURABLE" "$rel"
   done
   prune_subtree "$CLAUDE_DURABLE" "skills/synced"
+  # The trees tools regenerate, in the bucket home: what the home adapter
+  # checkpointed before it left them out, and what was written there while
+  # HOME itself was the bucket. Not HOME_MANAGED or HOME_CACHES: see the list.
+  if [ "$HOME_ENABLED" = 1 ]; then
+    for rel in $HOME_REGENERABLE; do
+      prune_subtree "$HOME_DURABLE" "$rel"
+    done
+  fi
   # Claude config backups beyond the newest few. What to keep and what to
   # delete come from ONE listing, read and acted on while holding the
   # checkpoint lock, so a backup a checkpoint publishes is either in that
@@ -1567,12 +1654,16 @@ if [ "$MODE" = prune ]; then
   # is the only writer of these trees, so with the lock held nothing is in
   # flight and whatever is still there is stale — which holds again each time
   # the lock is retaken. Real directories only.
+  # Under home/ the listing walks only where a checkpoint writes (find_tree).
+  # On 2026-12-30 that was 1,045 of 23,759 directories. Walking them all had
+  # run out of time at 19 boots since 2026-11-26 (the durable log), and five
+  # stale directories from a week before were still there.
   PRUNE_TMP_SECONDS="${AGENT_STATE_PRUNE_TMP_SECONDS:-300}"
   PRUNE_TMP_BATCH="${AGENT_STATE_PRUNE_TMP_BATCH:-20}"
   for _a in $ADAPTERS; do
     _root=$(durable_of "$_a")
     [ -d "$_root" ] && [ ! -L "$_root" ] || continue
-    timeout "$PRUNE_TMP_SECONDS" find "$_root" -type d -name '.~tmp~' -prune -print > "$WORK/tmpdirs" 2>/dev/null \
+    find_tree "$_a" "$_root" "$PRUNE_TMP_SECONDS" -type d -name '.~tmp~' -prune -print > "$WORK/tmpdirs" 2>/dev/null \
       || durable_log "prune: listing the stale .~tmp~ directories under ${_root#"$DATA_DIR"/} did not finish (exit $?)"
     [ -s "$WORK/tmpdirs" ] || continue
     # PRUNE_TMP_BATCH directories per hold of the lock, so a checkpoint waits
@@ -1580,7 +1671,7 @@ if [ "$MODE" = prune ]; then
     n=0 _held=0
     flock 9
     while IFS= read -r _d; do
-      case "$_d" in */.~tmp~) ;; *) continue ;; esac
+      case "$_d" in ./.~tmp~|./*/.~tmp~) _d="$_root/${_d#./}" ;; *) continue ;; esac
       if [ "$_held" -ge "$PRUNE_TMP_BATCH" ]; then flock -u 9; _held=0; flock 9; fi
       [ -d "$_d" ] && [ ! -L "$_d" ] || continue
       _held=$((_held + 1))
