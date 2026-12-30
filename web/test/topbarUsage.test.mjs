@@ -116,7 +116,11 @@ try {
   assert.equal(codex.weekly.available, true);
   assert.equal(codex.weekly.pct, 20);
 
-  assert.equal(agy.kind, 'cost');
+  assert.equal(agy.kind, 'quota');
+  assert.equal(agy.fiveHour.pct, 38, 'remaining fractions must become percent used');
+  assert.equal(agy.weekly.pct, 0);
+  assert.equal(agy.fiveHour.resetsAt, sample.antigravity.quota.groups[0].buckets[1].resetsAt);
+  assert.equal(agy.weekly.resetsAt, sample.antigravity.quota.groups[0].buckets[0].resetsAt);
   assert.equal(agy.costToday, 3.22);
   assert.equal(agy.costWeek, 188.45);
 
@@ -139,26 +143,59 @@ try {
   });
   assert.deepEqual(costOnly.compact, { label: '$188', color: '#3186ff', severity: 'normal' });
 
-  // Active Claude/Codex with null quota stay in quota mode (two greyed-out rows, no bar $),
-  // and compact chip never sums quota-plan dollars
+  // Provider identity does not imply a subscription: Claude/Codex without quota show estimates too.
   const missingQuota = buildTopBarUsage({
     claude: { tokensWeek: 5000, costToday: 4.5, costWeek: 100.0, quota: null },
     codex: { tokensWeek: 9000, costToday: 1.2, costWeek: 60.0, quota: {} },
   });
   assert.equal(missingQuota.items.length, 2);
-  assert.equal(missingQuota.items[0].kind, 'quota');
+  assert.equal(missingQuota.items[0].kind, 'cost');
   assert.equal(missingQuota.items[0].fiveHour.available, false);
   assert.equal(missingQuota.items[0].weekly.available, false);
-  assert.equal(missingQuota.items[1].kind, 'quota');
+  assert.equal(missingQuota.items[1].kind, 'cost');
   assert.equal(missingQuota.items[1].fiveHour.available, false);
   assert.equal(missingQuota.items[1].weekly.available, false);
-  assert.equal(missingQuota.compact.label, '–');
+  assert.equal(missingQuota.compact.label, '$160');
 
   const missingQuotaPlusSpend = buildTopBarUsage({
     claude: { tokensWeek: 5000, costToday: 4.5, costWeek: 160.0, quota: null },
     antigravity: { tokensWeek: 1000, costToday: 1.0, costWeek: 4.0, quota: null },
   });
-  assert.equal(missingQuotaPlusSpend.compact.label, '$4.00');
+  assert.equal(missingQuotaPlusSpend.compact.label, '$164');
+
+  const exhausted = buildTopBarUsage({ antigravity: {
+    tokensWeek: 1, quota: { groups: [{ name: 'Gemini', buckets: [
+      { id: 'gemini-5h', name: '5h', remainingFraction: 0 },
+      { id: 'gemini-weekly', name: 'Weekly', remainingFraction: 1 },
+    ] }] },
+  } });
+  assert.equal(exhausted.items[0].fiveHour.pct, 100);
+  assert.equal(exhausted.items[0].weekly.pct, 0);
+  assert.equal(exhausted.compact.severity, 'danger');
+
+  const partial = buildTopBarUsage({ antigravity: {
+    tokensWeek: 1, quota: { groups: [{ name: 'Gemini', buckets: [
+      { id: 'gemini-weekly', name: 'Weekly', remainingFraction: 0.8 },
+      { id: 'gemini-5h', name: '5h', remainingFraction: 1.1 },
+    ] }] },
+  } });
+  assert.equal(partial.items[0].kind, 'quota');
+  assert.equal(partial.items[0].weekly.pct, 20);
+  assert.equal(partial.items[0].fiveHour.available, false);
+  const invalid = buildTopBarUsage({ antigravity: {
+    tokensWeek: 1, costWeek: 2, quota: { groups: [{ name: 'Gemini', buckets: [
+      { id: 'gemini-5h', name: '5h', remainingFraction: Number.NaN },
+    ] }] },
+  } });
+  assert.equal(invalid.items[0].kind, 'cost');
+
+  // The same selection rule applies to providers without a historically hard-coded plan flag.
+  const otherPlan = buildTopBarUsage({ opencode: {
+    tokensWeek: 1, costWeek: 2, quota: { fiveHour: { usedPercent: 27 } },
+  } });
+  assert.equal(otherPlan.items[0].kind, 'quota');
+  assert.equal(otherPlan.items[0].fiveHour.pct, 27);
+  assert.equal(otherPlan.items[0].weekly.available, false);
 
   // usageStore: monotonic sequence prevents same-ms overwrite, partial merge is not fresh,
   // and a fully rejected aggregate does not advance freshness
@@ -326,7 +363,10 @@ try {
         hermes: { tokensToday: 3e6, costToday: 3.5, tokensWeek: 4e7, costWeek: 36.0, quota: null },
         openclaw: { tokensToday: 4e6, costToday: 4.5, tokensWeek: 5e7, costWeek: 48.0, quota: null },
       };
-      const providers = mode === 'hot' ? hotSample : mode === 'seven' ? allSeven : mode === 'empty' ? {} : sample;
+      const estimatesOnly = Object.fromEntries(Object.entries(sample)
+        .map(([id, usage]) => [id, { ...usage, quota: null }]));
+      const providers = mode === 'hot' ? hotSample : mode === 'seven' ? allSeven
+        : mode === 'estimates' ? estimatesOnly : mode === 'empty' ? {} : sample;
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ providers, generatedAt: new Date().toISOString() }));
       return;
@@ -355,20 +395,24 @@ try {
   assert.equal(await page.locator('.tu-item[data-provider="codex"] .tu-row.is-off').count(), 1);
   assert.ok(codexText.includes('20%'));
 
-  // Verify Antigravity 1d and 7d have equal visual weight and match quota percentage typography
+  // Grouped account windows render as quota bars, with estimates available only in details.
   const pctStyle = await page.locator('.tu-item[data-provider="claude"] .tu-val').first().evaluate((el) => {
     const cs = getComputedStyle(el);
     return { weight: cs.fontWeight, size: cs.fontSize, color: cs.color };
   });
-  const agyStyles = await page.locator('.tu-item[data-provider="antigravity"] .tu-val-cost').evaluateAll((els) =>
+  const agyItem = page.locator('.tu-item[data-provider="antigravity"]');
+  assert.ok(!(await agyItem.innerText()).includes('$'));
+  assert.equal(await agyItem.locator('.tu-val-cost').count(), 0);
+  assert.match(await agyItem.innerText(), /5h\s*38%\s*7d\s*0%/);
+  const agyStyles = await agyItem.locator('.tu-val').evaluateAll((els) =>
     els.map((el) => {
       const cs = getComputedStyle(el);
       return { text: el.textContent, weight: cs.fontWeight, size: cs.fontSize, color: cs.color };
     }),
   );
   assert.equal(agyStyles.length, 2);
-  assert.equal(agyStyles[0].text, '$3.22');
-  assert.equal(agyStyles[1].text, '$188');
+  assert.equal(agyStyles[0].text, '38%');
+  assert.equal(agyStyles[1].text, '0%');
   assert.equal(agyStyles[0].weight, agyStyles[1].weight);
   assert.equal(agyStyles[0].size, agyStyles[1].size);
   assert.equal(agyStyles[0].color, agyStyles[1].color);
@@ -464,6 +508,21 @@ try {
   assert.ok(fullBtnBox && fullBtnBox.y + fullBtnBox.height <= 360, `Full Usage unreachable at 360px height: ${JSON.stringify(fullBtnBox)}`);
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1180, height: 420 });
+
+  // No usable plan data means estimates for every provider, including Claude/Codex.
+  await page.evaluate(() => window.__setScenario('light', 'estimates'));
+  await page.locator('.tu-item[data-provider="claude"] .tu-val-cost').first().waitFor();
+  for (const id of ['claude', 'codex', 'antigravity']) {
+    const item = page.locator(`.tu-item[data-provider="${id}"]`);
+    assert.equal(await item.locator('.tu-val-cost').count(), 2);
+    assert.equal(await item.locator('.tu-fill').count(), 0);
+    assert.match(await item.getAttribute('title'), /Estimated 1d/);
+  }
+  if (shotsDir) {
+    await page.screenshot({ path: path.join(shotsDir, 'estimates-light.png'), clip: { x: 0, y: 0, width: 1180, height: 110 } });
+  }
+  await page.evaluate(() => window.__setScenario('light', 'live'));
+  await page.locator('.tu-item[data-provider="antigravity"] .tu-fill').first().waitFor();
 
   // Light-theme warning text contrast >= 4.5:1 against white panel
   await page.evaluate(() => window.__setScenario('light', 'hot'));

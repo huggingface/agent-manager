@@ -5,13 +5,11 @@ export interface UsageProviderMeta {
   label: string;
   shortLabel: string;
   color: string;
-  /** Subscription plan that uses stacked 5h/7d quota bars instead of bar dollar rows. */
-  quotaPlan?: boolean;
 }
 
 export const USAGE_PROVIDERS: readonly UsageProviderMeta[] = [
-  { id: 'claude', label: 'Claude Code', shortLabel: 'Claude', color: '#d97757', quotaPlan: true },
-  { id: 'codex', label: 'Codex', shortLabel: 'Codex', color: '#5eb6a6', quotaPlan: true },
+  { id: 'claude', label: 'Claude Code', shortLabel: 'Claude', color: '#d97757' },
+  { id: 'codex', label: 'Codex', shortLabel: 'Codex', color: '#5eb6a6' },
   { id: 'antigravity', label: 'Antigravity CLI', shortLabel: 'AGY', color: '#3186ff' },
   { id: 'pi', label: 'pi', shortLabel: 'pi', color: '#d08a6d' },
   { id: 'opencode', label: 'OpenCode', shortLabel: 'OpenCode', color: '#8a93a0' },
@@ -34,7 +32,7 @@ export interface TopBarHarnessItem {
   label: string;
   shortLabel: string;
   color: string;
-  /** 'quota' for plans with 5h/7d rate-limit windows; 'cost' for 1d/7d spend harnesses (e.g. AGY, OpenCode). */
+  /** Use available plan windows; otherwise show local estimated costs. */
   kind: 'quota' | 'cost';
   fiveHour: QuotaSlot;
   weekly: QuotaSlot;
@@ -141,6 +139,16 @@ function makeSlot(label: '5h' | '7d', win?: QuotaWindow | null): QuotaSlot {
   };
 }
 
+function groupedWindow(groups: AntigravityQuotaGroup[] | undefined, id: string): QuotaWindow | null {
+  const bucket = groups?.flatMap((group) => group.buckets).find((entry) =>
+    entry.id === id && Number.isFinite(entry.remainingFraction)
+    && entry.remainingFraction >= 0 && entry.remainingFraction <= 1);
+  return bucket ? {
+    usedPercent: (1 - bucket.remainingFraction) * 100,
+    resetsAt: bucket.resetsAt,
+  } : null;
+}
+
 export function isActiveInLastWeek(u?: ProviderUsage | null): boolean {
   if (!u) return false;
   return (u.tokensWeek ?? 0) > 0 || (u.costWeek ?? 0) > 0;
@@ -151,8 +159,8 @@ export function isActiveInLastWeek(u?: ProviderUsage | null): boolean {
  * top-bar representation:
  * - Subscription plans with 5h/7d rate-limit windows render two stacked bars
  *   (no monetary values in the bar; an unavailable 5h or 7d slot is greyed out).
- * - Other active harnesses (e.g. Antigravity, OpenCode) render equal-weight
- *   1d and 7d monetary rows.
+ * - Any active harness without usable plan windows renders equal-weight
+ *   1d and 7d estimated-cost rows, regardless of provider.
  */
 export function buildTopBarUsage(
   providers?: Record<string, ProviderUsage | null | undefined> | null,
@@ -164,8 +172,10 @@ export function buildTopBarUsage(
     const u = providers[meta.id];
     if (!isActiveInLastWeek(u)) continue;
 
-    const fiveHour = makeSlot('5h', u?.quota?.fiveHour);
-    const weekly = makeSlot('7d', u?.quota?.weekly);
+    let fiveHour = makeSlot('5h', u?.quota?.fiveHour);
+    let weekly = makeSlot('7d', u?.quota?.weekly);
+    if (!fiveHour.available) fiveHour = makeSlot('5h', groupedWindow(u?.quota?.groups, 'gemini-5h'));
+    if (!weekly.available) weekly = makeSlot('7d', groupedWindow(u?.quota?.groups, 'gemini-weekly'));
     const hasWindowQuota = fiveHour.available || weekly.available;
 
     items.push({
@@ -173,7 +183,7 @@ export function buildTopBarUsage(
       label: meta.label,
       shortLabel: meta.shortLabel,
       color: meta.color,
-      kind: meta.quotaPlan || hasWindowQuota ? 'quota' : 'cost',
+      kind: hasWindowQuota ? 'quota' : 'cost',
       fiveHour,
       weekly,
       costToday: typeof u?.costToday === 'number' && Number.isFinite(u.costToday) ? u.costToday : null,

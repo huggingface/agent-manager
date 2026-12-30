@@ -42,8 +42,7 @@ function itemTooltip(item: TopBarHarnessItem): string {
   }
   if (item.costToday != null || item.costWeek != null) {
     const suffix = item.unpriced ? '+' : '';
-    const prefix = item.id === 'antigravity' ? 'Estimated ' : '';
-    parts.push(`${prefix}1d ${fmtBarCost(item.costToday)}${suffix} · 7d ${fmtBarCost(item.costWeek)}${suffix}`);
+    parts.push(`Estimated 1d ${fmtBarCost(item.costToday)}${suffix} · 7d ${fmtBarCost(item.costWeek)}${suffix}`);
   }
   return parts.join(' · ');
 }
@@ -371,13 +370,13 @@ export default function TopBarUsage({
                         <span>{item.label}</span>
                       </span>
                       <span className="tu-pop-cost">
-                        {item.id === 'antigravity' && (item.costToday != null || item.costWeek != null) ? 'est. ' : null}
+                        {item.costToday != null || item.costWeek != null ? 'est. ' : null}
                         {item.costToday != null ? `${fmtDetailCost(item.costToday)}${suffix} 1d` : null}
                         {item.costToday != null && item.costWeek != null ? ' · ' : null}
                         {item.costWeek != null ? `${fmtDetailCost(item.costWeek)}${suffix} 7d` : null}
                       </span>
                     </div>
-                    {item.kind === 'quota' ? (
+                    {item.kind === 'quota' && !item.groups?.length ? (
                       <div className="tu-pop-bars">
                         <PopoverQuotaRow slot={item.fiveHour} color={item.color} />
                         <PopoverQuotaRow slot={item.weekly} color={item.color} />
