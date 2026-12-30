@@ -1348,7 +1348,7 @@ api.get('/api/agents/:id', async (req, res) => {
 
 // A peer's screen (plus scrollback) — watch progress without spending a turn on
 // either side. This is the cheap way to answer "how far has it got?".
-boards.routes(api);
+boards.routes(api, { hubToken: () => process.env.HF_TOKEN });
 
 api.get('/api/agents/:id/tail', async (req, res) => {
   const s = store.get(req.params.id);

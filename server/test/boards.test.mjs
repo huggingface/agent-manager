@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
+import { boardDispatcher, resolveBoard } from '../src/board-address.js';
 import { boardsConfig, createBoards, boardUrl } from '../src/boards.js';
 import { createRequestPolicy, admissionFailure } from '../src/request-admission.js';
 import { summarizePayload } from '../src/operations.js';
@@ -25,6 +26,66 @@ test('external board addresses are https only', () => {
   assert.equal(boardUrl('http://team.hf.space'), null);
   assert.equal(boardUrl('https://u:p@team.hf.space'), null);
   assert.equal(boardUrl('javascript:alert(1)'), null);
+});
+
+test('Space ids and Hub URLs resolve using the exact Space host and only the Hub gets credentials', async () => {
+  const id = 'HuggingFaceSwarms/msgboard';
+  for (const privateSpace of [false, true]) {
+    const calls = [];
+    const request = async (url, options) => {
+      calls.push([url, options]);
+      const address = privateSpace ? { subdomain: 'private-other' } : { host: 'https://exact-123.hf.space/' };
+      return Response.json({ id, private: privateSpace, ...address });
+    };
+    const options = { request, token: privateSpace ? 'test-only' : undefined };
+    const result = await resolveBoard(privateSpace ? `https://huggingface.co/spaces/${id}/` : id, options);
+    assert.deepEqual(result, {
+      url: privateSpace ? 'https://private-other.hf.space' : 'https://exact-123.hf.space',
+      suggestedName: 'msgboard', spaceId: id, private: privateSpace,
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0], `https://huggingface.co/api/spaces/${id}`);
+    assert.equal(calls[0][1].redirect, 'error');
+    assert.equal(calls[0][1].headers.authorization, privateSpace ? 'Bearer test-only' : undefined);
+    assert.deepEqual(await resolveBoard('https://team.example.org/board/', options), {
+      url: 'https://team.example.org/board', suggestedName: 'team.example.org', spaceId: null, private: false,
+    });
+    assert.equal(calls.length, 1, 'direct URLs require no network request');
+  }
+});
+
+test('invalid board addresses are refused before making any request', async () => {
+  let calls = 0;
+  const request = async () => { calls++; };
+  for (const input of [null, 42, {}, 'name', '/board', 'a/..', 'a/x/y', 'a/board?invite=secret',
+    'a//b', 'a/evil%2Fpath', 'a/../b', 'http://a.example.org', 'https://u:p@host.example.org',
+    'https://huggingface.co/models/a/b', 'https://huggingface.co/spaces/a/b/tree/main',
+    'https://huggingface.co:8000/spaces/a/b', 'https://user@huggingface.co/spaces/a/b',
+    'https://example.org/?invite=secret', 'https://localhost', 'https://foo.localhost',
+    'https://127.1', 'https://169.254.169.254', 'https://10.0.0.1', 'https://[::1]', 'https://[::ffff:7f00:1]']) {
+    await assert.rejects(resolveBoard(input, { request }), { statusCode: 400 });
+  }
+  assert.equal(calls, 0);
+});
+
+test('external board connections reject DNS answers on loopback', async () => {
+  await assert.rejects(fetch('https://localhost/', { dispatcher: boardDispatcher }),
+    (err) => err.cause?.message === 'A board must have a public address.');
+});
+
+test('Hub failures and non-Space origins never turn into board addresses or leak upstream details', async () => {
+  const resolve = (request) => resolveBoard('org/board', { token: 'test-only', request });
+  for (const host of ['https://a.hf.space.example', 'https://a.hf.space:9443', 'http://a.hf.space',
+    'https://u:p@a.hf.space', 'https://a.hf.space/path', 'https://a.hf.space?foo', 'https://a.b.hf.space',
+    'https://-bad.hf.space', 'https://a.hf.space/../', 'https://127.0.0.1']) {
+    await assert.rejects(resolve(async () => Response.json({ host, subdomain: 'fallback' })), { code: 'invalid-space-host' });
+  }
+  for (const status of [401, 403, 404, 500]) {
+    await assert.rejects(resolve(async () => new Response('test-only', { status })), (e) =>
+      e.code === (status === 500 ? 'hub-unavailable' : 'space-not-found') && !e.message.includes('test-only'));
+  }
+  await assert.rejects(resolve(async () => { throw new Error('test-only'); }),
+    (e) => e.code === 'hub-unavailable' && !e.message.includes('test-only'));
 });
 
 test('personal board: device sign-in, proxy checks, relay delivery', { skip: !installed && 'msgboard not installed' }, async (t) => {

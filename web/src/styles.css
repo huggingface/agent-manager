@@ -2641,9 +2641,20 @@ a.btn-ghost { text-decoration: none; }
 .board-settings-card { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .board-settings-card h3 { margin: 0; font-size: 14px; }
 .board-settings-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.board-add-inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.board-add-inline input { padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; }
-.board-add-inline input[type='url'] { flex: 1 1 260px; }
+.board-add-form { display: flex; flex-direction: column; gap: 16px; }
+.board-add-form .s-help { margin: 0; }
+.board-add-form code { font: 12px var(--font-mono); }
+.board-add-fields { display: flex; flex-wrap: wrap; gap: 14px; }
+.board-add-fields label { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 550; }
+.board-add-fields label:first-child { flex: 2 1 310px; }
+.board-add-optional { color: var(--muted); font-size: 12px; font-weight: 400; }
+.board-add-fields input { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); font: 400 13px/1.4 var(--font-sans); }
+.board-add-fields input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.am-add-board-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.am-add-board-foot .am-drawer-link-btn { margin-right: auto; align-self: center; }
+@media (max-width: 720px) {
+  .board-add-fields input { font-size: 16px; }
+}
 .board-err { color: var(--danger); font-size: 12px; margin: 4px 0; }
 .board-links-list { display: flex; flex-direction: column; gap: 8px; }
 .board-link-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2); font-size: 12.5px; flex-wrap: wrap; }
@@ -2661,12 +2672,10 @@ a.btn-ghost { text-decoration: none; }
 .board-reusable-form { display: flex; flex-direction: column; gap: 8px; }
 
 /* Inline "+ Add board" popover from the board tab bar (M1). */
-.am-popover-backdrop { position: absolute; inset: 0; z-index: 44; background: transparent; }
-.am-add-board-popover { position: absolute; top: 8px; left: 12px; width: 340px; max-width: calc(100% - 24px); padding: 13px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-lg); background: var(--panel); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28); display: flex; flex-direction: column; gap: 9px; animation: am-fade-in 0.12s ease-out; }
-.am-add-board-head { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; }
-.am-add-board-popover input { width: 100%; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px; }
-.am-add-board-popover input:focus { outline: none; border-color: var(--accent); }
-.am-add-board-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
+.am-popover-backdrop { position: absolute; inset: 0; z-index: 44; background: color-mix(in srgb, var(--bg) 35%, transparent); backdrop-filter: blur(2px); }
+.am-add-board-popover { position: absolute; top: 8px; left: 12px; width: 382px; max-width: calc(100% - 24px); max-height: calc(100% - 16px); overflow: auto; padding: 18px; border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--panel); box-shadow: 0 12px 36px #0002, 0 2px 6px #0001; animation: am-fade-in 0.12s ease-out; }
+.am-add-board-head { display: flex; align-items: center; justify-content: space-between; font-size: 16px; letter-spacing: -.015em; margin-bottom: 6px; }
+.am-add-board-head strong { font-weight: 620; }
 
 /* Centered BoardAgentModal + shared modal helpers (M2 / M4). */
 .am-board-agent-modal { max-width: 520px; }

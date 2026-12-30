@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import * as api from '../api';
+import AddBoardForm from './AddBoardForm';
 import {
-  boardInputKeyStatus,
   extractBoardInviteToken,
   normalizedBoardUrl,
   parseBoardInput,
@@ -37,10 +37,7 @@ export default function BoardsSettings({
   const [signInLinkInput, setSignInLinkInput] = useState('');
   const [signInErr, setSignInErr] = useState<string | null>(null);
 
-  const [addName, setAddName] = useState('');
-  const [addUrl, setAddUrl] = useState('');
-  const [addBusy, setAddBusy] = useState(false);
-  const [addErr, setAddErr] = useState<string | null>(null);
+
 
   const handleToggleAutoLink = async (next: boolean) => {
     setErr(null);
@@ -122,33 +119,6 @@ export default function BoardsSettings({
       setErr((e as Error).message || 'Could not remove board');
     } finally {
       setBusyKey(null);
-    }
-  };
-
-  const submitAddBoard = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddErr(null);
-    if (/[?&]invite=/i.test(addName)) {
-      setAddErr('Paste the sign-in link in the address field, not the label.');
-      return;
-    }
-    const parsed = parseBoardInput(addUrl);
-    if ('error' in parsed) { setAddErr(parsed.error); return; }
-    setAddBusy(true);
-    try {
-      // Strictly strip `?invite=` in the browser: AM's server only ever receives the clean board URL.
-      const label = addName.trim() || new URL(parsed.cleanUrl).hostname;
-      const added = await api.addBoard(label, parsed.cleanUrl);
-      setAddName('');
-      setAddUrl('');
-      onChanged();
-      if (parsed.inviteCode) {
-        onSignInBoard({ boardId: added.id, cleanUrl: parsed.cleanUrl, code: parsed.inviteCode });
-      }
-    } catch (e2) {
-      setAddErr((e2 as Error).message || 'Could not add board');
-    } finally {
-      setAddBusy(false);
     }
   };
 
@@ -317,35 +287,8 @@ export default function BoardsSettings({
       })}
 
       <section className="board-settings-card">
-        <h3>Add external board</h3>
-        <p className="s-help">
-          Paste a board URL — or paste a <em>Sign in on another device</em> link (with <code>?invite=…</code>) to add the board and sign in here in one step. On that board, find it in <strong>Settings → Personal</strong> (or click your name in the bottom left). The sign-in code stays in this browser only and is never sent to AM&apos;s server.
-        </p>
-        <form className="board-add-inline" onSubmit={submitAddBoard}>
-          <input
-            type="text"
-            placeholder="Label (e.g. Team)"
-            value={addName}
-            onChange={(e) => setAddName(e.target.value)}
-            maxLength={40}
-          />
-          <input
-            type="url"
-            placeholder="https://… or https://…/?invite=…"
-            value={addUrl}
-            onChange={(e) => setAddUrl(e.target.value)}
-            required
-          />
-          <button type="submit" className="btn-primary" disabled={addBusy}>
-            {addBusy ? 'Adding…' : 'Add board'}
-          </button>
-        </form>
-        {boardInputKeyStatus(addUrl) === 'no-key' && (
-          <div className="board-key-warn" role="status">
-            No <code>?invite=</code> sign-in key in this link — the board will be added, and you&apos;ll sign in on its tab (or paste a <em>Sign in on another device</em> link to sign in in one step).
-          </div>
-        )}
-        {addErr && <div className="board-err" role="alert">{addErr}</div>}
+        <h3>Add a board</h3>
+        <AddBoardForm onAdded={(req) => { onChanged(); onSignInBoard(req); }} />
       </section>
     </div>
   );

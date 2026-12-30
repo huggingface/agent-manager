@@ -22,6 +22,28 @@ try {
   });
   const { parseBoardInput, boardInputKeyStatus, extractBoardInviteToken } = await import(pathToFileURL(out).href);
 
+  // Space ids stay intact until the server looks up the canonical host.
+  for (const input of ['HuggingFaceSwarms/msgboard', 'https://huggingface.co/spaces/HuggingFaceSwarms/msgboard/']) {
+    const space = parseBoardInput(input);
+    assert.equal(space.ok, true);
+    assert.equal(space.cleanUrl, 'HuggingFaceSwarms/msgboard');
+    assert.equal(space.suggestedName, 'msgboard');
+    assert.equal(space.origin, null);
+    assert.equal(space.inviteCode, null);
+  }
+  const hubInvite = parseBoardInput('https://huggingface.co/spaces/org/team-board?invite=abc123#fragment');
+  assert.equal(hubInvite.cleanUrl, 'org/team-board');
+  assert.equal(hubInvite.inviteCode, 'abc123');
+  const direct = parseBoardInput('https://boards.example.org/team/embed/?invite=abc123');
+  assert.equal(direct.cleanUrl, 'https://boards.example.org/team');
+  assert.equal(direct.suggestedName, 'boards.example.org');
+  assert.equal(direct.inviteCode, 'abc123');
+  for (const invalid of ['owner', 'org/x/y', 'a/..', 'a/%2Fb', 'org/team?invite=x',
+    'javascript:alert(1)', 'http://huggingface.co/spaces/a/b', 'https://user@huggingface.co/spaces/a/b',
+    'https://huggingface.co/spaces/org/board/files', 'https://huggingface.co/models/org/board']) {
+    assert.equal(parseBoardInput(invalid).ok, false, invalid);
+  }
+
   // 1. URL with ?invite= key attached
   const withKey = parseBoardInput('https://team-board.hf.space/?invite=abc_123-XY');
   assert.equal(withKey.ok, true);

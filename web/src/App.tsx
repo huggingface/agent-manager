@@ -606,7 +606,7 @@ export default function App() {
     setViewMode('board');
   }, [boardLinkBySession]);
   const startBoardSignIn = useCallback((req: Omit<PendingBoardSignIn, 'seq'>) => {
-    setPendingBoardSignIn({ ...req, seq: ++signInSeqRef.current });
+    setPendingBoardSignIn(req.code ? { ...req, seq: ++signInSeqRef.current } : null);
     setActiveBoardId(req.boardId);
     setSettingsOpen(false);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();

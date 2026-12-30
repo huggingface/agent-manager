@@ -25,8 +25,10 @@
     "@coder/libghostty-vt-node": "0.1.0-beta.0",
     "cron-parser": "^5.10.0",
     "express": "^4.22.3",
+    "ipaddr.js": "^2.5.0",
     "node-pty": "^1.0.0",
     "smol-toml": "^1.9.0",
+    "undici": "^7.30.5",
     "web-push": "^3.6.7",
     "ws": "^8.18.0"
   },

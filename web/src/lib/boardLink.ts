@@ -3,7 +3,7 @@ import type { BoardInfo } from '../types';
 export interface PendingBoardSignIn {
   boardId: string;
   cleanUrl: string;
-  code: string;
+  code: string | null;
   seq: number;
 }
 
@@ -15,7 +15,8 @@ export interface PendingBoardAuthorize {
 export interface ParsedBoardInput {
   ok: true;
   cleanUrl: string;
-  origin: string;
+  origin: string | null;
+  suggestedName: string;
   inviteCode: string | null;
   hasKey: boolean;
 }
@@ -27,19 +28,30 @@ export interface ParsedBoardInputError {
 
 const isLoopbackHost = (host: string) => host === '127.0.0.1' || host === 'localhost';
 
-/**
- * Parse a board URL or a Msgboard "Sign in on another device" link strictly in
- * the browser. Strips any `?invite=` code so it never touches AM's server,
- * saved board list, or operations log.
- */
+const invalidAddress = 'Enter a Space (owner/name) or an HTTPS board URL.';
+
+function parseSpace(id: string, inviteCode: string | null): ParsedBoardInput | ParsedBoardInputError {
+  const parts = id.split('/');
+  if (parts.length !== 2 || parts.some((part) =>
+    !/^[\w.-]{1,96}$/.test(part) || /^[.-]|[.-]$|\.\.|--|\.git$/i.test(part))) {
+    return { ok: false, error: invalidAddress };
+  }
+  return { ok: true, cleanUrl: id, origin: null, suggestedName: parts[1], inviteCode, hasKey: inviteCode !== null };
+}
+
+/** Keep invites in the browser. Only send an id or a clean URL for resolution. */
 export function parseBoardInput(raw: string): ParsedBoardInput | ParsedBoardInputError {
   const trimmed = String(raw || '').trim();
-  if (!trimmed) return { ok: false, error: 'Paste a board address or sign-in link.' };
+  if (!trimmed || /[\s\\]/.test(trimmed)) return { ok: false, error: invalidAddress };
+  if (!/^https?:\/\//i.test(trimmed)) return parseSpace(trimmed, null);
+  if (/^https?:\/\/\//i.test(trimmed) || /^https?:\/\/[^/?#]*@/i.test(trimmed)) {
+    return { ok: false, error: invalidAddress };
+  }
   let u: URL;
   try {
     u = new URL(trimmed);
   } catch {
-    return { ok: false, error: 'Enter a valid https:// address.' };
+    return { ok: false, error: invalidAddress };
   }
   const allowLocalHttp =
     typeof window !== 'undefined' &&
@@ -60,11 +72,16 @@ export function parseBoardInput(raw: string): ParsedBoardInput | ParsedBoardInpu
     }
     inviteCode = cleaned;
   }
+  if (['huggingface.co', 'www.huggingface.co', 'hf.co'].includes(u.hostname)) {
+    const match = /^https:\/\/(?:www\.)?(?:huggingface\.co|hf\.co)\/spaces\/([^/]+\/[^/]+)\/?$/i.exec(trimmed.split(/[?#]/)[0]);
+    if (!match) return { ok: false, error: 'Use a Space URL like https://huggingface.co/spaces/owner/name.' };
+    return parseSpace(match[1], inviteCode);
+  }
   // Strip trailing /embed and trailing slashes; drop query and hash completely.
   let cleanPath = u.pathname.replace(/\/+$/, '');
   if (cleanPath.endsWith('/embed')) cleanPath = cleanPath.slice(0, -'/embed'.length);
   const cleanUrl = `${u.origin}${cleanPath}`;
-  return { ok: true, cleanUrl, origin: u.origin, inviteCode, hasKey: inviteCode !== null };
+  return { ok: true, cleanUrl, origin: u.origin, suggestedName: u.hostname, inviteCode, hasKey: inviteCode !== null };
 }
 
 export type BoardInputKeyStatus = 'empty' | 'invalid' | 'with-key' | 'no-key';
