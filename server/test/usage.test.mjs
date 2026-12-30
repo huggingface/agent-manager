@@ -63,17 +63,19 @@ fs.writeFileSync(
   `#!/bin/sh\nprintf '%s\\t' "$HOME" >> ${JSON.stringify(CALLS)}\nprintf '%s\\t' "$@" >> ${JSON.stringify(CALLS)}\nprintf '\\n' >> ${JSON.stringify(CALLS)}\nif [ "$1" = "antigravity" ]; then\n  printf '%s' '${agyPayload}'\nelif [ "$1" = "codex" ]; then\n  printf '%s' '${codexPayload}'\nelif [ "$AM_USAGE_TEST_TOTALS_ONLY" = "1" ]; then\n  printf '%s' '${payload}'\nelse\n  printf '%s' '${pricedPayload}'\nfi\n`,
 );
 fs.chmodSync(BIN, 0o755);
-const reset = '2026-12-03T00:00:00Z';
+const weeklyReset = '2026-12-03T00:00:00Z';
+const shortReset = '2026-11-27T20:00:00Z';
 const quotaPayload = JSON.stringify({
   status: 'SUCCESS',
   command: {
     name: 'usage',
     data: {
       groups: [{
-        name: 'Model quota',
+        name: 'Gemini Models',
         description: 'description from agy',
         buckets: [
-          { id: 'gemini', name: 'Gemini', remaining_fraction: 0.75, reset_time: reset, ignored: 'unused' },
+          { id: 'gemini-weekly', name: 'Weekly Limit Remaining', remaining_fraction: 0.9975, reset_time: weeklyReset, ignored: 'unused' },
+          { id: 'gemini-5h', name: 'Five Hour Limit Remaining', remaining_fraction: 0.625, reset_time: shortReset },
           { id: 'claude', name: 'Claude', remaining_fraction: 0, reset_time: 'unavailable' },
           { id: 'invalid', name: 'Invalid', remaining_fraction: 1.5 },
         ],
@@ -83,9 +85,10 @@ const quotaPayload = JSON.stringify({
 });
 fs.writeFileSync(
   AGY,
-  `#!/bin/sh\nprintf '%s\n' "$*" >> ${JSON.stringify(AGY_CALLS)}\n[ "$AM_USAGE_TEST_AGY_FAIL" = 1 ] && exit 1\nprintf '%s' '${quotaPayload}'\n`,
+  `#!/bin/sh\nprintf '%s\n' "$*" >> ${JSON.stringify(AGY_CALLS)}\nprintf '%s' "$AM_USAGE_TEST_AGY_REPORT"\n`,
   { mode: 0o755 },
 );
+process.env.AM_USAGE_TEST_AGY_REPORT = quotaPayload;
 delete process.env.GEMINI_API_KEY;
 process.env.PATH = TMP;
 process.env.AM_LOCAL = LOCAL;
@@ -152,23 +155,38 @@ try {
     fs.readFileSync(AGY_CALLS, 'utf8').trim() === 'usage --json');
   check('Antigravity exposes safe quota fields, reset time, and exhausted buckets',
     JSON.stringify(antigravity.quota.groups) === JSON.stringify([{
-      name: 'Model quota',
+      name: 'Gemini Models',
       buckets: [
-        { id: 'gemini', name: 'Gemini', remainingFraction: 0.75, resetsAt: Date.parse(reset) / 1000 },
+        { id: 'gemini-weekly', name: 'Weekly Limit Remaining', remainingFraction: 0.9975, resetsAt: Date.parse(weeklyReset) / 1000 },
+        { id: 'gemini-5h', name: 'Five Hour Limit Remaining', remainingFraction: 0.625, resetsAt: Date.parse(shortReset) / 1000 },
         { id: 'claude', name: 'Claude', remainingFraction: 0 },
       ],
     }]));
+  // A fresh cache ensures the keyed server actually queries the CLI.
   process.env.GEMINI_API_KEY = 'test-key';
-  const keyed = (await buildUsage(false, 'antigravity')).providers.antigravity;
+  const { buildUsage: buildKeyed } = await import('../src/usage.js?agy-key');
+  const keyed = (await buildKeyed(false, 'antigravity')).providers.antigravity;
+  check('A server API key does not hide signed-in account quota or change local estimates',
+    fs.readFileSync(AGY_CALLS, 'utf8').trim() === 'usage --json\nusage --json' &&
+    JSON.stringify(keyed.quota?.groups) === JSON.stringify(antigravity.quota.groups) &&
+    keyed.tokensWeek === antigravity.tokensWeek && keyed.costWeek === antigravity.costWeek);
+
+  for (const [scenario, report] of [
+    ['malformed', '{'],
+    ['unsuccessful', quotaPayload.replace('SUCCESS', 'ERROR')],
+    ['wrong command', quotaPayload.replace('usage', 'other')],
+    ['empty', JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [] } } })],
+    ['unsupported', null],
+  ]) {
+    if (report === null) fs.writeFileSync(AGY, '#!/bin/sh\nexit 1\n');
+    else process.env.AM_USAGE_TEST_AGY_REPORT = report;
+    const { buildUsage: buildFresh } = await import(`../src/usage.js?agy=${scenario}`);
+    const unavailable = (await buildFresh(false, 'antigravity')).providers.antigravity;
+    check(`Antigravity ${scenario} report preserves log-based usage and cost`,
+      unavailable.quota === null && unavailable.tokensWeek === 12345 && unavailable.costWeek === 0.4567);
+  }
   delete process.env.GEMINI_API_KEY;
-  check('Antigravity API-key mode omits subscription quota without querying agy',
-    keyed.quota === null && fs.readFileSync(AGY_CALLS, 'utf8').trim() === 'usage --json');
-  process.env.AM_USAGE_TEST_AGY_FAIL = '1';
-  const { buildUsage: buildWithFailingQuota } = await import('../src/usage.js?agy-fail');
-  const unavailable = (await buildWithFailingQuota(false, 'antigravity')).providers.antigravity;
-  delete process.env.AM_USAGE_TEST_AGY_FAIL;
-  check('Antigravity quota failures preserve log-based usage and cost',
-    unavailable.quota === null && unavailable.costWeek === 0.4567);
+  delete process.env.AM_USAGE_TEST_AGY_REPORT;
 
   for (const [name, got] of [
     ['Claude Code', allRes.providers.claude], ['OpenCode', opencode],

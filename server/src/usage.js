@@ -312,9 +312,8 @@ async function claudeQuota() {
 }
 
 function antigravityQuota() {
-  // Managed sessions with an API key use Gemini API billing. Any saved OAuth
-  // account quota would describe a different backend in that configuration.
-  if (process.env.GEMINI_API_KEY) return null;
+  // A server API key can coexist with a signed-in account. Only the CLI
+  // knows which account quota is available, independent of local token costs.
   return cached('agyq', async () => {
     // Antigravity CLI 1.5.22+ reports quota without opening a model turn.
     const { stdout } = await execFile('agy', ['usage', '--json'], {

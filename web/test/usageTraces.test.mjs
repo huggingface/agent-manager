@@ -153,11 +153,11 @@ export const getUsage = (provider, days = 7) => {
         quota: provider === 'antigravity' && window.__traceMode === 'quota' ? {
           updatedAt: Date.now(),
           groups: [{
-            name: 'Model quota',
-            buckets: [{
-              id: 'flash', name: 'Gemini 3.8 Flash', remainingFraction: 0.75,
-              resetsAt: Math.floor(Date.now() / 1000) + 7_200,
-            }],
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', name: 'Weekly Limit Remaining', remainingFraction: 0.9975, resetsAt: Math.floor(now / 1000) + 518_400 },
+              { id: 'gemini-5h', name: 'Five Hour Limit Remaining', remainingFraction: 0.625, resetsAt: Math.floor(now / 1000) + 7_200 },
+            ],
           }],
         } : null,
       },
@@ -355,9 +355,9 @@ try {
 
   const quota = await openPanel('quota', 390);
   await quota.getByText('Subscription quota', { exact: true }).click();
-  const quotaTable = quota.getByRole('table', { name: 'Model quota' });
-  await quotaTable.getByRole('cell', { name: '75%', exact: true }).waitFor();
-  assert.match(await quotaTable.getByRole('row', { name: /Gemini 3\.8 Flash/ }).textContent(), /75%.*resets in/);
+  const quotaTable = quota.getByRole('table', { name: 'Gemini Models' });
+  assert.match(await quotaTable.getByRole('row', { name: /Weekly/ }).textContent(), /99\.75%.*resets in 6d/);
+  assert.match(await quotaTable.getByRole('row', { name: /5-hour/ }).textContent(), /62\.5%.*resets in 2h/);
   await quota.close();
 
   const failed = await openPanel('failed');

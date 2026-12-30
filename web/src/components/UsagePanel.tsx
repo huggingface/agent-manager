@@ -9,6 +9,7 @@ import {
   type TraceSortKey,
 } from '../lib/usageTraces';
 import { beginUsageRequest, mergeProviderUsage } from '../lib/usageStore';
+import { fmtRemaining, quotaBucketLabel, quotaResetLabel } from '../lib/topbarUsage';
 import Logo from './Logo';
 import UsageOverview, { fmtCost, fmtTok } from './UsageOverview';
 
@@ -128,9 +129,9 @@ function SubscriptionQuota({ groups, updatedAt }: { groups: AntigravityQuotaGrou
             <tbody>
               {group.buckets.map((bucket) => (
                 <tr key={bucket.id}>
-                  <th scope="row">{bucket.name}</th>
-                  <td>{Math.round(bucket.remainingFraction * 100)}%</td>
-                  <td>{resetStr(bucket.resetsAt) || '—'}</td>
+                  <th scope="row">{quotaBucketLabel(bucket)}</th>
+                  <td>{fmtRemaining(bucket.remainingFraction)}</td>
+                  <td>{quotaResetLabel(bucket.resetsAt) || '—'}</td>
                 </tr>
               ))}
             </tbody>
