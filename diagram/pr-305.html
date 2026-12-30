@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent Manager - PR #305 - HOME CHECKPOINT: SKIP TOOLCHAINS AND CACHES, STOP THE FULL PASS AT EVERY BOOT</title>
+<style>
+  /* ---------- fonts (files in ./fonts, copied from the skill's assets/fonts) ---------- */
+  /* Leroy-template lettering for every drawing label. */
+  @font-face { font-family: "Routed Gothic"; src: url("fonts/routed-gothic.ttf"); unicode-range: U+0000-0030, U+0032-FFFF; }
+  @font-face { font-family: "Routed Gothic Narrow"; src: url("fonts/routed-gothic-narrow.ttf"); unicode-range: U+0000-0030, U+0032-FFFF; }
+  /* Leroy's plain "1" reads as "I" (API V1, T1). Borrow a flagged one. Delete these two
+     rules for a strictly period look on pages without versions or subscripts. */
+  @font-face { font-family: "Routed Gothic"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); unicode-range: U+0031; }
+  @font-face { font-family: "Routed Gothic Narrow"; src: local("Helvetica Neue"), local("HelveticaNeue"), local("Arial"); unicode-range: U+0031; }
+  /* IBM Selectric Letter Gothic: crew checklists only. */
+  @font-face { font-family: "Letter Gothic"; src: url("fonts/LetterGothicCode-R.ttf"); font-weight: 400; }
+  @font-face { font-family: "Letter Gothic"; src: url("fonts/LetterGothicCode-B.ttf"); font-weight: 700; }
+
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @media print { html, body { background: none; } }
+
+  :root {
+    --ink: #000000;
+    --paper: #fff;   /* screen only; print is pure white (below) */
+    --type: "Iowan Old Style", "Iowan", Georgia, serif;
+    --leroy: "Routed Gothic Narrow", "Routed Gothic", sans-serif;
+    --selectric: "Letter Gothic", "Courier", monospace;
+  }
+  /* Must come after :root. A printed off-white tint is halftoned into dots. */
+  @media print { :root { --paper: #ffffff; } }
+
+  .page {
+    position: relative;
+    width: 210mm;
+    height: 297mm;
+    margin: 0 auto;
+    padding: 9mm 15mm 0 16mm;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--type);
+    font-size: 8pt;
+    line-height: 1.33;
+    letter-spacing: 0.055em;   /* the Selectric typewriter spacing */
+    overflow: hidden;
+  }
+
+  /* ---------- running head / foot ---------- */
+  .head { text-align: center; line-height: 1.25; }
+  .head .doc { font-weight: 700; font-size: 8.6pt; letter-spacing: 0.06em; }
+  .head .title { font-weight: 700; font-size: 8.6pt; letter-spacing: 0.08em; }
+  .head .part { margin-top: 2.2mm; font-size: 8.2pt; letter-spacing: 0.1em; }
+  .rule { height: 0; border-top: 1.5pt solid var(--ink); margin: 1.4mm -2mm 0; }
+
+  .foot { position: absolute; left: 16mm; right: 15mm; bottom: 8mm; }
+  .foot .rule { margin: 0 -2mm 1.6mm; }
+  .foot .sub { text-align: center; letter-spacing: 0.1em; font-size: 8.2pt; }
+  .foot .line { display: flex; align-items: baseline; justify-content: space-between; margin-top: 2.2mm; font-size: 8.2pt; }
+  .foot .fill { display: inline-block; border-bottom: 0.6pt solid var(--ink); text-align: center; padding: 0 1mm; font-size: 8.8pt; letter-spacing: 0.03em; }
+
+  /* ---------- section opener ---------- */
+  .opener { text-align: center; letter-spacing: 0.12em; margin: 3.4mm 0 2mm; line-height: 1.6; }
+
+  /* ---------- numbered paragraphs ---------- */
+  .para { display: grid; grid-template-columns: 19mm 1fr; position: relative; }
+  .para .num { letter-spacing: 0.08em; }
+  .para h2, .para h3 { margin: 0 0 0.8mm; font: inherit; font-weight: 400; letter-spacing: 0.08em; }
+  .para h3 { text-decoration: underline; text-underline-offset: 1.6pt; text-decoration-thickness: 0.5pt; letter-spacing: 0.06em; }
+  .para p { margin: 0 0 1mm; text-indent: 9mm; text-align: left; }
+  .para p.flush { text-indent: 0; }
+  .changebar { position: absolute; left: -9mm; width: 1.3mm; background: var(--ink); }
+  .nowrap { white-space: nowrap; }
+
+  /* ---------- figures ---------- */
+  figure { margin: 1.6mm 0 0; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { text-align: center; margin-top: 0.6mm; letter-spacing: 0.07em; }
+  figcaption .n { margin-right: 3mm; }
+
+  /* SVG units are millimetres on paper: a figure 180 units wide fills the 179 mm column. */
+  svg text { font-family: var(--leroy); fill: var(--ink); letter-spacing: 0.04px; }
+  svg .o    { fill: none; stroke: var(--ink); stroke-width: 0.42; stroke-linejoin: round; stroke-linecap: round; } /* object line */
+  svg .of   { fill: var(--paper); stroke: var(--ink); stroke-width: 0.42; stroke-linejoin: round; }               /* object, opaque */
+  svg .t    { fill: none; stroke: var(--ink); stroke-width: 0.17; stroke-linecap: round; }                        /* thin detail */
+  svg .hid  { fill: none; stroke: var(--ink); stroke-width: 0.22; stroke-dasharray: 1.3 0.7; }                     /* hidden */
+  svg .cl   { fill: none; stroke: var(--ink); stroke-width: 0.16; stroke-dasharray: 5 0.8 0.9 0.8; }               /* centerline */
+  svg .cut  { fill: none; stroke: var(--ink); stroke-width: 0.5; stroke-dasharray: 5 1 1 1; }                      /* section cut */
+  svg .ld   { fill: none; stroke: var(--ink); stroke-width: 0.16; marker-end: url(#nh-leader); }                   /* leader */
+  svg .dim  { fill: none; stroke: var(--ink); stroke-width: 0.16; marker-start: url(#nh-dim); }                    /* dimension half */
+  svg .w    { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-linejoin: round; }                         /* wire */
+  svg .wa   { fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-linejoin: round; marker-end: url(#nh-arrow); } /* wire with arrow */
+  svg .box  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.45; }
+  svg .panel{ fill: none; stroke: var(--ink); stroke-width: 0.3; stroke-dasharray: 2 1; }
+  svg .ev   { fill: none; stroke: var(--ink); stroke-width: 0.18; stroke-dasharray: 1 0.7; }                       /* timeline event */
+  svg .vid  { fill: url(#nh-hatch); stroke: var(--ink); stroke-width: 0.35; }                                      /* hatched bar */
+  svg .aud  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.35; }                                        /* plain bar */
+  svg .gap  { fill: var(--paper); stroke: var(--ink); stroke-width: 0.35; stroke-dasharray: 0.6 0.5; }             /* dotted bar */
+  svg .grain{ fill: url(#nh-dots); stroke: var(--ink); stroke-width: 0.35; }                                       /* granular, powder, fill */
+  svg .dot  { fill: var(--ink); }
+  svg .lbl   { font-size: 2.35px; }                                         /* callouts, box titles */
+  svg .lbl-s { font-size: 2.05px; }                                         /* secondary lines, wire names */
+  svg .lbl-b { font-size: 2.5px; font-family: "Routed Gothic", sans-serif; } /* view titles, big letters */
+  svg .code  { font-size: 2.4px; font-family: "Routed Gothic", sans-serif; } /* figure code, bottom right */
+
+  /* ---------- lower band: data table + notice + checklist ---------- */
+  .lower { display: grid; grid-template-columns: 1fr 64mm; column-gap: 6mm; margin-top: 2.8mm; }
+  .tcap { text-align: center; letter-spacing: 0.07em; margin: 0 0 0.8mm; }
+  table { width: 100%; border-collapse: collapse; font-size: 7.3pt; line-height: 1.2; }
+  th, td { border: 0.6pt solid var(--ink); padding: 0.35mm 1.6mm; text-align: left; vertical-align: top; font-weight: 400; }
+  thead th { text-align: center; letter-spacing: 0.1em; padding: 0.5mm 1.6mm; }
+  td.v { white-space: nowrap; }
+
+  .notice { text-align: left; margin-bottom: 1.8mm; }
+  .notice .tag { display: block; text-align: center; letter-spacing: 0.18em; font-weight: 700; text-decoration: underline; text-underline-offset: 1.6pt; text-decoration-thickness: 0.6pt; margin-bottom: 0.8mm; }
+  .notice p { margin: 0; font-size: 7.4pt; line-height: 1.28; }
+
+  .card { border: 0.8pt solid var(--ink); font-family: var(--selectric); font-size: 7.1pt; line-height: 1.3; letter-spacing: 0; }
+  .card .bar { background: var(--ink); color: var(--paper); font-weight: 700; padding: 0.5mm 1.8mm; display: flex; justify-content: space-between; }
+  .card ol { list-style: none; margin: 0; padding: 0.8mm 1.8mm 1mm; }
+  .card li { display: grid; grid-template-columns: 3.2mm 1fr; white-space: pre; }
+
+  /* black thumb tab, bleeds off the trim edge */
+  .tab { position: absolute; right: 0; top: 112mm; width: 8.5mm; height: 17mm; background: var(--ink); color: var(--paper);
+    font-family: "Routed Gothic", sans-serif; font-size: 8pt; letter-spacing: 0.08em; display: flex; align-items: center; justify-content: center; }
+
+  .head {margin-bottom:3.2mm}
+  .head .title {margin-top:1.6mm}
+  .head span {background:black;color:white;padding:.55mm 1.5mm}
+  .foot {text-align:center}
+  figure {margin:2.6mm 0 3mm}
+  svg .old {fill:white;stroke:black;stroke-width:.25}
+  svg .new {fill:white;stroke:black;stroke-width:.5}
+  svg .dep {fill:white;stroke:black;stroke-width:.3;stroke-dasharray:.5 .6}
+  svg .arrow,svg .heavy {fill:none;stroke:black;stroke-width:.25;marker-end:url(#nh-arrow)}
+  svg .heavy {stroke-width:.5}
+  svg .hline {fill:none;stroke:black;stroke-width:.5}
+  svg .sig {fill:none;stroke:black;stroke-width:.25;stroke-dasharray:1.2 .8;marker-end:url(#nh-arrow)}
+  svg .tag {fill:white;font-size:2.05px}
+  .notice p {margin-bottom:1mm}
+</style>
+</head>
+<body>
+
+<!-- Shared drawing defs: every figure on the page uses these ids. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="nh-leader" viewBox="0 0 6 4" refX="5.6" refY="2" markerWidth="2.1" markerHeight="1.05" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M0,0 L6,2 L0,4 Z" fill="#000"/></marker>
+    <marker id="nh-arrow" viewBox="0 0 6 4" refX="5.6" refY="2" markerWidth="2.4" markerHeight="1.3" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M0,0 L6,2 L0,4 Z" fill="#000"/></marker>
+    <marker id="nh-dim" viewBox="0 0 6 4" refX="0" refY="2" markerWidth="2.2" markerHeight="0.95" markerUnits="userSpaceOnUse" orient="auto" preserveAspectRatio="none"><path d="M6,0 L0,2 L6,4 Z" fill="#000"/></marker>
+    <pattern id="nh-hatch" width="1.1" height="1.1" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="1.1" stroke="#000" stroke-width="0.2"/></pattern>
+    <pattern id="nh-bp" width="1.4" height="1.4" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><rect width="0.7" height="1.4" fill="#000"/></pattern>
+    <pattern id="nh-dots" width="1.3" height="1.3" patternUnits="userSpaceOnUse"><circle cx="0.32" cy="0.32" r="0.15" fill="#000"/><circle cx="0.97" cy="0.97" r="0.15" fill="#000"/></pattern>
+  </defs>
+</svg>
+
+<div class="page">
+
+  <header class="head">
+    <div class="doc">AGENT MANAGER - PR #305 - <span>BUG FIX</span></div>
+    <div class="title">HOME CHECKPOINT: SKIP TOOLCHAINS AND CACHES, STOP THE FULL PASS AT EVERY BOOT</div>
+    <div class="rule"></div>
+  </header>
+
+  <div class="tab">CKP</div>
+
+  <section class="para">
+    <div class="num">1</div>
+    <div>
+      <h2>INTRODUCTION.</h2>
+      <p>After a restart on 30 Dec 2026 the app warned "Agent sessions are not being saved.": the home adapter held the checkpoint lock for ten minutes over 29,922 files. Most were toolchains and browser profiles that can be downloaded again, and every boot went through all of them. PR #305 leaves those trees alone and ends the full pass at boot (figure 1).</p>
+    </div>
+  </section>
+
+  <figure>
+<svg viewBox="0 0 180 88" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Home adapter layout: one list of trees feeds the copy filters, the listings, the download filters and the prune">
+  <rect class="panel" x="1" y="1" width="39" height="69"/>
+  <text class="lbl-b" x="3.2" y="5.4">LOCAL DISK - $AM_LOCAL</text>
+  <rect class="panel" x="44" y="1" width="92" height="69"/>
+  <text class="lbl-b" x="46.2" y="5.4">SCRIPTS/AGENT-STATE.SH</text>
+  <rect class="panel" x="140" y="1" width="39" height="69"/>
+  <text class="lbl-b" x="142.2" y="5.4">BUCKET - $DATA_DIR</text>
+
+  <!-- storage, left -->
+  <path class="old" d="M5.5,10 L5.5,21 A15,1.8 0 0 0 35.5,21 L35.5,10"/><ellipse class="old" cx="20.5" cy="10" rx="15" ry="1.8"/>
+  <text class="lbl-b" x="20.5" y="16.2" text-anchor="middle">LIVE $HOME</text>
+  <text class="lbl-s" x="20.5" y="19.2" text-anchor="middle">$AM_LOCAL/HOME</text>
+  <path class="old" d="M6.300000000000001,59.6 L6.300000000000001,67.0 A14.2,1.6 0 0 0 34.7,67.0 L34.7,59.6"/><ellipse class="old" cx="20.5" cy="59.6" rx="14.2" ry="1.6"/>
+  <text class="lbl" x="20.5" y="64.2" text-anchor="middle">STAMP</text>
+  <text class="lbl-s" x="20.5" y="67" text-anchor="middle">AGENT-STATE-STAMPS/HOME</text>
+
+  <!-- storage, right -->
+  <path class="old" d="M144.5,10 L144.5,21 A15,1.8 0 0 0 174.5,21 L174.5,10"/><ellipse class="old" cx="159.5" cy="10" rx="15" ry="1.8"/>
+  <text class="lbl-b" x="159.5" y="16.2" text-anchor="middle">/DATA/HOME</text>
+  <text class="lbl-s" x="159.5" y="19.2" text-anchor="middle">AM_DURABLE_HOME</text>
+  <path class="w" d="M159.5 22.8V26.5"/>
+  <rect class="dep" x="143" y="26.5" width="33" height="25.5"/>
+  <rect x="143" y="26.5" width="8" height="3.6"/><text class="tag" text-anchor="middle" x="147" y="29.1">DEP</text>
+  <text class="lbl" x="159.5" y="33.7" text-anchor="middle">REGENERABLE TREES</text><text class="lbl-s" x="159.5" y="36.70" text-anchor="middle">.ELAN/TOOLCHAINS</text><text class="lbl-s" x="159.5" y="39.45" text-anchor="middle">.ELAN/BIN - .ELAN/TMP</text><text class="lbl-s" x="159.5" y="42.20" text-anchor="middle">.BUN/INSTALL</text><text class="lbl-s" x="159.5" y="44.95" text-anchor="middle">CHROME FOR TESTING (2)</text><text class="lbl-s" x="159.5" y="47.70" text-anchor="middle">OPENCODE NODE_MODULES</text><text class="lbl-s" x="159.5" y="50.45" text-anchor="middle">DELETED AT BOOT</text>
+  <path class="w" d="M159.5 52V55.5"/>
+  <rect class="old" x="143" y="55.5" width="33" height="12.5"/>
+  <text class="lbl" x="159.5" y="60.3" text-anchor="middle">CACHES SAVED EARLIER</text><text class="lbl-s" x="159.5" y="63.30" text-anchor="middle">.CACHE - .NPM - .LOCAL/SHARE/UV</text><text class="lbl-s" x="159.5" y="66.05" text-anchor="middle">NOT RESTORED, NOT DELETED</text>
+
+  <!-- the copy, both directions -->
+  <rect class="new" x="59" y="8" width="62" height="11"/>
+  <rect x="59" y="8" width="8" height="3.6"/><text class="tag" text-anchor="middle" x="63" y="10.6">MOD</text>
+  <text class="lbl" x="90" y="13.1" text-anchor="middle">RSYNC_ADAPTER HOME</text><text class="lbl-s" x="90" y="16.30" text-anchor="middle">--EXCLUDE /TREE/*** IN BOTH DIRECTIONS, --NO-LINKS</text>
+  <path class="arrow" d="M35.5 11.6H58.6"/>
+  <text class="lbl-s" x="45.8" y="10.7">CHECKPOINT</text>
+  <path class="arrow" d="M59 16.4H35.9"/>
+  <text class="lbl-s" x="45.8" y="15.5">RESTORE</text>
+  <path class="arrow" d="M121 11.6H144.1"/>
+  <text class="lbl-s" x="122.6" y="10.7">CHECKPOINT</text>
+  <path class="arrow" d="M144.5 16.4H121.4"/>
+  <text class="lbl-s" x="122.6" y="15.5">RESTORE</text>
+
+  <!-- the one list -->
+  <rect class="new" x="64" y="23.5" width="52" height="12.5"/>
+  <rect x="64" y="23.5" width="8" height="3.6"/><text class="tag" text-anchor="middle" x="68" y="26.1">NEW</text>
+  <circle class="of" cx="116" cy="23.5" r="2.5"/><text class="lbl" x="116" y="24.35" text-anchor="middle">1</text>
+  <text class="lbl" x="90" y="28.7" text-anchor="middle">HOME_EXCLUDED</text><text class="lbl-s" x="90" y="31.70" text-anchor="middle">HOME_MANAGED - HOME_CACHES</text><text class="lbl-s" x="90" y="34.45" text-anchor="middle">HOME_REGENERABLE (7 TREES ADDED)</text>
+  <path class="heavy" d="M90 23.5V19.4"/>
+  <path class="hline" d="M90 36V37.4M62 37.4H118"/>
+  <path class="heavy" d="M62 37.4V40.6"/>
+  <path class="heavy" d="M90 37.4V40.6"/>
+  <path class="heavy" d="M118 37.4V40.6"/>
+
+  <!-- built from the list -->
+  <rect class="new" x="48" y="41" width="28" height="13.5"/>
+  <rect x="48" y="41" width="8" height="3.6"/><text class="tag" text-anchor="middle" x="52" y="43.6">NEW</text>
+  <circle class="of" cx="76" cy="41" r="2.5"/><text class="lbl" x="76" y="41.85" text-anchor="middle">2</text>
+  <text class="lbl" x="62" y="47.6" text-anchor="middle">FIND_TREE()</text><text class="lbl-s" x="62" y="50.60" text-anchor="middle">FIND_LIVE_FILES()</text><text class="lbl-s" x="62" y="53.35" text-anchor="middle">FIND_CHANGED_FILES()</text>
+  <rect class="new" x="79" y="41" width="22" height="13.5"/>
+  <rect x="79" y="41" width="8" height="3.6"/><text class="tag" text-anchor="middle" x="83" y="43.6">MOD</text>
+  <text class="lbl" x="90" y="47.6" text-anchor="middle">MIRROR_FILTERS</text><text class="lbl-s" x="90" y="50.60" text-anchor="middle">HF BUCKETS SYNC</text><text class="lbl-s" x="90" y="53.35" text-anchor="middle">DOWNLOAD FILTERS</text>
+  <rect class="new" x="104" y="41" width="28" height="13.5"/>
+  <rect x="104" y="41" width="8" height="3.6"/><text class="tag" text-anchor="middle" x="108" y="43.6">MOD</text>
+  <circle class="of" cx="132" cy="41" r="2.5"/><text class="lbl" x="132" y="41.85" text-anchor="middle">3</text>
+  <text class="lbl" x="118" y="47.6" text-anchor="middle">PRUNE</text><text class="lbl-s" x="118" y="50.60" text-anchor="middle">RM_LOCKED() - BATCHES</text><text class="lbl-s" x="118" y="53.35" text-anchor="middle">.~TMP~ LISTING</text>
+
+  <!-- what the listing is used for -->
+  <path class="arrow" d="M20.5 23.2V47.75H47.6"/>
+  <text class="lbl-s" x="22.6" y="46.8">FILE LISTING</text>
+  <rect class="new" x="48" y="58" width="28" height="10.5"/>
+  <rect x="48" y="58" width="8" height="3.6"/><text class="tag" text-anchor="middle" x="52" y="60.6">MOD</text>
+  <circle class="of" cx="76" cy="58" r="2.5"/><text class="lbl" x="76" y="58.85" text-anchor="middle">4</text>
+  <text class="lbl" x="62" y="64.4" text-anchor="middle">RESTORE_TREE()</text><text class="lbl-s" x="62" y="67.20" text-anchor="middle">SETS THE STAMP</text>
+  <path class="heavy" d="M62 54.5V57.6"/>
+  <text class="lbl-s" x="60.4" y="57.1" text-anchor="end">HAD_LOCAL</text>
+  <path class="heavy" d="M48 63.3H35.1"/>
+
+  <!-- the prune -->
+  <path class="heavy" d="M132 47.75H138V39.25H142.6"/>
+  <rect class="old" x="104" y="60" width="28" height="8.5"/>
+  <text class="lbl" x="118" y="64.1" text-anchor="middle">ENTRYPOINT.SH</text><text class="lbl-s" x="118" y="66.90" text-anchor="middle">RESTORE, THEN PRUNE</text>
+  <path class="sig" d="M118 60V54.9"/>
+  <text class="lbl-s" x="119.6" y="58.2">AT BOOT</text>
+
+  <!-- legend -->
+  <rect class="t" x="1" y="73" width="150" height="13.4"/>
+  <text class="lbl-b" x="3.6" y="77.2">LEGEND</text>
+  <rect class="old" x="20" y="74.6" width="7" height="3"/>
+  <text class="lbl-s" x="28.6" y="76.9">EXISTED, UNCHANGED</text>
+  <rect class="new" x="20" y="78.4" width="7" height="3"/><rect x="20" y="78.4" width="4.6" height="2"/><text class="tag" style="font-size:1.5px" x="22.3" y="79.95" text-anchor="middle">NEW</text>
+  <text class="lbl-s" x="28.6" y="80.7">ADDED BY THIS PR</text>
+  <rect class="new" x="20" y="82.2" width="7" height="3"/><rect x="20" y="82.2" width="4.6" height="2"/><text class="tag" style="font-size:1.5px" x="22.3" y="83.75" text-anchor="middle">MOD</text>
+  <text class="lbl-s" x="28.6" y="84.5">CHANGED BY THIS PR</text>
+  <rect class="dep" x="62" y="74.6" width="7" height="3"/><rect x="62" y="74.6" width="4.6" height="2"/><text class="tag" style="font-size:1.5px" x="64.3" y="76.15" text-anchor="middle">DEP</text>
+  <text class="lbl-s" x="70.6" y="76.9">DEPRECATED OR REMOVED</text>
+  <path class="arrow" d="M61.6 79.9H69.4"/>
+  <text class="lbl-s" x="70.6" y="80.7">EXISTING CALL / DATA FLOW</text>
+  <path class="heavy" d="M61.6 83.7H69.4"/>
+  <text class="lbl-s" x="70.6" y="84.5">ADDED OR CHANGED FLOW</text>
+  <path class="sig" d="M108.6 76.1H116.4"/>
+  <text class="lbl-s" x="117.6" y="76.9">EVENT / TIMER / BOOT SIGNAL</text>
+  <path class="old" d="M108.9,79.4 L108.9,82.80000000000001 A3.6,0.7 0 0 0 116.1,82.80000000000001 L116.1,79.4"/><ellipse class="old" cx="112.5" cy="79.4" rx="3.6" ry="0.7"/>
+  <text class="lbl-s" x="117.6" y="81.9">STORAGE</text>
+  <text class="code" x="178.6" y="86.2" text-anchor="end">CKP-501A</text>
+</svg>
+
+    <figcaption><span class="n">Figure 1.</span>Home Adapter Layout: One List of Trees Left Alone</figcaption>
+  </figure>
+
+  <section class="para">
+    <div class="num">2</div>
+    <div>
+      <h2>HOW IT WORKS.</h2>
+      <p>HOME_EXCLUDED (1) names the trees under $HOME that the home adapter leaves alone. The rsync filters of both directions, the listings of find_tree (2), the download filters and the prune are built from it, where three copies were kept by hand. New on it: bin, tmp and toolchains in ~/.elan, ~/.bun/install, two Chrome for Testing folders and opencode's node_modules. The prune (3) deletes them from /data/home at boot, and now leaves the lock free between its batches.</p>
+    </div>
+  </section>
+
+  <section class="para">
+    <div class="changebar" style="top:0.4mm; height:10.4mm"></div>
+    <div class="num">2.1</div>
+    <div>
+      <h3>Local State Rule.</h3>
+      <p class="flush">restore_tree (4) asks find_live_files whether $HOME held a file that the checkpoint copies. The three files that hf leaves in ~/.cache/huggingface no longer count, so a fresh container gets a stamp of the restore time and not of 1970 (figure 2).</p>
+    </div>
+  </section>
+
+  <figure>
+<svg viewBox="0 0 180 46" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="How restore_tree chooses the stamp, and which files count as local state">
+  <rect class="old" x="1" y="16" width="31" height="13"/>
+  <text class="lbl" x="16.5" y="21" text-anchor="middle">RESTORE_TREE HOME</text><text class="lbl-s" x="16.5" y="24.00" text-anchor="middle">AT BOOT, BEFORE THE COPY</text><text class="lbl-s" x="16.5" y="26.75" text-anchor="middle">NO STAMP YET</text>
+  <path class="arrow" d="M32 22.5H37.6"/>
+  <rect class="new" x="38" y="15" width="35" height="15"/>
+  <rect x="38" y="15" width="8" height="3.6"/><text class="tag" text-anchor="middle" x="42" y="17.6">MOD</text>
+  <text class="lbl" x="55.5" y="22.1" text-anchor="middle">FIND_LIVE_FILES HOME</text><text class="lbl-s" x="55.5" y="25.10" text-anchor="middle">ANY FILE THAT THE</text><text class="lbl-s" x="55.5" y="27.85" text-anchor="middle">CHECKPOINT COPIES?</text>
+  <path class="heavy" d="M73 22.5H78.5V8H84.6"/>
+  <path class="heavy" d="M78.5 22.5V37H84.6"/>
+  <circle class="dot" cx="78.5" cy="22.5" r=".65"/>
+  <text class="lbl-s" x="79.6" y="6.9">YES</text>
+  <text class="lbl-s" x="79.6" y="40.3">NO</text>
+  <rect class="old" x="85" y="1.5" width="34" height="13"/>
+  <text class="lbl" x="102" y="6.6" text-anchor="middle">TOUCH -T 197001010000</text><text class="lbl-s" x="102" y="9.60" text-anchor="middle">STAMP = 1970</text><text class="lbl-s" x="102" y="12.35" text-anchor="middle">NEXT PASS LISTS ALL OF $HOME</text>
+  <rect class="old" x="85" y="30.5" width="34" height="13"/>
+  <text class="lbl" x="102" y="35.6" text-anchor="middle">MARK_CHECKPOINT_FLOOR</text><text class="lbl-s" x="102" y="38.60" text-anchor="middle">STAMP = 2 SECONDS AGO</text><text class="lbl-s" x="102" y="41.35" text-anchor="middle">NEXT PASS: NEW CHANGES ONLY</text>
+
+  <line class="t" x1="123" y1="-0.4" x2="123" y2="44.6"/>
+  <text class="lbl-b" x="125.6" y="3">DETAIL A: LOCAL STATE</text>
+  <rect class="old" x="125.6" y="5.4" width="53.4" height="15"/>
+  <text class="lbl" x="127.6" y="9.4">COUNTS: THE CHECKPOINT COPIES IT</text>
+  <text class="lbl-s" x="127.6" y="12.6">.GITCONFIG - .NPMRC - .CONFIG/GH/HOSTS.YML</text>
+  <text class="lbl-s" x="127.6" y="15.4">.CONFIG/OPENCODE/OPENCODE.JSON</text>
+  <text class="lbl-s" x="127.6" y="18.2">.ELAN/SETTINGS.TOML - .AGENTS/SKILLS/**</text>
+  <rect class="old" x="125.6" y="24" width="53.4" height="18"/>
+  <text class="lbl" x="127.6" y="28">DOES NOT COUNT: NEVER COPIED</text>
+  <text class="lbl-s" x="127.6" y="31.2">.CACHE/HUGGINGFACE/* (3 FILES LEFT BY HF)</text>
+  <text class="lbl-s" x="127.6" y="34">.ELAN/TOOLCHAINS/** - .NPM/** - .BUN/INSTALL/**</text>
+  <text class="lbl-s" x="127.6" y="36.8">.CONFIG/OPENCODE/NODE_MODULES/**</text>
+  <text class="lbl-s" x="127.6" y="39.6">*.LOCK - *-WAL - *-SHM - SYMLINKS</text>
+  <text class="code" x="178.6" y="45.4" text-anchor="end">CKP-502A</text>
+</svg>
+
+    <figcaption><span class="n">Figure 2.</span>Choice of the Stamp at Restore</figcaption>
+  </figure>
+
+  <div class="lower">
+    <div>
+      <section class="para">
+        <div class="num">3</div>
+        <div><h2>DATA.</h2></div>
+      </section>
+      <div class="tcap">Table 1. Home Checkpoint and Prune Figures</div>
+      <table>
+        <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>Files listed by the pass of 30 Dec 2026</td><td class="v">29,922</td></tr>
+          <tr><td>Of the files saved, in the seven new trees</td><td class="v">28,281 of 29,924</td></tr>
+          <tr><td>Checkpoint batch (BATCH_FILES, BATCH_BYTES)</td><td class="v">500 files, 256 MiB</td></tr>
+          <tr><td>Checkpoint interval - warning after</td><td class="v">15 s - 300 s</td></tr>
+          <tr><td>Prune: per boot - per hold of the lock</td><td class="v">50,000 - 2,000 files</td></tr>
+          <tr><td>Lock left free after each prune batch</td><td class="v">as long as it was held</td></tr>
+          <tr><td>Directories the .~tmp~ listing walks in home/</td><td class="v">1,045 of 23,759</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <div class="notice">
+        <span class="tag">CAUTION</span>
+        <p>The first boot after deploy deletes the seven regenerable trees from /data/home. They are not restored: Lean must be installed again.</p>
+      </div>
+      <div class="card">
+        <div class="bar"><span>CHECK AFTER DEPLOY</span><span>OPERATOR</span></div>
+        <ol>
+          <li><span>1</span><span>LOGS - find "prune: home/.elan/"</span></li>
+          <li><span></span><span>√ "removed N files" per saved tree</span></li>
+          <li><span>2</span><span>SHELL - ls ~/.config/opencode</span></li>
+          <li><span></span><span>√ opencode.json is there</span></li>
+          <li><span>3</span><span>LOG - /data/state/agent-state.log</span></li>
+          <li><span></span><span>√ no new "under home did not finish"</span></li>
+          <li><span>4</span><span>BANNER - wait 5 minutes</span></li>
+          <li><span></span><span>√ no "sessions are not being saved."</span></li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <footer class="foot">
+    <div class="rule"></div>
+    PR #305 - fix/home-checkpoint-stall - opened 30 Dec 2026 - last commit 30 Dec 2026 - 1 commit, +539 / −40
+  </footer>
+
+</div>
+
+<script>
+  // Fit check: room left between the last content block and the footer.
+  // .page hides overflow, so without this an overfull page fails silently.
+  // render.sh prints the result from <html data-fit>.
+  document.fonts.ready.then(() => {
+    const page = document.querySelector('.page')
+    const foot = page.querySelector('.foot')
+    let bottom = 0
+    for (const el of page.children) {
+      if (el === foot || el.classList.contains('tab')) continue
+      bottom = Math.max(bottom, el.getBoundingClientRect().bottom)
+    }
+    const free = (foot.getBoundingClientRect().top - bottom) * 25.4 / 96
+    document.documentElement.dataset.fit = free >= 0 ? `ok, ${free.toFixed(1)} mm free above the footer` : `OVERFLOW by ${(-free).toFixed(1)} mm`
+  })
+</script>
+</body>
+</html>
