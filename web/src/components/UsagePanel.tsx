@@ -9,6 +9,7 @@ import {
   type TraceSortKey,
 } from '../lib/usageTraces';
 import { beginUsageRequest, mergeProviderUsage } from '../lib/usageStore';
+import { ACCOUNT_QUOTA_NOTE, fmtAgo, fmtRemaining, quotaBucketLabel, quotaResetLabel } from '../lib/topbarUsage';
 import Logo from './Logo';
 import UsageOverview, { fmtCost, fmtTok } from './UsageOverview';
 
@@ -39,14 +40,6 @@ const resetStr = (s?: number) => {
   if (mins <= 0) return 'resetting';
   if (mins < 60) return `resets in ${mins}m`;
   return `resets in ${Math.floor(mins / 60)}h ${mins % 60}m`;
-};
-const fmtAgo = (ts: number) => {
-  if (!ts) return '—';
-  const m = Math.round((Date.now() - ts) / 60000);
-  if (m < 1) return 'now';
-  if (m < 60) return `${m}m ago`;
-  if (m < 48 * 60) return `${Math.round(m / 60)}h ago`;
-  return `${Math.round(m / 1440)}d ago`;
 };
 const topTools = (tools: Record<string, number>) =>
   Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${k} ${v}`).join(' · ');
@@ -113,11 +106,12 @@ function PeriodBreakdown({ label, period, costUSD }: {
   );
 }
 
-function SubscriptionQuota({ groups, updatedAt }: { groups: AntigravityQuotaGroup[]; updatedAt?: number }) {
+function AccountQuota({ groups, updatedAt }: { groups: AntigravityQuotaGroup[]; updatedAt?: number }) {
   return (
     <details className="usage-breakdown">
-      <summary>Subscription quota</summary>
+      <summary>Account quota</summary>
       {updatedAt != null && <div className="s-help">Checked {fmtAgo(updatedAt)}</div>}
+      <div className="s-help">{ACCOUNT_QUOTA_NOTE}</div>
       {groups.map((group, index) => (
         <div key={index} className="table-scroll">
           <table className="usage-models">
@@ -128,9 +122,9 @@ function SubscriptionQuota({ groups, updatedAt }: { groups: AntigravityQuotaGrou
             <tbody>
               {group.buckets.map((bucket) => (
                 <tr key={bucket.id}>
-                  <th scope="row">{bucket.name}</th>
-                  <td>{Math.round(bucket.remainingFraction * 100)}%</td>
-                  <td>{resetStr(bucket.resetsAt) || '—'}</td>
+                  <th scope="row">{quotaBucketLabel(bucket)}</th>
+                  <td>{fmtRemaining(bucket.remainingFraction)}</td>
+                  <td>{quotaResetLabel(bucket.resetsAt) || '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -249,7 +243,7 @@ export default function UsagePanel() {
                   </div>
                 </div>
                 {q?.groups?.length ? (
-                  <SubscriptionQuota groups={q.groups} updatedAt={q.updatedAt} />
+                  <AccountQuota groups={q.groups} updatedAt={q.updatedAt} />
                 ) : q ? (
                   <div className="usage-quota">
                     <Bar label="5-hour" q={q.fiveHour} />
@@ -257,7 +251,7 @@ export default function UsagePanel() {
                     {!q.fiveHour && !q.weekly && <div className="s-help">No quota yet — run a session to populate.</div>}
                   </div>
                 ) : p.id === 'antigravity' ? (
-                  <div className="s-help">Subscription quota is unavailable. Check Google OAuth sign-in in Antigravity CLI 1.5.22 or later.</div>
+                  <div className="s-help">Account quota is unavailable. Check Google OAuth sign-in in Antigravity CLI 1.5.22 or later.</div>
                 ) : ['opencode', 'pi', 'hermes', 'openclaw'].includes(p.id) ? (
                   <div className="s-help">No single quota — cost depends on the model provider used by each session.</div>
                 ) : (

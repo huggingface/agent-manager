@@ -2566,9 +2566,13 @@ tell you what actually happened.
 The same API exposes usage from harness logs on this Space. Claude and Codex
 include their latest 5-hour and weekly quota snapshots. OpenCode, pi, Hermes, and
 OpenClaw expose tokens and estimated model cost; they have no single quota
-because sessions may use different providers. Antigravity exposes tokens and
-estimated cost, with no per-model quota recorded in its local logs (when
-\`unpricedModels\` is non-empty, estimated cost is a lower bound):
+because sessions may use different providers. Antigravity reports the signed-in
+account’s quota from \`agy usage --json\` when available. Sessions may be billed
+separately via the Gemini API. Neither the balance nor a server-side
+\`GEMINI_API_KEY\` tells you how a particular session is billed. Dollar figures
+estimate local token costs and are a lower bound when \`unpricedModels\` is
+non-empty. Check \`quota.updatedAt\` for the last successful lookup, since a
+failed refresh can leave an older balance in place.
 
 \`\`\`sh
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=claude" | jq .providers.claude
@@ -2580,8 +2584,8 @@ curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-$
 curl -s -H 'X-AM-Request: 1' "http://\${AM_HOST:-${INTERNAL_HOST}}:\${AM_PORT:-${PORT}}/api/usage?provider=openclaw" | jq .providers.openclaw
 \`\`\`
 
-These values reflect local calls made from this Space, as of each harness's
-last model call here; activity on another machine is not included. This is a
+Token counts and cost estimates cover calls made from this Space. Account
+quota can reflect activity on other machines. This is a
 read-only call, so it does not take \`?from=\`.
 
 ### See who is here

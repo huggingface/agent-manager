@@ -1,4 +1,4 @@
-import type { AntigravityQuotaGroup, ProviderUsage, QuotaWindow } from '../api';
+import type { AntigravityQuotaBucket, AntigravityQuotaGroup, ProviderUsage, QuotaWindow } from '../api';
 
 export interface UsageProviderMeta {
   id: string;
@@ -88,6 +88,27 @@ export function fmtDetailTokens(n = 0): string {
   return String(n);
 }
 
+export const ACCOUNT_QUOTA_NOTE = 'This balance belongs to the signed-in account. Sessions may be billed separately via the API.';
+
+export const fmtAgo = (ts: number) => {
+  if (!ts) return '—';
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return 'now';
+  if (m < 60) return `${m}m ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)}h ago`;
+  return `${Math.round(m / 1440)}d ago`;
+};
+
+// The CLI names these windows "… Limit Remaining". Both views already label the balance.
+export function quotaBucketLabel(bucket: AntigravityQuotaBucket): string {
+  if (bucket.id === 'gemini-weekly') return 'Weekly';
+  if (bucket.id === 'gemini-5h') return '5-hour';
+  return bucket.name;
+}
+
+// Whole percentages can make a partially used weekly allowance look full.
+export const fmtRemaining = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2 }).format;
+
 export function fmtResetCompact(resetsAt?: number, nowMs = Date.now()): string {
   if (!resetsAt || !Number.isFinite(resetsAt)) return '';
   const mins = Math.round((resetsAt * 1000 - nowMs) / 60_000);
@@ -99,6 +120,11 @@ export function fmtResetCompact(resetsAt?: number, nowMs = Date.now()): string {
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
   return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+
+export function quotaResetLabel(resetsAt?: number): string {
+  const reset = fmtResetCompact(resetsAt);
+  return reset && reset !== 'resetting' ? `resets in ${reset}` : reset;
 }
 
 function makeSlot(label: '5h' | '7d', win?: QuotaWindow | null): QuotaSlot {

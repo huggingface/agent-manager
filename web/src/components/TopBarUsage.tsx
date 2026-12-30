@@ -2,11 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
 import type { Usage } from '../api';
 import {
+  ACCOUNT_QUOTA_NOTE,
   buildTopBarUsage,
+  fmtAgo,
   fmtBarCost,
   fmtDetailCost,
   fmtDetailTokens,
+  fmtRemaining,
   fmtResetCompact,
+  quotaBucketLabel,
+  quotaResetLabel,
   type QuotaSeverity,
   type QuotaSlot,
   type TopBarHarnessItem,
@@ -37,7 +42,8 @@ function itemTooltip(item: TopBarHarnessItem): string {
   }
   if (item.costToday != null || item.costWeek != null) {
     const suffix = item.unpriced ? '+' : '';
-    parts.push(`1d ${fmtBarCost(item.costToday)}${suffix} · 7d ${fmtBarCost(item.costWeek)}${suffix}`);
+    const prefix = item.id === 'antigravity' ? 'Estimated ' : '';
+    parts.push(`${prefix}1d ${fmtBarCost(item.costToday)}${suffix} · 7d ${fmtBarCost(item.costWeek)}${suffix}`);
   }
   return parts.join(' · ');
 }
@@ -365,6 +371,7 @@ export default function TopBarUsage({
                         <span>{item.label}</span>
                       </span>
                       <span className="tu-pop-cost">
+                        {item.id === 'antigravity' && (item.costToday != null || item.costWeek != null) ? 'est. ' : null}
                         {item.costToday != null ? `${fmtDetailCost(item.costToday)}${suffix} 1d` : null}
                         {item.costToday != null && item.costWeek != null ? ' · ' : null}
                         {item.costWeek != null ? `${fmtDetailCost(item.costWeek)}${suffix} 7d` : null}
@@ -378,15 +385,22 @@ export default function TopBarUsage({
                     ) : item.groups?.length ? (
                       <div className="tu-pop-meta">
                         {item.tokensWeek != null ? `${fmtDetailTokens(item.tokensWeek)} tok (7d)` : null}
+                        <div>Account quota{item.quotaUpdatedAt != null && ` · Checked ${fmtAgo(item.quotaUpdatedAt)}`}</div>
                         {item.groups.map((g) => (
                           <div key={g.name} className="tu-pop-group">
-                            {g.buckets.slice(0, 3).map((b) => (
-                              <span key={b.id} className="tu-pop-bucket">
-                                {b.name}: {Math.round(b.remainingFraction * 100)}% left
-                              </span>
-                            ))}
+                            <span>{g.name}</span>
+                            {g.buckets.slice(0, 3).map((b) => {
+                              const reset = quotaResetLabel(b.resetsAt);
+                              return (
+                                <span key={b.id} className="tu-pop-bucket">
+                                  {quotaBucketLabel(b)}: {fmtRemaining(b.remainingFraction)} left
+                                  {reset && ` · ${reset}`}
+                                </span>
+                              );
+                            })}
                           </div>
                         ))}
+                        <div>{ACCOUNT_QUOTA_NOTE}</div>
                       </div>
                     ) : (
                       <div className="tu-pop-meta">
