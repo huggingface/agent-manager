@@ -342,12 +342,6 @@ body {
 
 /* detected secrets/variables: overview-style cards — name on top, hairline,
    description written directly below (borderless growing textarea) */
-.secret-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.secret-row { display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 10px 13px 9px; }
-.secret-name { font-size: 12.5px; font-weight: 600; color: var(--accent); padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-.secret-desc { display: block; width: 100%; resize: none; overflow: hidden; padding: 0; border: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; line-height: 1.45; }
-.secret-desc:focus { outline: none; }
-.secret-desc::placeholder { font-style: italic; }
 
 /* new-group: per-agent quantity cart */
 .widget-sep { height: 1px; background: var(--border); margin: 1px 0; flex: none; }
@@ -1488,10 +1482,46 @@ body {
 .fv-check input { margin: 0; accent-color: var(--accent); width: 12px; height: 12px; }
 
 /* settings */
-.settings-nav { padding: 10px; display: flex; flex-direction: column; gap: 4px; }
-.settings-navitem { text-align: left; background: none; border: 1px solid transparent; border-radius: var(--r-md); padding: 9px 12px; font: inherit; font-size: 13px; color: var(--text); cursor: pointer; }
-.settings-navitem:hover { background: var(--panel-2); }
-.settings-navitem.active { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent); font-weight: 600; }
+.app.settings {
+  --rail: clamp(234px, 20vw, 266px);
+  display: grid;
+  grid-template: 82px minmax(0, 1fr) / var(--rail) minmax(0, 1fr);
+  background: var(--panel);
+}
+.settings-bar, .settings-rail { background: var(--panel-2); border-right: 1px solid var(--border); }
+.settings-bar { padding: 6px 26px 0; border-bottom: none; }
+.settings-bar h1 { display: flex; align-items: center; gap: 11px; font-size: 19px; letter-spacing: -.035em; }
+.settings-bar h1 svg { width: 24px; height: auto; }
+.settings-bar .settings-menu { display: none; }
+.settings-exit {
+  position: absolute; top: 40px; right: max(18px, (100% - 775px) / 2); padding: 0; border: none; z-index: 1;
+}
+.settings .settings-close {
+  border-color: transparent;
+  width: auto; padding: 0 7px; gap: 8px; background: var(--panel); font: 12px var(--font-sans);
+}
+.settings-rail { display: flex; flex-direction: column; padding: 1px 16px 16px; overflow-y: auto; }
+.settings-search {
+  display: flex; align-items: center; flex: none; gap: 8px; height: 36px; padding: 0 9px; margin: 0 2px;
+  border: 1px solid var(--border-strong); border-radius: 7px; background: var(--panel); color: var(--muted);
+}
+.settings-search:focus-within { border-color: var(--accent); }
+.settings-search input { background: none; border: none; color: var(--text); flex: 1; min-width: 0; font: 13px var(--font-sans); outline: none; padding: 0; }
+.settings-search kbd { border: 1px solid var(--border); font: 11px var(--font-sans); padding: 2px 6px; border-radius: 4px; }
+.settings-group { margin: 28px 11px 10px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); font-size: 11px; font-weight: 600; }
+.settings-navitem {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  border: none; background: none; border-radius: var(--r-md); padding: 9px 11px; margin-bottom: 2px;
+  color: var(--text); cursor: pointer; font: 500 13.5px/18px var(--font-sans);
+}
+.settings-navitem svg, .settings-search svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.settings-navitem:hover { background: var(--bg); }
+.settings-navitem.active { background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--accent); font-weight: 600; }
+.settings-navitem.active svg { color: inherit; }
+.settings-hit { display: block; overflow-wrap: anywhere; }
+.settings-hit small { display: block; color: var(--muted); }
+.settings-guide { margin-top: auto; color: var(--muted); }
+.settings-main { position: relative; grid-area: 1 / 2 / 3; padding: 0; outline: none; }
 /* The settings page reacts to the width of its own pane, not the window: with
    the nav rail beside it a 768px tablet leaves the page 486px — as tight as a
    phone — while a phone in the stacked layout gets the whole viewport. One
@@ -1513,9 +1543,71 @@ body {
    pane, so on anything narrower than that it hung over the right edge of the
    scroller — controls off screen, descriptions cut mid-sentence — while the
    centring still looked correct on a desktop wider than 524. */
-.settings-page { width: 100%; max-width: 640px; margin: 0 auto; padding: 6px 4px 30px; }
-.settings-page h2 { margin: 6px 0 18px; font-size: 22px; }
-.settings-page h3 { margin: 24px 0 8px; font-size: 14px; }
+.settings-page { width: 100%; max-width: 839px; margin: 0 auto; padding: 39px 32px 50px; overflow-wrap: anywhere; }
+.settings-page h2 { margin: 0 0 20px; padding-right: 72px; font-size: 27px; line-height: 1.25; letter-spacing: -.035em; }
+.settings-page .s-muted { font-size: 12.5px; }
+.settings-page h2 > .save-flag { letter-spacing: normal; }
+.settings-page > h3, .settings-page > section > h3 {
+  margin: 33px 0 0; padding-bottom: 13px; font-size: 16px; letter-spacing: -.015em; border-bottom: 1px solid var(--border-strong);
+}
+.settings-page .setting-row { padding: 16px 0; border-bottom: 1px solid var(--border); }
+.settings-page .s-help { margin-top: 4px; overflow-wrap: anywhere; }
+.settings-page .btn-ghost:not(.on) { background: var(--panel); }
+.settings-page .cfg-ctl { flex-shrink: 0; }
+.settings-page .cfg-ctl input { min-width: 0; }
+.settings-page .cfg-seg { padding: 3px; background: var(--bg); border: none; border-radius: 7px; }
+.settings-page .cfg-seg button { background: transparent; white-space: nowrap; font: 500 12.5px var(--font-sans); border-radius: 5px; padding: 5px 9px; }
+.settings-page .cfg-seg button.on { color: var(--text); background: var(--panel); box-shadow: 0 1px 3px #0002; }
+.settings-page .cfg-seg button:focus-visible { outline-offset: -2px; }
+.settings-page .archive-after { width: 150px; font-family: var(--font-sans); }
+.artifact-options { padding: 0; margin: 0; border: none; min-width: 0; }
+.artifact-options:disabled { opacity: .55; }
+.settings-switch {
+  flex: none; width: 36px; height: 21px; background: var(--border-strong); border-radius: 12px; padding: 3px; border: 0; cursor: pointer;
+}
+.settings-switch::before { content: ''; display: block; background: white; width: 15px; height: 15px; border-radius: 50%; }
+.settings-switch[aria-checked=true] { background: var(--accent); }
+.settings-switch[aria-checked=true]::before { margin-left: auto; }
+.settings-switch:disabled { cursor: wait; opacity: .6; }
+.theme-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; padding: 18px 0 22px; border-bottom: 1px solid var(--border); }
+.theme-options button { padding: 0; background: none; border: 0; font: 500 13px var(--font-sans); color: var(--text); cursor: pointer; }
+.theme-sample { position: relative; display: block; aspect-ratio: 2.33; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 8px; }
+.theme-options button:hover .theme-sample { border-color: var(--accent); }
+.theme-options [aria-pressed=true] .theme-sample { outline: 2px solid var(--accent); outline-offset: -1px; }
+.theme-label { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 10px; }
+.theme-label::before { content: ''; width: 13px; height: 13px; border: 1px solid var(--muted); border-radius: 50%; box-sizing: border-box; }
+[aria-pressed=true] .theme-label::before { border: 4px solid var(--accent); }
+/* Both halves of the system preview share the same miniature workspace. */
+.theme-mini { display: block; position: absolute; inset: 0; --m-bg: #eef1f4; --m-face: #fff; --m-line: #d7dde2; --m-mark: #131b21; --m-bar: #acb8c3; --m-text: #d3dbe0; --m-action: #16848a; --m-active: #d5eded; background: var(--m-bg); }
+.theme-mini.dark { --m-bg: #232d36; --m-face: #12191f; --m-line: #354049; --m-mark: #dce3e9; --m-text: #47545e; --m-bar: #75838f; --m-action: #56bfc3; --m-active: #193f43; }
+.theme-mini + .theme-mini { clip-path: inset(0 0 0 50%); }
+.theme-window { position: absolute; left: 9%; top: 14%; width: 82%; height: 108%; border: 1px solid var(--m-line); border-radius: 5px; background: var(--m-face); overflow: hidden; container-type: inline-size; }
+.theme-head, .theme-list, .theme-lines, .theme-lines > span { position: absolute; display: flex; align-items: center; overflow: hidden; }
+.theme-head { inset: 0 0 auto; height: 16%; border-bottom: 1px solid var(--m-line); padding-left: 4%; gap: 6%; color: var(--m-mark); }
+.theme-head svg { width: 5%; height: auto; }
+.theme-head b, .theme-list b, .theme-lines > span i { height: 1.4cqw; border-radius: 1px; background: var(--m-text); display: block; flex: none; }
+.theme-head b { width: 12%; }
+.theme-head b:last-child { margin-left: auto; margin-right: 5%; width: 6%; }
+.theme-list { inset: 16% auto 0 0; width: 31%; border-right: 1px solid var(--m-line); flex-direction: column; padding: 3% 1.8%; gap: 2%; }
+.theme-list span { width: 100%; height: 21%; display: flex; align-items: center; gap: 9%; padding: 0 9%; border-radius: 2px; }
+.theme-list i { height: 2.7cqw; width: 2.7cqw; border-radius: 50%; background: var(--m-bar); }
+.theme-list b { width: 66%; background: var(--m-bar); }
+.theme-list span:first-child { background: var(--m-active); }
+.theme-list span:first-child i, .theme-list span:first-child b { background: var(--m-action); }
+.theme-lines { inset: 16% 0 0 31%; flex-direction: column; align-items: stretch; gap: 8%; padding: 5% 6% 0 6%; }
+.theme-lines > span { position: static; gap: 5%; }
+.theme-lines > span i:nth-child(odd) { background: var(--m-bar); }
+.theme-lines > span:first-child i:first-child, .theme-lines > span:nth-child(4) i:last-child { background: var(--m-action); }
+.theme-lines > span:nth-child(4) { margin-top: 4%; }
+.secret-list { display: grid; gap: 20px; margin-top: 26px; }
+.secret-row { display: grid; gap: 8px; }
+.secret-name { font-size: 12.5px; font-weight: 600; }
+.secret-desc {
+  width: 100%; min-width: 0; height: 38px; resize: none; overflow: auto; padding: 9px 11px;
+  background: var(--panel); color: var(--text); font: 13px/18px var(--font-sans);
+  border: 1px solid var(--border-strong); border-radius: var(--r-md);
+}
+.secret-desc:focus { outline: 2px solid var(--drop); border-color: var(--accent); }
 /* plain rows, not cards: the bold label is the section header */
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 2px; }
 /* a row whose description runs several lines: the control sits level with the
@@ -1537,11 +1629,6 @@ body {
 .cfg-input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); border-color: var(--accent); }
 .cfg-usd { color: var(--muted); }
 .cfg-num { width: 90px; flex: none; text-align: right; }
-/* artifacts sub-settings stay visible when off, just clearly inert */
-.cfg-off { opacity: 0.45; pointer-events: none; }
-/* The save flag has never had a rule of its own, so it ran into the heading it
-   sits after ("Agent output & computesaved ✓"). It says more now — a failure and
-   its Retry — which is not something to leave touching the word before it. */
 .save-flag { margin-left: 8px; font-size: 12px; font-weight: 500; }
 /* A failed save is not decoration: it keeps its colour and its way out, while
    the "saved ✓" beside it is a tick that fades. */
@@ -1566,52 +1653,32 @@ a.btn-ghost { text-decoration: none; }
 .s-err { color: var(--danger); }
 .s-help { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin: 2px 0 0; }
 .s-muted { color: var(--muted); }
-/* One voice for this page. Everywhere else in the app prose is sans and machine
-   values are mono at ~11.5px — the sidebar's session name and age (.row .name,
-   .row .age), the overview's state word (.ov-wait), the toolbar's segmented
-   options (.controls .seg button). Settings had drifted: option tokens and an
-   agent's state were sans while the version beside them was mono, and prose sat
-   at 12, 12.5 and 13 in adjacent blocks. Same split, one size for each role. */
-.settings-page .seg button { font-family: var(--font-mono); font-size: 11.5px; }
-.ar-state { font-family: var(--font-mono); }
 .kv b { font-family: var(--font-mono); }
 .kv > div { font-size: 12.5px; }
 .s-warn { font-size: 12.5px; }
 /* agents: one hairline row per CLI — dot · logo · name · version · state */
-/* plain hairline rows — no box (sidebar voice: boundaries only where they mean something) */
-.agent-rows { display: flex; flex-direction: column; margin-top: 4px; }
-.agent-row { display: flex; align-items: center; gap: 10px; padding: 9px 2px; font-size: 13px; }
-.agent-row .spacer { flex: 1; }
-/* The name is the only elastic thing in the row: it ellipsizes so the
-   version/state rail keeps its alignment in a narrow pane instead of pushing
-   the row past the edge. */
-.ar-name { white-space: nowrap; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ar-ver { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.ar-state { flex: none; width: 88px; text-align: right; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.ar-state.ok { color: var(--go); }
-/* ---- update the agent CLIs in place ---- */
-/* The control lives in the Agents row it is about, so a row is now a wrapper:
-   the line itself, plus whatever that one CLI has to say underneath. The
-   hairline moved to the wrapper so a row with a confirmation or a result stays
-   one visual block. */
+.agent-rows { margin-top: 36px; border-bottom: 1px solid var(--border); }
+.agent-row { display: grid; grid-template-columns: minmax(0, 1.45fr) 1fr 1fr 111px; gap: 10px; align-items: center; padding: 15px 0; font-size: 14px; }
+.agent-head { font-size: 12px; font-weight: 500; padding: 6px 0 12px; border-bottom: 1px solid var(--border-strong); color: var(--muted); }
+.ar-identity, .ar-state { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ar-name { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-ver, .ar-state { color: var(--muted); font-size: 12.5px; }
+.ar-state { gap: 6px; }
+.ar-state::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+.ar-state.ok { color: var(--accent); }
+.ar-state.ok::before { background: currentColor; }
 .agent-row-wrap + .agent-row-wrap { border-top: 1px solid var(--border); }
-/* The update column: one fixed slot on every row so the rail above it stays
-   straight whether the row can be updated or not.
-   Both states share ONE box. The live arrow is a button with a 22px hit area;
-   the struck one used to be a bare 13px glyph that shrink-wrapped and sat flush
-   right, which put its centre 4.5px (9 device px at 2x) to the right of every
-   other row's. Giving the mark the button's geometry is what keeps the column
-   straight — a margin here would be the same bug again, hidden. */
-.ar-upd { flex: none; width: 24px; display: inline-flex; justify-content: flex-end; align-items: center; margin-left: 2px; }
-.ar-upd-btn, .ar-upd-mark {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; padding: 0; border-radius: var(--r-sm);
-  border: 1px solid transparent;
-}
-.ar-upd-btn, .ar-upd-mark { color: var(--muted); }
-.ar-upd-btn { background: transparent; cursor: pointer; }
-.ar-upd-btn svg, .ar-upd-mark svg { width: 13px; height: 13px; }
-.ar-upd-btn:hover:not(:disabled) { color: var(--text); border-color: var(--border); background: var(--panel-2); }
+.ar-upd { display: flex; justify-content: flex-end; align-items: center; min-height: 29px; }
+.ar-upd-btn, .ar-detail { display: inline-flex; align-items: center; padding: 5px 7px; border-radius: var(--r-sm); border: 1px solid transparent; }
+.ar-upd-btn { color: var(--accent); background: transparent; cursor: pointer; font: 500 13px var(--font-sans); }
+.ar-detail { width: 29px; height: 29px; justify-content: center; cursor: pointer; color: var(--muted); background: transparent; font: 21px/1 var(--font-sans); }
+.ar-detail[aria-expanded=true] span { transform: rotate(90deg); }
+.ar-upd-btn:hover, .ar-detail:hover { background: var(--panel-2); }
+.ar-help { padding: 0 18px 14px 38px; }
+.environment-skill { margin-top: 20px; font-size: 13px; }
+.environment-skill summary { cursor: pointer; color: var(--accent); font-weight: 500; }
+.environment-skill pre { white-space: pre-wrap; font: 12px/1.55 var(--font-mono); }
+.cu-foot summary { cursor: pointer; padding: 8px 0; }
 .ar-upd-btn.on { color: var(--accent); border-color: var(--accent); }
 .ar-upd-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 /* What one row has to say after (or during) its own update. */
@@ -1642,8 +1709,6 @@ a.btn-ghost { text-decoration: none; }
 .cu-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .cu-foot { margin-top: 12px; }
 .cu-snip { display: block; margin-top: 6px; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--r-md); font-family: var(--font-mono); font-size: 11.5px; color: var(--text); white-space: pre-wrap; word-break: break-all; user-select: all; }
-/* reserved (i) slot: same width on every row, snug against the state text */
-.ar-info { flex: none; width: 13px; height: 13px; margin-left: -5px; display: inline-flex; align-items: center; }
 /* (i) hover hint — a small explainer card (hover or keyboard focus) */
 .tip { position: relative; display: inline-flex; color: var(--muted); cursor: help; outline: none; }
 .tip-i { width: 13px; height: 13px; }
@@ -1728,15 +1793,18 @@ a.btn-ghost { text-decoration: none; }
   .settings-page .setting-row .confirm-del { flex-wrap: wrap; }
   /* Rows drop the 2px inset that put every label out of line with its heading. */
   .settings-page .agent-row, .settings-page .kv > div { padding-left: 0; padding-right: 0; }
-  /* The 88px state rail plus a version string leaves ~45px for the name in a
-     320px pane, which ellipsises "Claude Code" to two letters. Drop the fixed
-     rail here: the states still end flush right, and the name is the part you
-     actually read. */
-  .settings-page .agent-row { gap: 8px; }
-  .settings-page .ar-state { width: auto; }
-  /* 22px against a 12.5px description is a magazine headline on a phone. */
-  .settings-page h2 { font-size: 18px; margin: 4px 0 14px; }
-  .settings-page h3 { margin: 22px 0 8px; }
+  .settings-page h2 { font-size: 22px; }
+  .settings-page > h3 { margin-top: 24px; }
+  .theme-options { gap: 9px; padding: 16px 1px; }
+  .theme-sample { aspect-ratio: 1.65; }
+  .settings-page .setting-row:has(> .settings-switch) { flex-direction: row; align-items: center; }
+  .agent-rows { margin-top: 16px; }
+  .agent-head { display: none; }
+  .agent-row-wrap .agent-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 12px 0; }
+  .ar-identity { grid-column: 1; }
+  .ar-state { grid-area: 2 / 1; padding-left: 30px; }
+  .ar-ver, .ar-upd { grid-column: 2; text-align: right; }
+  .ar-upd-btn { padding-right: 4px; }
   /* Restore-defaults sits under its paragraph instead of squeezing it. */
   .skiphead { flex-direction: column; gap: 8px; }
   .skiprestore { align-self: flex-start; }
@@ -2143,20 +2211,21 @@ a.btn-ghost { text-decoration: none; }
   .ov-headrow { flex-wrap: wrap; }
   /* install page: the decorative sidebar makes no sense on a phone */
   .locked-app .mock-side { display: none; }
-  /* settings stacks vertically */
-  .app.settings { flex-direction: column; }
-  .app.settings .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
-  /* 14px, so the header (.brand), these tabs and the page below share one rail. */
-  .app.settings .settings-nav { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 8px 14px; }
-  /* ONE owner for that gutter, and it is `.settings-page`. `.main` gives every
-     pane 12px (line 72) and the page then adds its own 14px on top, which put
-     the body on a 26px rail while the header and tabs sat at 14 — two
-     contributors, so tuning either drifts them apart again. The main gives up
-     its horizontal padding here; the vertical padding stays, since only the
-     side rail had a second claimant. Pinned by test/settingsMobile.test.mjs. */
-  .app.settings .settings-main { flex: 1; padding-left: 0; padding-right: 0; }
-  /* wide pages (usage / skills) must never scroll the whole page sideways */
-  .settings-page.wide { max-width: 100%; }
+  .app.settings { grid-template: 54px minmax(0, 1fr) / 100%; }
+  .settings-bar { gap: 6px; padding: 0 14px; border: none; border-bottom: 1px solid var(--border); }
+  .settings-bar h1 { flex: 1; font-size: 16px; }
+  .settings-bar h1 svg, .settings-close span, .settings-search kbd { display: none; }
+  .settings-bar .settings-menu { display: inline-flex; width: 32px; height: 36px; font-size: 18px; }
+  .settings-bar .settings-close { background: transparent; height: 36px; }
+  .settings-rail { display: none; padding: 14px; border-right: none; }
+  .settings.menu-open .settings-rail { display: flex; }
+  .settings.menu-open .settings-main { display: none; }
+  .settings-search input, .settings-page .cfg-input, .secret-desc { font-size: 16px; }
+  .secret-desc { height: 42px; line-height: 22px; }
+  .settings-navitem { min-height: 40px; }
+  .app.settings .settings-main { position: relative; grid-area: 2 / 1; padding: 0; }
+  .app.settings .settings-page { max-width: 100%; padding: 18px 14px 36px; }
+  .settings-page h2 { padding: 0; }
   .skills { flex-direction: column; }
   .skills-list { width: 100%; border-right: none; padding-right: 0; }
   .skills-toolbar { flex-wrap: wrap; }
@@ -2638,9 +2707,9 @@ a.btn-ghost { text-decoration: none; }
 .am-term-preview-body { flex: 1; min-height: 0; margin: 0; padding: 9px 11px; overflow-y: auto; overflow-x: hidden; background: var(--term-bg); color: var(--text); font-size: 11px; line-height: 1.42; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 .boards-settings { display: flex; flex-direction: column; gap: 16px; max-width: 760px; margin-top: 12px; }
-.board-settings-card { border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.board-settings-card h3 { margin: 0; font-size: 14px; }
-.board-settings-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.board-settings-card { border-top: 1px solid var(--border); padding: 20px 0 4px; display: flex; flex-direction: column; gap: 10px; }
+.board-settings-card h3 { margin: 0; font-size: 16px; }
+.board-settings-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .board-add-inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .board-add-inline input { padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; }
 .board-add-inline input[type='url'] { flex: 1 1 260px; }

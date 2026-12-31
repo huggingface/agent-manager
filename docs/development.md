@@ -124,7 +124,7 @@ The server snapshots which sessions are alive — and which have a command or ba
 in them — and on the next boot starts the ones that were still yours: those you
 prompted inside the configured window, plus any that had work in flight. Their
 scrollback comes back from the terminal history checkpoint, so a reopened pane
-reads as you left it. Settings → General → *Restart sessions after a reboot*
+reads as you left it. Settings → Preferences → *Restore sessions after a reboot*
 sets the window (1 / 3 / 7 days, or off).
 
 ### Deprecated CLIs

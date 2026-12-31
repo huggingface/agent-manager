@@ -5,7 +5,7 @@
 // page that is a populated trace row, because the page's frame and its skeleton
 // rows exist long before any of its seven requests answered (review of #133).
 // The API log likewise counts its first real row, not the "loading…" header.
-// General/Skills/Cron mark their forms and controls, which are real interaction
+// Preferences/Skills/Schedules mark their forms and controls, which are real interaction
 // (a job can be created before the job list has loaded).
 export const MARK = {
   nav: '.sidebar .row.session',

@@ -1,7 +1,7 @@
 # Codex shared server preview
 
 This experimental preview adds a read-only task inspector in **Settings →
-General → Codex multi-device preview**. It is the first implementation slice of
+Agents → Codex multi-device preview**. It is the first implementation slice of
 [the shared-session proposal](proposals/codex-shared-sessions.md). It does not
 change how AM launches Codex, migrate threads, pair devices, or stop processes.
 

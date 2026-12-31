@@ -1,4 +1,4 @@
-// The Dev preview section of Settings → General, on a dev-preview Space only. Pick an open PR (or several,
+// The Dev preview section of Settings → Maintenance, on a dev-preview Space only. Pick an open PR (or several,
 // merged onto main in the order picked), switch, watch it build, pull newer commits into it, roll back.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from './DevPreviewBar';

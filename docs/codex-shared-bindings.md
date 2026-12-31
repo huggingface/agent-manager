@@ -50,7 +50,7 @@ to a standalone writer, `--last`, or a fresh thread.
 
 ## Add an existing shared task to AM
 
-In Settings → Codex multi-device preview, check the server and use **Add to AM**
+In Settings → Agents → Codex multi-device preview, check the server and use **Add to AM**
 on a loaded root task, including one currently working. This adds a session-list entry without starting another agent,
 copying its history or sending a prompt. Open the entry to join the same
 conversation that is available from a phone or another terminal.

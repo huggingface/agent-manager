@@ -206,7 +206,7 @@ export default function ShareDialog({ session, onClose }: { session: Session; on
             {/* The link IS the handoff — nothing notifies them, so say what to do
                 with it and what they do at the other end. */}
             <p className="share-note">
-              Send this link to whoever should read it. They paste it into <em>Settings → Open a shared
+              Send this link to whoever should read it. They paste it into <em>Settings → Agents → Open a shared
               trace</em> in their own Agent Manager to open the session{result.visibility === 'public' ? '' : ' — an approved user can read it even though the dataset is gated'}.
             </p>
             <ul className="share-facts">

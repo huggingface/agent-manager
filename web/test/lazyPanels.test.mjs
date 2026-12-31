@@ -194,7 +194,7 @@ try {
     // One literal only that panel's module contains — a dynamic import that
     // merely wraps an unchanged graph would leave these in the entry.
     for (const [panel, marker] of [
-      ['FilesPane', 'files-body'], ['TracePane', 'trace-body'], ['SettingsView', 'Defaults to your system setting.'],
+      ['FilesPane', 'files-body'], ['TracePane', 'trace-body'], ['SettingsView', 'Continue unfinished work'],
       ['ApiLog', 'al-tbl'], ['CronSettings', 'cron-form'], ['UsagePanel', 'usage-card'], ['SkillsEditor', 'skills-list'],
     ]) assert.ok(!entry.includes(marker), `${panel} code is still in the entry chunk ("${marker}")`);
     // And the deferred panels do no background work while unopened.
@@ -211,20 +211,20 @@ try {
     await openSettings(page);
     await page.locator('.settings-page .setting-row').first().waitFor({ timeout: 10_000 });
     assert.equal(requests(chunkOf('SettingsView')).length, 1);
-    assert.equal(requests(/UsagePanel|ApiLog|CronSettings|SkillsEditor/).length, 0, 'subpages came with the General page');
-    for (const [label, marker, chunk] of [['Usage', FRAME.usage, 'UsagePanel'], ['API log', FRAME.apilog, 'ApiLog'], ['Skills', MARK.skills, 'SkillsEditor'], ['Cron', MARK.cron, 'CronSettings']]) {
+    assert.equal(requests(/UsagePanel|ApiLog|CronSettings|SkillsEditor/).length, 0, 'subpages came with the Preferences page');
+    for (const [label, marker, chunk] of [['Usage', FRAME.usage, 'UsagePanel'], ['API log', FRAME.apilog, 'ApiLog'], ['Skills', MARK.skills, 'SkillsEditor'], ['Schedules', MARK.cron, 'CronSettings']]) {
       await tab(page, label);
       await page.locator(marker).first().waitFor({ timeout: 10_000 });
       assert.equal(requests(chunkOf(chunk)).length, 1, `${chunk} fetched once`);
     }
-    await tab(page, 'General');
+    await tab(page, 'Preferences');
     await tab(page, 'Usage');
     await page.locator('.usage').waitFor();
     await page.locator('.brand .icon-btn[title="Back"]').click();
     await page.locator('.app:not(.settings)').waitFor();
     assert.equal(await page.locator('.app.settings').count(), 0);
     await openSettings(page);
-    await tab(page, 'Cron');
+    await tab(page, 'Schedules');
     await page.locator('.cron-form').waitFor();
     assert.equal(requests(chunkOf('SettingsView')).length, 1, 'Settings reopened without a second fetch');
     assert.equal(requests(chunkOf('UsagePanel')).length, 1);
@@ -348,8 +348,8 @@ try {
     await page.locator('.app.settings .settings-nav .settings-navitem').first().waitFor();
     assert.equal(await page.locator('.app.settings .lazy-panel[aria-busy="true"]').count(), 1, 'the page body reserved its place');
     assert.equal(await page.locator('.app.app-suspended').count(), 1);
-    await tab(page, 'Cron');
-    assert.ok(await page.locator('.settings-navitem.active', { hasText: 'Cron' }).isVisible(), 'tabs work before the code is here');
+    await tab(page, 'Schedules');
+    assert.ok(await page.locator('.settings-navitem.active', { hasText: 'Schedules' }).isVisible(), 'tabs work before the code is here');
     await page.locator('.brand .icon-btn[title="Back"]').click();
     await page.locator('.app:not(.settings)').waitFor();
     release();

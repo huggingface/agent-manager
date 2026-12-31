@@ -3,7 +3,7 @@
 Two things in Agent Manager are edited and saved from the browser, and they have
 deliberately different policies.
 
-- **Settings** — the configuration in Settings → General and the descriptions of
+- **Settings** — the configuration in Preferences and Artifacts & compute and the descriptions of
   the injected secrets — save **immediately**. There is no debounce, no
   save-on-blur, no save-on-close and no Apply button. A valid change is sent as
   soon as it is made.

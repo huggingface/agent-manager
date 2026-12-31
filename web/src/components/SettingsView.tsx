@@ -1,5 +1,5 @@
 import CodexSharedSessions from './CodexSharedSessions';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isPassive, isRemote, type BoardInfo, type BoardLink, type Cli, type Session } from '../types';
 import type { PendingBoardSignIn } from '../lib/boardLink';
 import * as api from '../api';
@@ -9,14 +9,14 @@ import {
   configSaver, secretsSaver, saverFor, settingsSlot, subscribeSettings, noteServerRead,
   pendingSettings, overwriteSettings, adoptServerSettings, type Kind,
 } from '../lib/settingsSaves';
-import { SunGlyph, MoonGlyph, RefreshGlyph, RefreshOffGlyph, InfoGlyph } from './icons';
+import { AmMark, RefreshGlyph } from './icons';
 import Logo from './Logo';
 import DeprecatedNotice, { deprecationNote } from './DeprecatedNotice';
 import LazyPanel from './LazyPanel';
-import type { SettingsPage as Page } from './SettingsShell';
+import { SettingsIndex, type SettingsPage as Page } from './SettingsShell';
 
 // Each subpage is its own chunk, fetched the first time its tab is opened; the
-// General page is this module. Module-level so the loader cache keys on them.
+// shared settings and save logic live in this module. Module-level so the loader cache keys on them.
 const loadUsage = () => import('./UsagePanel');
 const loadApiLog = () => import('./ApiLog');
 const loadSkills = () => import('./SkillsEditor');
@@ -188,12 +188,12 @@ export function PushRow() {
 
   return (
     <>
-      <div className="setting-row" style={{ marginTop: 12 }}>
+      <div className="setting-row" id="pref-push" tabIndex={-1}>
         <div>
-          <div className="s-label">Notifications</div>
+          <div className="s-label">Push notifications</div>
           <div className="s-help">
-            Agents can message this device when you explicitly ask them to ("notify me when the tests pass").
-            On iPhone: add the app to your Home Screen first, then enable here.
+            Agents can notify you on request.
+            {state === 'off' && ' On iPhone, add this app to your Home Screen first.'}
           </div>
           {note && <div className="s-help" style={{ marginTop: 6 }}>{note}</div>}
         </div>
@@ -203,35 +203,90 @@ export function PushRow() {
           <span className="s-muted">not supported here</span>
         ) : state === 'denied' ? (
           <span className="s-muted">blocked in browser settings</span>
-        ) : state === 'on' ? (
-          <span className="confirm-del">
-            <button className="btn-ghost" onClick={test}>Send test</button>
-            <button className="btn-ghost" onClick={disable}>Disable</button>
-          </span>
         ) : (
-          <button className="btn-ghost" disabled={state === 'busy' || state === 'checking'} onClick={enable}>
-            {state === 'busy' ? '…' : 'Enable on this device'}
-          </button>
+          <span className="confirm-del">
+            {state === 'on' && <button className="btn-ghost" onClick={test}>Send test</button>}
+            <Switch label="Push notifications" on={state === 'on'} disabled={state === 'busy' || state === 'checking'}
+              toggle={state === 'on' ? disable : enable} />
+          </span>
         )}
       </div>
     </>
   );
 }
 
+function Switch({ label, on, disabled, toggle }: {
+  label: string; on: boolean; disabled?: boolean; toggle: () => void;
+}) {
+  return <button className="settings-switch" role="switch" aria-checked={on} aria-label={label}
+    disabled={disabled} onClick={toggle} />;
+}
+
+type Theme = 'light' | 'dark' | 'system';
+
+function ThemePreview({ dark = false }: { dark?: boolean }) {
+  return (
+    <span className={`theme-mini${dark ? ' dark' : ''}`}>
+      <span className="theme-window">
+        <span className="theme-head"><AmMark /><b /><b /><b /></span>
+        <span className="theme-list">{[1, 2, 3, 4].map(n => <span key={n}><i /><b /></span>)}</span>
+        <span className="theme-lines">
+          {[[8, 40], [17, 45, 16], [34, 14], [7, 29], [25, 39]].map((widths, i) => (
+            <span key={i}>{widths.map(w => <i key={w} style={{ width: `${w}%` }} />)}</span>
+          ))}
+        </span>
+      </span>
+    </span>
+  );
+}
+
+function Themes({ theme, onTheme }: { theme: Theme; onTheme: (theme: Theme) => void }) {
+  return (
+    <div className="theme-options" role="group" aria-label="Theme" id="pref-theme" tabIndex={-1}>
+      {(['light', 'dark', 'system'] as const).map(t => (
+        <button key={t} aria-pressed={theme === t} onClick={() => onTheme(t)}>
+          <span className="theme-sample" aria-hidden="true">
+            {t !== 'dark' && <ThemePreview />}
+            {t !== 'light' && <ThemePreview dark />}
+          </span>
+          <span className="theme-label">{t[0].toUpperCase() + t.slice(1)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function EnvironmentSkill() {
+  const [content, setContent] = useState('');
+  const [error, setError] = useState(false);
+  return (
+    <details className="environment-skill" onToggle={e => {
+      if (!e.currentTarget.open) return;
+      setContent('');
+      setError(false);
+      api.getSkill('environment.md').then(skill => setContent(skill.content)).catch(() => setError(true));
+    }}>
+      <summary>View environment skill</summary>
+      {error ? <p role="alert">Could not load the environment skill.</p> : <pre>{content || 'Loading…'}</pre>}
+    </details>
+  );
+}
+
+const isAgent = (c: Cli) => c.id !== 'shell' && !isPassive(c.id) && !isRemote(c.id);
+
 export default function SettingsView({
-  page, onClose, theme, onToggleTheme, clis, onClisChanged, info, onShowWelcome, demoMode, onToggleDemo,
+  page, onClose, theme, onTheme, clis, onClisChanged, info, demoMode, onToggleDemo,
   onOpenSharedTrace, boards = [], boardLinks = [], sessions = [], onBoardsChanged, onSignInBoard, onAuthorizeBoard,
 }: {
   page: Page;
   /** Closing from inside a page (a shared trace opened). The shell owns the tabs. */
   onClose: () => void;
-  theme: 'light' | 'dark';
-  onToggleTheme: () => void;
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
   clis: Cli[];
   /** Re-read the CLI catalog: an in-place update changes the versions above. */
   onClisChanged?: () => void;
   info: Info | null;
-  onShowWelcome?: () => void;
   /** Pull a session someone shared as a Hub dataset and open it as a trace. */
   onOpenSharedTrace?: (repo: string) => Promise<void>;
   demoMode?: boolean;
@@ -282,12 +337,6 @@ export default function SettingsView({
       setNotes(d.notes || {});
     }).catch(() => {});
   }, []);
-  // One-line textareas that grow with their content.
-  const grow = (el: HTMLTextAreaElement) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px`; };
-  const growRef = (el: HTMLTextAreaElement | null) => { if (el) grow(el); };
-  useEffect(() => {
-    document.querySelectorAll<HTMLTextAreaElement>('textarea.secret-desc').forEach(grow);
-  }, [secretKeys]);
   // Every change is sent the moment it is made: no debounce to sit out, no blur
   // to remember, nothing left unsaved by closing the panel. While a write is out
   // the newest value waits in one slot and follows it the instant it settles —
@@ -355,6 +404,7 @@ export default function SettingsView({
   // sessions running the binary it replaces (a live CLI keeps the executable it
   // was exec'd with).
   const [cu, setCu] = useState<api.CliUpdateStatus | null>(null);
+  const [agentDetails, setAgentDetails] = useState<string | null>(null);
   const [cuAsk, setCuAsk] = useState<string | null>(null);
   const [cuErr, setCuErr] = useState('');
   const loadCu = useCallback(() => api.getCliUpdate().then(setCu).catch(() => {}), []);
@@ -390,126 +440,137 @@ export default function SettingsView({
       else setRelaunch({ msg: `Couldn't relaunch (${r.reason}).` });
     } catch { setRelaunch({ msg: 'Request failed.' }); }
   };
-  // The shell around these pages (Back, title, tabs) is SettingsShell, rendered
-  // by App so it is there before this module is.
+
+  const index = useContext(SettingsIndex);
+  const hasDemo = !!onToggleDemo;
+  const hasTrace = !!onOpenSharedTrace;
+  useEffect(() => {
+    index([
+      { page: 'general', label: 'Theme', keywords: 'appearance light dark system', target: 'pref-theme' },
+      { page: 'general', label: 'Push notifications', target: 'pref-push' },
+      { page: 'general', label: 'Auto-archive after', keywords: 'inactive sessions', target: 'pref-archive' },
+      { page: 'general', label: 'Restore sessions after a reboot', keywords: 'restart continue unfinished work', target: 'pref-revive' },
+      ...hasDemo ? [{ page: 'general' as const, label: 'Demo mode', target: 'pref-demo' }] : [],
+      ...clis.filter(isAgent).map(c => ({ page: 'agents' as const, label: c.label, keywords: 'cli update setup', target: 'agent-' + c.id })),
+      ...hasTrace ? [{ page: 'agents' as const, label: 'Open a shared trace', target: 'shared-trace' }] : [],
+      { page: 'cron', label: 'Cron jobs', keywords: 'scheduled prompts' },
+      { page: 'boards', label: 'Board invites', keywords: 'personal external' },
+      { page: 'compute', label: 'Web artifacts', keywords: 'visibility public private', target: 'artifacts' },
+      { page: 'compute', label: 'HF Jobs', keywords: 'cost threshold GPU', target: 'jobs' },
+      { page: 'maintenance', label: 'Update CLIs', keywords: 'relaunch factory reboot', target: 'update-clis' },
+      { page: 'maintenance', label: 'Update Agent Manager', keywords: 'rebuild', target: 'update-app' },
+      { page: 'maintenance', label: 'Storage', keywords: 'bucket home space', target: 'storage' },
+      ...info?.devPreview ? [{ page: 'maintenance' as const, label: 'Dev preview', target: 'dev-preview' }] : [],
+      ...secretKeys.map(k => ({ page: 'secrets' as const, label: k, target: 'secret-' + k })),
+    ]);
+  }, [index, clis, info?.devPreview, secretKeys, hasDemo, hasTrace]);
+
+  const configFlag = (
+    <SaveFlag kind="config" onAdopt={(theirs) => {
+      const taken = theirs as api.AmConfig;
+      cfgAsked.current = JSON.stringify(taken);
+      setUsdDraft(null);
+      setCfg(taken);
+    }} />
+  );
   return (
     <>
         {page === 'general' && (
           <div className="settings-page">
-            <h2>General</h2>
+            <h2>Preferences</h2>
+            <h3>This device</h3>
+            <Themes theme={theme} onTheme={onTheme} />
+            <PushRow />
 
-            {/* Only on a dev-preview Space (/api/info.devPreview). Here rather than
-                in a tab of its own: this page is already a lazy chunk, and the
-                entry has no room for another tab. */}
-            {info?.devPreview && (
-              <section className="devpv-section" id="dev-preview" data-testid="dev-preview-section">
-                <h3>Dev preview</h3>
-                <p className="s-help">
-                  Run an open pull request of <span className="mono">{info.devPreview.repo}</span>, or a stack of them
-                  merged onto main in the order you pick, on this Space without a rebuild. Switching restarts the app
-                  server, which restarts every running agent. Only this dev Space has this section.
-                </p>
-                <LazyPanel load={loadPreview} what="the preview panel" render={(m) => <m.default />} />
-              </section>
-            )}
-
-            <div className="setting-row">
-              <div><div className="s-label">Theme</div><div className="s-help">Defaults to your system setting.</div></div>
-              <button className="btn-ghost" onClick={onToggleTheme}>{theme === 'dark' ? <><MoonGlyph /> Dark</> : <><SunGlyph /> Light</>}</button>
-            </div>
-
-            {/* Opening someone else's shared session. This used to be a widget
-                in the sidebar, which is a lot of standing furniture for
-                something you do when a link arrives — and the sidebar is for
-                agents that exist. It is the one thing the Files pane's trace
-                viewer cannot do (that reads files in the workspace; this pulls a
-                dataset off the Hub), so it moved rather than went away. */}
-            {onOpenSharedTrace && (
-              <div className="setting-row row-top">
-                <div>
-                  <div className="s-label">Open a shared trace</div>
-                  <div className="s-help">
-                    Paste the dataset id or URL someone sent you. Private and gated shares work
-                    too — this Space downloads with its own token.
+            <h3>Sessions{configFlag}</h3>
+            <ReadErrorNote kind="config" />
+            <DerivedNote kind="config" />
+            {cfg && (
+              <>
+                <div className="setting-row">
+                  <div>
+                    <label className="s-label" htmlFor="pref-archive">Auto-archive after</label>
+                    <div className="s-help">Find inactive sessions under Archived in the sidebar.</div>
                   </div>
-                  <input
-                    className="cfg-input trace-open"
-                    placeholder="user/session-name — or the dataset URL"
-                    value={sharedTrace}
-                    disabled={sharedTraceBusy}
-                    onChange={(e) => { setSharedTrace(e.target.value); setSharedTraceErr(null); }}
-                    onKeyDown={(e) => { if (e.key === 'Enter') openSharedTrace(); }}
-                  />
-                  {sharedTraceErr && <div className="s-help s-err" role="alert">{sharedTraceErr}</div>}
+                  <select className="cfg-input archive-after" id="pref-archive" value={cfg.archive.after}
+                    onChange={e => setCfg({ ...cfg, archive: { after: e.target.value as typeof cfg.archive.after } })}>
+                    <option value="week">1 week</option>
+                    <option value="month">1 month</option>
+                    <option value="never">Never</option>
+                  </select>
                 </div>
-                <button
-                  className="btn-ghost"
-                  disabled={sharedTraceBusy || !sharedTrace.trim()}
-                  onClick={openSharedTrace}
-                >{sharedTraceBusy ? 'Fetching…' : 'Open'}</button>
-              </div>
+                <div className="setting-row" id="pref-revive" tabIndex={-1}>
+                  <div>
+                    <div className="s-label">Restore sessions after a reboot</div>
+                    <div className="s-help">Include agents you used recently and any with running jobs.</div>
+                  </div>
+                  <span className="cfg-ctl">
+                    <div className="seg cfg-seg" role="group" aria-label="Restore sessions after a reboot">
+                      <button aria-pressed={!cfg.revive.enabled}
+                        className={!cfg.revive.enabled ? 'on' : ''}
+                        onClick={() => setCfg({ ...cfg, revive: { ...cfg.revive, enabled: false } })}
+                      >Off</button>
+                      {([1, 3, 7] as const).map((d) => (
+                        <button
+                          key={d} aria-pressed={cfg.revive.enabled && cfg.revive.days === d}
+                          className={cfg.revive.enabled && cfg.revive.days === d ? 'on' : ''}
+                          onClick={() => setCfg({ ...cfg, revive: { ...cfg.revive, enabled: true, days: d } })}
+                        >{d === 1 ? '1 day' : `${d} days`}</button>
+                      ))}
+                    </div>
+                  </span>
+                </div>
+                {cfg.revive.enabled && (
+                  <div className="setting-row">
+                    <div>
+                      <div className="s-label">Continue unfinished work</div>
+                      <div className="s-help">Send restored agents a prompt to pick up where they left off.</div>
+                    </div>
+                    <Switch label="Continue unfinished work" on={cfg.revive.continue !== false}
+                      toggle={() => setCfg({ ...cfg, revive: { ...cfg.revive, continue: cfg.revive.continue === false } })} />
+                  </div>
+                )}
+              </>
             )}
-
-            {onShowWelcome && (
-              <div className="setting-row">
-                <div><div className="s-label">Welcome guide</div><div className="s-help">A quick tour of how the tool works.</div></div>
-                <button className="btn-ghost" onClick={onShowWelcome}>Show guide</button>
-              </div>
-            )}
-
             {onToggleDemo && (
-              <div className="setting-row">
+              <div className="setting-row" id="pref-demo" tabIndex={-1}>
                 <div>
-                  <div className="s-label">Demo mode{demoMode && <span className="save-flag">on</span>}</div>
-                  <div className="s-help">Hides your current sessions from the sidebar so the Space looks fresh. Nothing is deleted, logins and secrets stay valid, and anything you start while it's on stays visible. Turn it off to bring everything back.</div>
+                  <div className="s-label">Demo mode</div>
+                  <div className="s-help">Hide current sessions without deleting them.</div>
                 </div>
-                <button className={demoMode ? 'btn-primary' : 'btn-ghost'} onClick={onToggleDemo}>
-                  {demoMode ? 'Deactivate demo mode' : 'Start demo mode'}
-                </button>
+                <Switch label="Demo mode" on={!!demoMode} toggle={onToggleDemo} />
               </div>
             )}
+          </div>
+        )}
 
-            <h3>Agents</h3>
-            <div className="s-help">A coloured dot means the agent is configured and ready. Log in once inside a session (or set a key as a Space secret) — credentials persist on the bucket across restarts and all sessions.</div>
+        {page === 'agents' && (
+          <div className="settings-page">
+            <h2>Agents</h2>
             <div className="agent-rows">
-              {/* Only the CLIs this Space installs and you sign into. Shell needs
-                  no credentials; files/trace are panels rather than processes; a
-                  remote agent authenticates wherever it actually runs, so its
-                  readiness was never ours to report. */}
-              {clis.filter((c) => c.id !== 'shell' && !isPassive(c.id) && !isRemote(c.id)).map((c) => {
+              <div className="agent-row agent-head" aria-hidden="true"><span>Agent</span><span>Version</span><span>Status</span></div>
+              {clis.filter(isAgent).map((c) => {
                 const ready = c.available && c.ready;
                 const upd = cuItems.get(c.id);
                 const noUpd = cuExcluded.get(c.id);
                 const mine = cu?.runningId === c.id;
                 const asking = cuAsk === c.id;
+                const expanded = agentDetails === c.id;
                 const panes = upd?.willRestart || [];
                 const working = panes.filter((p) => p.state === 'working').length;
                 const stale = (cu?.stale || []).filter((p) => p.cli === c.id);
                 return (
-                  <div key={c.id} className="agent-row-wrap">
+                  <div key={c.id} id={'agent-' + c.id} tabIndex={-1} className="agent-row-wrap">
                     <div className="agent-row">
-                      <span
-                        className="status"
-                        style={ready
-                          ? { background: c.color }
-                          : { background: 'var(--muted)', opacity: 0.4 }}
-                      />
-                      <Logo cli={c.id} size={14} tint={c.color} />
-                      <span className="ar-name">{c.label}</span>
-                      <DeprecatedNotice note={deprecationNote(c)} />
-                      <span className="spacer" />
-                      {c.available && c.version && <span className="ar-ver mono">v{c.version}</span>}
-                      <span className={`ar-state${ready ? ' ok' : ''}`}>{!c.available ? 'unavailable' : ready ? 'ready' : 'needs setup'}</span>
-                      {/* fixed slot so version/state columns align across rows */}
-                      <span className="ar-info">
-                        {c.available && !ready && c.setup && (
-                          <span className="tip" tabIndex={0} data-tip={c.setup}><InfoGlyph className="tip-i" /></span>
-                        )}
+                      <span className="ar-identity">
+                        <Logo cli={c.id} size={20} tint={c.color} />
+                        <span className="ar-name">{c.label}</span>
+                        <DeprecatedNotice note={deprecationNote(c)} />
                       </span>
-                      {/* One question per row, asked once: can this be updated
-                          in place? The struck-through arrow answers "no, and
-                          here is why" — an (i) here would collide with the
-                          credentials (i) one column to its left. */}
+                      <span className="ar-ver mono">{c.available && c.version ? c.version : '—'}</span>
+                      <span className={`ar-state${ready ? ' ok' : ''}`}>
+                        {!c.available ? 'Unavailable' : ready ? 'Ready' : 'Needs setup'}
+                      </span>
                       <span className="ar-upd">
                         {upd && (
                           <button
@@ -518,15 +579,21 @@ export default function SettingsView({
                             aria-label={`Update ${c.label}`}
                             disabled={!!cu?.runningId}
                             onClick={() => { setCuErr(''); loadCu(); setCuAsk(asking ? null : c.id); }}
-                          ><RefreshGlyph /></button>
+                          >{mine ? 'Updating…' : 'Update'}</button>
                         )}
-                        {noUpd && (
-                          <span className="tip ar-upd-mark" tabIndex={0}
-                            data-tip={`Not updatable from here — ${noUpd.reason}.`}
-                          ><RefreshOffGlyph /></span>
-                        )}
+                        <button className="ar-detail" aria-expanded={expanded}
+                          aria-label={`Details for ${c.label}`} onClick={() => setAgentDetails(expanded ? null : c.id)}>
+                          <span aria-hidden="true">›</span>
+                        </button>
                       </span>
                     </div>
+                    {expanded && (
+                      <div className="s-help ar-help">
+                        {c.available ? c.setup || 'Sign in inside a session or configure a key in your Space secrets.'
+                          : 'This CLI is unavailable on this Space.'}
+                        {noUpd && <div>Cannot update here. {noUpd.reason}</div>}
+                      </div>
+                    )}
 
                     {asking && upd && !cu?.runningId && (
                       <div className={`cu-confirm${working ? ' hot' : ''}`}>
@@ -595,7 +662,8 @@ export default function SettingsView({
             </div>
             {cuErr && <div className="s-warn">{cuErr}</div>}
             {cu && (
-              <div className="s-help cu-foot">
+              <details className="s-help cu-foot">
+                <summary>How CLI updates work</summary>
                 {info?.spaceId ? (
                   <>
                     Updates install into <span className="mono">{cu.prefix || 'the npm prefix'}</span>, which is container
@@ -620,61 +688,88 @@ export default function SettingsView({
                     )} Restart Agent Manager to pick up a new version.
                   </>
                 )}
+              </details>
+            )}
+            <h3>Shared sessions</h3>
+            {onOpenSharedTrace && (
+              <div className="setting-row row-top">
+                <div>
+                  <div className="s-label">Open a shared trace</div>
+                  <div className="s-help">
+                    Paste the dataset id or URL someone sent you. Private and gated shares work
+                    too — this Space downloads with its own token.
+                  </div>
+                  <input
+                    id="shared-trace" aria-label="Shared trace" className="cfg-input trace-open"
+                    placeholder="user/session-name — or the dataset URL"
+                    value={sharedTrace}
+                    disabled={sharedTraceBusy}
+                    onChange={(e) => { setSharedTrace(e.target.value); setSharedTraceErr(null); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') openSharedTrace(); }}
+                  />
+                  {sharedTraceErr && <div className="s-help s-err" role="alert">{sharedTraceErr}</div>}
+                </div>
+                <button
+                  className="btn-ghost"
+                  disabled={sharedTraceBusy || !sharedTrace.trim()}
+                  onClick={openSharedTrace}
+                >{sharedTraceBusy ? 'Fetching…' : 'Open'}</button>
               </div>
             )}
+            <CodexSharedSessions />
+          </div>
+        )}
 
-            <h3>Secrets &amp; variables<SaveFlag kind="secrets" onAdopt={(theirs) => {
+        {page === 'secrets' && (
+          <div className="settings-page">
+            <h2>Secrets &amp; variables<SaveFlag kind="secrets" onAdopt={(theirs) => {
               const taken = (theirs || {}) as Record<string, string>;
               notesAsked.current = JSON.stringify(taken);
               setNotes(taken);
-            }} /></h3>
+            }} /></h2>
             <ReadErrorNote kind="secrets" />
             <DerivedNote kind="secrets" />
-            <div className="s-help">Detected by diffing the runtime environment against a build-time snapshot — names only, never values. Describe what each is for (saved automatically); this publishes an <span className="mono">environment</span> skill so every agent knows what's available.</div>
+            <p className="s-help">Agents can read these descriptions in the environment skill. Leave out secret values.</p>
             {secretKeys.length === 0 ? (
               <div className="s-muted" style={{ marginTop: 8 }}>None detected.</div>
             ) : (
               <div className="secret-list">
                 {secretKeys.map((k) => (
                   <div key={k} className="secret-row">
-                    <div className="secret-name mono">{k}</div>
-                    <textarea
+                    <label htmlFor={'secret-' + k} className="secret-name mono">{k}</label>
+                    <textarea id={'secret-' + k}
                       className="secret-desc"
                       placeholder="What is this used for?"
                       rows={1}
                       value={notes[k] || ''}
-                      ref={growRef}
-                      onChange={(e) => { setNotes((n) => ({ ...n, [k]: e.target.value })); grow(e.currentTarget); }}
+                      onChange={(e) => setNotes({ ...notes, [k]: e.target.value })}
                     />
                   </div>
                 ))}
               </div>
             )}
+            <EnvironmentSkill />
+          </div>
+        )}
 
-            <h3>Agent output &amp; compute<SaveFlag kind="config" onAdopt={(theirs) => {
-              const taken = theirs as api.AmConfig;
-              cfgAsked.current = JSON.stringify(taken);
-              setUsdDraft(null);
-              setCfg(taken);
-            }} /></h3>
+        {page === 'compute' && (
+          <div className="settings-page">
+            <h2>Artifacts &amp; compute{configFlag}</h2>
             <ReadErrorNote kind="config" />
             <DerivedNote kind="config" />
             <div className="s-help">Both policies are published to agents through the <span className="mono">environment</span> skill.</div>
             {cfg && (
               <>
-                <div className="setting-row">
+                <h3>Artifacts</h3>
+                <div className="setting-row" id="artifacts" tabIndex={-1}>
                   <div>
                     <div className="s-label">Web artifacts</div>
-                    <div className="s-help">Agents render rich results (reports, dashboards, visualizations) as HTML pages and publish them to a central artifacts Space with an index and direct links per page.</div>
+                    <div className="s-help">Let agents publish HTML reports and dashboards to a shared Space.</div>
                   </div>
-                  <span className="cfg-ctl">
-                    <div className="seg cfg-seg">
-                      <button className={cfg.artifacts.enabled ? 'on' : ''} onClick={() => setCfg({ ...cfg, artifacts: { ...cfg.artifacts, enabled: true } })}>on</button>
-                      <button className={!cfg.artifacts.enabled ? 'on' : ''} onClick={() => setCfg({ ...cfg, artifacts: { ...cfg.artifacts, enabled: false } })}>off</button>
-                    </div>
-                  </span>
+                  <Switch label="Web artifacts" on={cfg.artifacts.enabled}
+                    toggle={() => setCfg({ ...cfg, artifacts: { ...cfg.artifacts, enabled: !cfg.artifacts.enabled } })} />
                 </div>
-                <div className={cfg.artifacts.enabled ? undefined : 'cfg-off'}>
+                <fieldset className="artifact-options" disabled={!cfg.artifacts.enabled}>
                   <div className="setting-row">
                     <div>
                       <div className="s-label">Artifacts Space</div>
@@ -682,7 +777,7 @@ export default function SettingsView({
                     </div>
                     <span className="cfg-ctl">
                       <input
-                        className="cfg-input mono"
+                        aria-label="Artifacts Space" className="cfg-input mono"
                         placeholder={cfg.defaultArtifactsSpace || 'user/agent-artifacts'}
                         value={cfg.artifacts.space}
                         onChange={(e) => setCfg({ ...cfg, artifacts: { ...cfg.artifacts, space: e.target.value } })}
@@ -696,16 +791,17 @@ export default function SettingsView({
                     </div>
                     <span className="cfg-ctl">
                       <div className="seg cfg-seg">
-                        <button className={cfg.artifacts.visibility === 'public' ? 'on' : ''} onClick={() => setCfg({ ...cfg, artifacts: { ...cfg.artifacts, visibility: 'public' } })}>public</button>
-                        <button className={cfg.artifacts.visibility === 'private' ? 'on' : ''} onClick={() => setCfg({ ...cfg, artifacts: { ...cfg.artifacts, visibility: 'private' } })}>private</button>
+                        <button aria-pressed={cfg.artifacts.visibility === 'public'} className={cfg.artifacts.visibility === 'public' ? 'on' : ''} onClick={() => setCfg({ ...cfg, artifacts: { ...cfg.artifacts, visibility: 'public' } })}>public</button>
+                        <button aria-pressed={cfg.artifacts.visibility === 'private'} className={cfg.artifacts.visibility === 'private' ? 'on' : ''} onClick={() => setCfg({ ...cfg, artifacts: { ...cfg.artifacts, visibility: 'private' } })}>private</button>
                       </div>
                     </span>
                   </div>
-                </div>
+                </fieldset>
+                <h3>HF Jobs</h3>
                 <div className="setting-row">
                   <div>
-                    <div className="s-label">Ask before HF Jobs above</div>
-                    <div className="s-help">Agents run expensive compute (GPU, long batch work) as HF Jobs. Above this estimated cost they must ask you first. 0 means always ask.</div>
+                    <label className="s-label" htmlFor="jobs">Ask before spending more than</label>
+                    <div className="s-help">Agents ask for approval above this estimated cost per job. Set $0 to always ask.</div>
                     {usdDraft !== null && usdValue === null && (
                       <div className="s-help cfg-bad-note">Not a number yet — the saved threshold is still ${cfg.jobs.askAboveUsd}.</div>
                     )}
@@ -714,7 +810,7 @@ export default function SettingsView({
                     <span className="mono cfg-usd">$</span>
                     <input
                       className={`cfg-input cfg-num mono${usdDraft !== null && usdValue === null ? ' cfg-bad' : ''}`}
-                      type="number" min={0} step={1}
+                      id="jobs" type="number" min={0} step={1}
                       value={usdText}
                       onChange={(e) => {
                         const typed = e.target.value;
@@ -729,79 +825,27 @@ export default function SettingsView({
                     />
                   </span>
                 </div>
-
-                <div className="setting-row">
-                  <div>
-                    <div className="s-label">Restart sessions after a reboot</div>
-                    <div className="s-help">
-                      When the Space wakes or reboots, sessions that were running come back on their own: the ones
-                      you sent something to within this window, plus any that still had a command or background
-                      job running. Agents resume their own conversation; nothing you sent is re-sent.
-                    </div>
-                  </div>
-                  <span className="cfg-ctl">
-                    <div className="seg cfg-seg">
-                      {([1, 3, 7] as const).map((d) => (
-                        <button
-                          key={d}
-                          className={cfg.revive.enabled && cfg.revive.days === d ? 'on' : ''}
-                          onClick={() => setCfg({ ...cfg, revive: { ...cfg.revive, enabled: true, days: d } })}
-                        >{d === 1 ? '1 day' : `${d} days`}</button>
-                      ))}
-                      <button
-                        className={!cfg.revive.enabled ? 'on' : ''}
-                        onClick={() => setCfg({ ...cfg, revive: { ...cfg.revive, enabled: false } })}
-                      >off</button>
-                    </div>
-                  </span>
-                </div>
-                {cfg.revive.enabled && (
-                  <div className="setting-row">
-                    <div>
-                      <div className="s-label">Tell restarted agents to continue</div>
-                      <div className="s-help">
-                        A restart stops whatever an agent was doing — tool calls, background listeners. Once each
-                        restarted agent is ready, Agent Manager sends it one message saying so, and it picks up an
-                        unfinished turn by itself. Off: they wait for you.
-                      </div>
-                    </div>
-                    <span className="cfg-ctl">
-                      <div className="seg cfg-seg">
-                        {([true, false] as const).map((on) => (
-                          <button
-                            key={String(on)}
-                            className={(cfg.revive.continue !== false) === on ? 'on' : ''}
-                            onClick={() => setCfg({ ...cfg, revive: { ...cfg.revive, continue: on } })}
-                          >{on ? 'on' : 'off'}</button>
-                        ))}
-                      </div>
-                    </span>
-                  </div>
-                )}
-
-                <div className="setting-row">
-                  <div>
-                    <div className="s-label">Archive inactive sessions</div>
-                    <div className="s-help">Sessions with no activity beyond this window disappear from the sidebar and overview. Nothing is deleted; the "archived" checkbox in the sidebar brings them back.</div>
-                  </div>
-                  <span className="cfg-ctl">
-                    <div className="seg cfg-seg">
-                      {(['week', 'month', 'never'] as const).map((a) => (
-                        <button key={a} className={cfg.archive.after === a ? 'on' : ''} onClick={() => setCfg({ ...cfg, archive: { after: a } })}>
-                          {a === 'week' ? '1 week' : a === 'month' ? '1 month' : 'never'}
-                        </button>
-                      ))}
-                    </div>
-                  </span>
-                </div>
               </>
             )}
+          </div>
+        )}
 
-            <CodexSharedSessions />
-
-            <PushRow />
-
-            <div className="setting-row" style={{ marginTop: 12 }}>
+        {page === 'maintenance' && (
+          <div className="settings-page">
+            <h2>Maintenance</h2>
+            {info?.devPreview && (
+              <section className="devpv-section" id="dev-preview" tabIndex={-1} data-testid="dev-preview-section">
+                <h3>Dev preview</h3>
+                <p className="s-help">
+                  Run an open pull request of <span className="mono">{info.devPreview.repo}</span>, or a stack of them
+                  merged onto main in the order you pick, on this Space without a rebuild. Switching restarts the app
+                  server, which restarts every running agent. Only this dev Space has this section.
+                </p>
+                <LazyPanel load={loadPreview} what="the preview panel" render={(m) => <m.default />} />
+              </section>
+            )}
+            <h3>Updates</h3>
+            <div className="setting-row" id="update-clis" tabIndex={-1}>
               <div>
                 <div className="s-label">Update CLIs</div>
                 <div className="s-help">
@@ -829,7 +873,7 @@ export default function SettingsView({
             </div>
             {relaunch.msg && <div className="s-help" style={{ marginTop: 6 }}>{relaunch.msg}</div>}
 
-            <div className="setting-row">
+            <div className="setting-row" id="update-app" tabIndex={-1}>
               <div>
                 <div className="s-label">Update Agent Manager</div>
                 <div className="s-help">
@@ -866,7 +910,7 @@ export default function SettingsView({
                 credentials). Double-check the bucket is <b>Private</b>, or add an <span className="mono">HF_TOKEN</span> secret to enable the automatic check.
               </div>
             )}
-            <div className="kv">
+            <div className="kv" id="storage" tabIndex={-1}>
               <div><span>Space</span><b>{info?.spaceId || '—'}</b></div>
               <div><span>Durable storage</span><b className="mono">{info?.dataDir || '—'}</b></div>
               <div><span>Home</span><b className="mono">{info?.home || '—'}</b></div>
@@ -877,9 +921,9 @@ export default function SettingsView({
         )}
 
         {page === 'boards' && (
-          <div className="settings-page wide">
+          <div className="settings-page">
             <h2>Boards</h2>
-            <p className="s-help">Manage your embedded personal board, external Msgboard tabs, and saved member invites. Create and link agents directly from + Agents on each board.</p>
+            <p className="s-help">Use + Agents on a board to create or link agents.</p>
             <LazyPanel load={loadBoards} what="the boards page" render={(m) => (
               <m.default
                 boards={boards}
@@ -917,14 +961,14 @@ export default function SettingsView({
         {page === 'skills' && (
           <div className="settings-page wide">
             <h2>Skills</h2>
-            <p className="s-help">Reusable markdown/text skills. Saved skills are published as <span className="mono">SKILL.md</span> to every agent (Claude, Codex, Antigravity, opencode, pi, Hermes) and available in all new sessions. View renders markdown; Edit is plain text.</p>
+            <p className="s-help">Saved skills are available as <span className="mono">SKILL.md</span> to every agent in new sessions.</p>
             <LazyPanel load={loadSkills} what="the skills editor" render={(m) => <m.default />} />
           </div>
         )}
 
         {page === 'cron' && (
           <div className="settings-page wide cron-page">
-            <h2>Cron</h2>
+            <h2>Schedules</h2>
             <p className="s-help cron-intro">Send a prompt to an agent on a schedule. Jobs persist across Space restarts; if the named agent does not exist when a job fires, it is created first.</p>
             <LazyPanel load={loadCron} what="the cron page" render={(m) => <m.default clis={clis} />} />
           </div>

@@ -44,7 +44,7 @@ const cfg = {
 };
 export const getConfig = () => Promise.resolve(structuredClone(cfg));
 export const saveConfig = () => Promise.resolve({ ok: true });
-export const getSecrets = () => Promise.resolve({ detected: ['HF_TOKEN'], notes: { HF_TOKEN: 'Hub access.' } });
+export const getSecrets = () => Promise.resolve({ detected: ['HF_TOKEN', 'A_DIFFERENT_AND_MUCH_LONGER_NAME_FOR_A_VARIABLE'], notes: { HF_TOKEN: 'Hub access.' } });
 export const saveSecrets = () => Promise.resolve({ ok: true });
 export const checkUpdate = () => Promise.resolve({ ok: true, canUpdate: false, behind: false, current: 'abc1234' });
 export const runUpdate = () => Promise.resolve({ ok: true });
@@ -72,13 +72,18 @@ await build({
       const info = { dataDir: '/data', home: '/data/home', spaceId: 'me/space', ghostty: true, canRelaunch: true };
       // The shell (Back, title, tabs) and the page are two components in the
       // app too: App mounts the shell at once and the page's code on demand.
-      createRoot(document.getElementById('root')).render(
-        <SettingsShell page="general" onPage={() => {}} onClose={() => {}}>
-          <SettingsView page="general" onClose={() => {}}
-            theme="light" onToggleTheme={() => {}} clis={clis} info={info}
-            onShowWelcome={() => {}} demoMode={false} onToggleDemo={() => {}} />
-        </SettingsShell>,
-      );
+      function App() {
+        const [page, setPage] = React.useState('general');
+        const [theme, setTheme] = React.useState('light');
+        return (
+          <SettingsShell page={page} onPage={setPage} onClose={() => {}} onShowWelcome={() => {}}>
+            <SettingsView page={page} onClose={() => {}}
+              theme={theme} onTheme={setTheme} clis={clis} info={info}
+              demoMode={false} onToggleDemo={() => {}} />
+          </SettingsShell>
+        );
+      }
+      createRoot(document.getElementById('root')).render(<App />);
     `,
   },
   outfile: bundle,
@@ -123,8 +128,7 @@ try {
       const label = row.querySelector('.s-label').getBoundingClientRect();
       const ctl = row.querySelector('.cfg-ctl').getBoundingClientRect();
       return {
-        back: left('.brand .icon-btn'),
-        tab: left('.settings-navitem'),
+        menu: left('.settings-menu'),
         heading: left('.settings-page h2'),
         label: Math.round(label.left),
         control: Math.round(ctl.left),
@@ -135,13 +139,37 @@ try {
     });
 
     console.log(`a phone at ${width}px`);
-    check(`one gutter: back arrow, tabs, heading, label and control all start at x=${m.back}`,
+    check(`one gutter: menu button, heading, label and control all start at x=${m.menu}`,
       () => assert.deepEqual(
-        { tab: m.tab, heading: m.heading, label: m.label, control: m.control },
-        { tab: m.back, heading: m.back, label: m.back, control: m.back },
+        { heading: m.heading, label: m.label, control: m.control },
+        { heading: m.menu, label: m.menu, control: m.menu },
       ));
     check('nothing hangs past the scroller', () => assert.equal(m.scroll, m.client));
     check('a control sits under its label, not beside it', () => assert.ok(m.stacked));
+    await page.getByRole('button', { name: 'Settings menu' }).click();
+    const rail = await page.locator('.settings-navitem').first().boundingBox();
+    check('the menu shares the page gutter', () => assert.equal(rail.x, m.heading));
+    await page.getByRole('searchbox').fill('hf_token');
+    await page.getByRole('searchbox').press('Enter');
+    await page.waitForSelector('#secret-HF_TOKEN:focus');
+    const labelsAbove = await page.locator('.secret-desc').evaluateAll(els =>
+      els.every(el => el.labels[0]?.getBoundingClientRect().bottom <= el.getBoundingClientRect().top));
+    const fields = await page.locator('.secret-desc').evaluateAll(els =>
+      els.map(el => [el.offsetLeft, el.offsetWidth, el.offsetHeight]));
+    check('names above equal-size description fields', () => {
+      assert.ok(labelsAbove);
+      assert.equal(fields.length, 2);
+      assert.deepEqual(fields[0], fields[1]);
+    });
+    await page.keyboard.type('/');
+    const focused = await page.locator('#secret-HF_TOKEN:focus').count();
+    check('typing / in a description leaves focus in the field', () => assert.equal(focused, 1));
+    for (const label of ['Agents', 'Artifacts & compute', 'Maintenance']) {
+      await page.getByRole('button', { name: 'Settings menu' }).click();
+      await page.getByRole('button', { name: label, exact: true }).click();
+      const overflow = await page.locator('.settings-main').evaluate(m => m.scrollWidth - m.clientWidth);
+      check(label + ' is within the scroller', () => assert.equal(overflow, 0));
+    }
     await page.close();
     console.log('');
   }
@@ -149,6 +177,13 @@ try {
   // The stacking is a container query on the pane: at desktop width the two
   // columns must come back, or every row would be twice as tall for nothing.
   const page = await open(1200);
+  await page.getByRole('button', { name: 'System' }).click();
+  assert.equal(await page.locator('.theme-options [aria-pressed=true]').innerText(), 'System');
+  await page.keyboard.press('/');
+  await page.getByRole('searchbox').fill('Hub access');
+  await page.getByText('No settings found').waitFor();
+  await page.getByRole('searchbox').press('Escape');
+  await page.getByRole('button', { name: 'Preferences' }).click();
   const d = await page.evaluate(() => {
     const row = [...document.querySelectorAll('.setting-row')].find((r) => r.querySelector('.cfg-ctl'));
     const label = row.querySelector('.s-label').getBoundingClientRect();

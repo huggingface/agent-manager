@@ -45,7 +45,7 @@ export const switchDevPreview = (prs) => {
   return Promise.resolve(status);
 };
 export const rollbackDevPreview = () => { window.__calls.push(['rollback']); return Promise.resolve(status); };
-// What Settings → General asks for on load; nothing here is about the preview.
+// What Settings → Maintenance asks for on load; nothing here is about the preview.
 export const getConfig = () => Promise.resolve(null);
 export const getSecrets = () => Promise.resolve({ detected: [], notes: {} });
 export const checkUpdate = () => Promise.resolve({ ok: true });
@@ -78,12 +78,12 @@ await build({
         if (which === 'stack') r.render(bar(sum(stack, { kind: 'switch', state: 'running', step: 'build web' })));
         if (which === 'one') r.render(bar(sum(one)));
         if (which === 'pending') r.render(bar({ ...sum(main), restartPending: true, next: { ...stack, label: '#190 bbbbbbb + #182 aaaaaaa' } }));
-        const general = (info) => <SettingsShell page="general" onPage={() => {}} onClose={() => {}}>
-          <SettingsView page="general" onClose={() => {}} theme="light" onToggleTheme={() => {}} clis={[]} info={info} />
+        const general = (info) => <SettingsShell page="maintenance" onPage={() => {}} onClose={() => {}}>
+          <SettingsView page="maintenance" onClose={() => {}} theme="light" onTheme={() => {}} clis={[]} info={info} />
         </SettingsShell>;
         if (which === 'general-off') r.render(general({ dataDir: '/data' }));
         if (which === 'general-on') r.render(general({ dataDir: '/data', devPreview: sum(main) }));
-        if (which === 'shell-on') r.render(<SettingsShell page="general" onPage={() => {}} onClose={() => {}}><DevPreviewPanel /></SettingsShell>);
+        if (which === 'shell-on') r.render(<SettingsShell page="maintenance" onPage={() => {}} onClose={() => {}}><DevPreviewPanel /></SettingsShell>);
       };
     `,
   },
@@ -158,9 +158,9 @@ try {
     assert.equal(await page.getByTestId('dev-preview-pick').inputValue(), 'main');
     assert.match(await page.getByTestId('dev-preview-note').innerText(), /restarting into #190 bbbbbbb \+ #182 aaaaaaa/);
   });
-  await check('Settings → General has the Dev preview section only on a preview Space, and no extra tab', async () => {
+  await check('Settings → Maintenance has the Dev preview section only on a preview Space, and no extra tab', async () => {
     await render('general-off');
-    await page.getByRole('heading', { name: 'General' }).waitFor();
+    await page.getByRole('heading', { name: 'Maintenance' }).waitFor();
     await page.waitForTimeout(300);
     assert.equal(await page.getByTestId('dev-preview-section').count(), 0);
     await render('general-on');

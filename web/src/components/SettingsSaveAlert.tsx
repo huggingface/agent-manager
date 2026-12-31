@@ -11,16 +11,16 @@ import {
 // so. It stays until the change lands or is given up — this is not a toast.
 const LABEL: Record<Kind, string> = { config: 'A setting', secrets: 'A description' };
 
-export default function SettingsSaveAlert({ onOpen, hidden }: { onOpen: () => void; hidden?: boolean }) {
+export default function SettingsSaveAlert({ onOpen, visible }: { onOpen: (kind: Kind) => void; visible?: Kind }) {
   const cfg = useSaverState(configSaver);
   const secrets = useSaverState(secretsSaver);
   const slots = useSyncExternalStore(subscribeSettings,
     () => `${settingsSlot('config').conflict ? 'c' : ''}${settingsSlot('secrets').conflict ? 's' : ''}`,
     () => '');
   const failing: Kind[] = [];
-  if (cfg.status === 'error') failing.push('config');
-  if (secrets.status === 'error') failing.push('secrets');
-  if (hidden || failing.length === 0) return null;
+  if (visible !== 'config' && cfg.status === 'error') failing.push('config');
+  if (visible !== 'secrets' && secrets.status === 'error') failing.push('secrets');
+  if (failing.length === 0) return null;
   const kind = failing[0];
   const state = kind === 'config' ? cfg : secrets;
   const conflicted = !!settingsSlot(kind).conflict && !settingsSlot(kind).readError;
@@ -36,7 +36,7 @@ export default function SettingsSaveAlert({ onOpen, hidden }: { onOpen: () => vo
               ? `${LABEL[kind]} you changed was not saved — ${state.error}`
               : `${LABEL[kind]} you changed was not saved.`}
       </span>
-      <button className="mini-btn" onClick={onOpen}>Open settings</button>
+      <button className="mini-btn" onClick={() => onOpen(kind)}>Open settings</button>
       <button
         className="mini-btn primary"
         onClick={() => { void (conflicted ? overwriteSettings(kind) : saverFor(kind).retry()); }}

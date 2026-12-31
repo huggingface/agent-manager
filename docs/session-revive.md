@@ -1,7 +1,7 @@
 # Restarting sessions after a reboot
 
 A Space sleep, restart or rebuild ends every PTY the server owns. Two settings in
-**Settings → General** bring the working set back.
+**Settings → Preferences** bring the working set back.
 
 ## Which sessions come back (`revive.enabled`, `revive.days`)
 
@@ -78,7 +78,7 @@ sends it one message:
 - "Stopped before the restart" means stopped as of the last snapshot. A session
   stopped less than 30 s before the shutdown can still be revived and told.
 
-Turn it off with the **Tell restarted agents to continue** switch, or
+Turn it off with the **Continue unfinished work** switch, or
 `"revive": {"continue": false}` in `am-config.json`. Revived agents then wait
 for you, as before.
 
