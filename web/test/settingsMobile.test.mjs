@@ -116,7 +116,8 @@ const open = async (width) => {
 };
 
 async function checkUpdates(page) {
-  assert.equal(await page.locator('.settings-page > h3').first().innerText(), 'Updates');
+  assert.equal(await page.locator('.settings-page > h3').first().innerText(), 'Theme');
+  assert.equal(await page.locator('#pref-theme + h3').innerText(), 'Updates');
   for (const [id, action, prompt] of [
     ['update-app', 'Update app', 'Replace app code and rebuild?'],
     ['update-clis', 'Relaunch & update', 'Rebuild now?'],

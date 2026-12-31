@@ -446,9 +446,9 @@ export default function SettingsView({
   const hasTrace = !!onOpenSharedTrace;
   useEffect(() => {
     index([
+      { page: 'general', label: 'Theme', keywords: 'appearance light dark system', target: 'pref-theme' },
       { page: 'general', label: 'Update Agent Manager', keywords: 'updates rebuild', target: 'update-app' },
       { page: 'general', label: 'Update CLIs', keywords: 'updates relaunch factory reboot', target: 'update-clis' },
-      { page: 'general', label: 'Theme', keywords: 'appearance light dark system', target: 'pref-theme' },
       { page: 'general', label: 'Push notifications', target: 'pref-push' },
       { page: 'general', label: 'Auto-archive after', keywords: 'inactive sessions', target: 'pref-archive' },
       { page: 'general', label: 'Restore sessions after a reboot', keywords: 'restart continue unfinished work', target: 'pref-revive' },
@@ -478,6 +478,9 @@ export default function SettingsView({
         {page === 'general' && (
           <div className="settings-page">
             <h2>Preferences</h2>
+            <h3>Theme</h3>
+            <Themes theme={theme} onTheme={onTheme} />
+
             <h3>Updates</h3>
             <div className="setting-row" id="update-app" tabIndex={-1}>
               <div>
@@ -536,7 +539,6 @@ export default function SettingsView({
             {relaunch.msg && <div className="s-help" style={{ marginTop: 6 }}>{relaunch.msg}</div>}
 
             <h3>This device</h3>
-            <Themes theme={theme} onTheme={onTheme} />
             <PushRow />
 
             <h3>Sessions{configFlag}</h3>
