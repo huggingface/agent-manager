@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
-import type { AntigravityQuotaGroup, PeriodUsageBreakdown, ProviderUsage, QuotaWindow, Traces, TraceStats, UsageTokenBreakdown } from '../api';
+import type { PeriodUsageBreakdown, ProviderUsage, Traces, TraceStats, UsageTokenBreakdown } from '../api';
 import {
   DEFAULT_TRACE_SORT,
   firstTraceSortDirection,
@@ -8,20 +8,13 @@ import {
   type TraceSort,
   type TraceSortKey,
 } from '../lib/usageTraces';
-import { beginUsageRequest, mergeProviderUsage } from '../lib/usageStore';
-import { ACCOUNT_QUOTA_NOTE, fmtAgo, fmtRemaining, quotaBucketLabel, quotaResetLabel } from '../lib/topbarUsage';
+import { beginUsageRequest, getCachedUsage, isProviderUsageCacheFresh, mergeProviderUsage } from '../lib/usageStore';
+import { buildTopBarUsage, fmtAgo, fmtDetailCost, USAGE_PROVIDERS } from '../lib/topbarUsage';
+import { AccountQuotaSummary } from './UsageSummary';
 import Logo from './Logo';
 import UsageOverview, { fmtCost, fmtTok } from './UsageOverview';
 
-const PROVS = [
-  { id: 'claude', label: 'Claude Code', color: '#d97757' },
-  { id: 'codex', label: 'Codex', color: '#5eb6a6' },
-  { id: 'antigravity', label: 'Antigravity CLI', color: '#3186ff' },
-  { id: 'pi', label: 'pi', color: '#d08a6d' },
-  { id: 'opencode', label: 'OpenCode', color: '#8a93a0' },
-  { id: 'hermes', label: 'Hermes', color: '#a78bfa' },
-  { id: 'openclaw', label: 'OpenClaw', color: '#c83636' },
-];
+const PROVS = USAGE_PROVIDERS;
 
 const TRACE_COLUMNS: { key: TraceSortKey; label: string }[] = [
   { key: 'agent', label: 'agent' },
@@ -34,27 +27,8 @@ const TRACE_COLUMNS: { key: TraceSortKey; label: string }[] = [
   { key: 'lastTs', label: 'last active' },
 ];
 
-const resetStr = (s?: number) => {
-  if (!s) return '';
-  const mins = Math.round((s * 1000 - Date.now()) / 60000);
-  if (mins <= 0) return 'resetting';
-  if (mins < 60) return `resets in ${mins}m`;
-  return `resets in ${Math.floor(mins / 60)}h ${mins % 60}m`;
-};
 const topTools = (tools: Record<string, number>) =>
   Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${k} ${v}`).join(' · ');
-
-function Bar({ label, q }: { label: string; q?: QuotaWindow }) {
-  if (!q || q.usedPercent == null) return null;
-  const pct = Math.max(0, Math.min(100, Math.round(q.usedPercent)));
-  return (
-    <div className="qrow">
-      <span className="qlabel">{label}</span>
-      <div className="qbar"><div className="qfill" style={{ width: `${pct}%` }} /></div>
-      <span className="qpct">{pct}%<span className="s-muted"> {resetStr(q.resetsAt)}</span></span>
-    </div>
-  );
-}
 
 const TOKEN_COLUMNS: { key: keyof UsageTokenBreakdown; label: string; title?: string }[] = [
   { key: 'inputTokens', label: 'Uncached input' },
@@ -106,35 +80,6 @@ function PeriodBreakdown({ label, period, costUSD }: {
   );
 }
 
-function AccountQuota({ groups, updatedAt }: { groups: AntigravityQuotaGroup[]; updatedAt?: number }) {
-  return (
-    <details className="usage-breakdown">
-      <summary>Account quota</summary>
-      {updatedAt != null && <div className="s-help">Checked {fmtAgo(updatedAt)}</div>}
-      <div className="s-help">{ACCOUNT_QUOTA_NOTE}</div>
-      {groups.map((group, index) => (
-        <div key={index} className="table-scroll">
-          <table className="usage-models">
-            <caption>{group.name}</caption>
-            <thead>
-              <tr><th scope="col">Quota bucket</th><th scope="col">Remaining</th><th scope="col">Reset</th></tr>
-            </thead>
-            <tbody>
-              {group.buckets.map((bucket) => (
-                <tr key={bucket.id}>
-                  <th scope="row">{quotaBucketLabel(bucket)}</th>
-                  <td>{fmtRemaining(bucket.remainingFraction)}</td>
-                  <td>{quotaResetLabel(bucket.resetsAt) || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
-    </details>
-  );
-}
-
 function TraceRow({ label, cli, path, st, strong }: { label: string; cli?: string; path?: string | null; st: TraceStats; strong?: boolean }) {
   const cachePct = st.tokensIn + st.cacheRead > 0 ? Math.round((st.cacheRead / (st.tokensIn + st.cacheRead)) * 100) : 0;
   return (
@@ -176,11 +121,62 @@ function TraceSortHeader({ column, sort, onSort }: {
   );
 }
 
+function LocalUsageRow({ id, label, data }: { id: string; label: string; data: ProviderUsage | null | undefined }) {
+  const unpriced = data?.unpricedModels?.length ? data.unpricedModels : null;
+  const cost = (n: number | undefined) => n == null ? '—' : `${fmtDetailCost(n)}${unpriced ? '+' : ''}`;
+  return <details className="usage-local-row" data-provider={id}>
+    <summary>
+      <span className="us-provider"><Logo cli={id} size={16} /><b>{label}</b></span>
+      <span className="usage-local-values">
+        <span><span className="us-period">Today</span><span className="us-number" title="Today, tokens">{data?.tokensToday == null ? '—' : fmtTok(data.tokensToday)}</span><span className="us-number" title="Today, estimated cost">{cost(data?.costToday)}</span></span>
+        <span><span className="us-period">Last 7 days</span><span className="us-number" title="Last 7 days, tokens">{data?.tokensWeek == null ? '—' : fmtTok(data.tokensWeek)}</span><span className="us-number" title="Last 7 days, estimated cost">{cost(data?.costWeek)}</span></span>
+      </span>
+      <span className="usage-local-caret" aria-hidden="true">⌄</span>
+    </summary>
+    <div className="usage-local-detail">
+      {data === undefined ? <p className="s-help">Loading report…</p> : data === null ? <p className="s-help">Report unavailable. Try Refresh.</p> : <>
+        {!data.quota && <p className="s-help">No account quota reported. Estimates cover this Space’s token logs.</p>}
+        {unpriced && <p className="s-help">Estimated cost is a lower bound — missing pricing for {unpriced.join(', ')}.</p>}
+        {data.breakdownToday && <PeriodBreakdown label="Today" period={data.breakdownToday} costUSD={data.costToday} />}
+        {data.breakdownWeek && <PeriodBreakdown label="Last 7 days" period={data.breakdownWeek} costUSD={data.costWeek} />}
+        {!data.breakdownToday && !data.breakdownWeek && <p className="s-help">No model breakdown reported.</p>}
+      </>}
+    </div>
+  </details>;
+}
+
 export default function UsagePanel() {
-  // Each provider loads independently (undefined = loading, null = failed), so
-  // the page frame paints immediately and cards fill in as answers arrive —
-  // one hung provider no longer blanks the whole page.
-  const [prov, setProv] = useState<Record<string, ProviderUsage | null | undefined>>({});
+  const [prov, setProv] = useState<Record<string, ProviderUsage | null | undefined>>(() => getCachedUsage().usage?.providers ?? {});
+  const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === 'visible') setClock(Date.now()); };
+    const interval = window.setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', tick); };
+  }, []);
+  const mounted = useRef(true);
+  const loading = useRef(false);
+  const load = useCallback(async (force = false) => {
+    if (loading.current) return;
+    loading.current = true;
+    if (mounted.current) { setRefreshing(true); setFailed(false); }
+    await Promise.all(PROVS.map(async (p) => {
+      if (!force && isProviderUsageCacheFresh(p.id, 300_000)) return;
+      const seq = beginUsageRequest();
+      try {
+        const response = await api.getUsage(p.id);
+        const data = response.providers[p.id] || {};
+        mergeProviderUsage(p.id, data, seq);
+        if (mounted.current) setProv((current) => ({ ...current, [p.id]: getCachedUsage().usage?.providers[p.id] ?? data }));
+      } catch {
+        if (mounted.current) { setFailed(true); setProv((current) => current[p.id] ? current : { ...current, [p.id]: null }); }
+      }
+    }));
+    loading.current = false;
+    if (mounted.current) setRefreshing(false);
+  }, []);
   const [t, setT] = useState<Traces | null>(null);
   const [sort, setSort] = useState<TraceSort>(DEFAULT_TRACE_SORT);
   const sessions = useMemo(() => t ? visibleTraceSessions(t.sessions, sort) : [], [t, sort]);
@@ -188,92 +184,30 @@ export default function UsagePanel() {
     ? { key, direction: current.direction === 'asc' ? 'desc' : 'asc' }
     : { key, direction: firstTraceSortDirection(key) });
   useEffect(() => {
-    let alive = true;
-    for (const p of PROVS) {
-      const seq = beginUsageRequest();
-      api.getUsage(p.id)
-        .then((r) => {
-          const data = r.providers[p.id] || {};
-          mergeProviderUsage(p.id, data, seq);
-          if (alive) setProv((m) => ({ ...m, [p.id]: data }));
-        })
-        .catch(() => { if (alive) setProv((m) => ({ ...m, [p.id]: null })); });
-    }
-    api.getTraces().then((r) => { if (alive) setT(r); }).catch(() => {});
-    return () => { alive = false; };
-  }, []);
+    mounted.current = true;
+    void load();
+    api.getTraces().then((r) => { if (mounted.current) setT(r); }).catch(() => {});
+    return () => { mounted.current = false; };
+  }, [load]);
+  const model = buildTopBarUsage(prov, true, clock);
+  const accountItems = model.items.filter((item) => item.kind === 'quota');
+  const confirmedInactive = (data: ProviderUsage | null | undefined) =>
+    data?.tokensWeek === 0 && data?.costWeek === 0;
+  const visible = PROVS.filter((p) => !confirmedInactive(prov[p.id]));
+  const inactive = PROVS.filter((p) => confirmedInactive(prov[p.id]));
 
   return (
     <div className="usage">
+      <div className="usage-title"><h2>Usage</h2><button className="usage-refresh" disabled={refreshing} onClick={() => void load(true)} title="Reload reports; source observation times may remain unchanged">{refreshing ? 'Refreshing…' : 'Refresh'}</button></div>
+      {failed && <p className="usage-read-error" role="status">Some reports could not be reloaded. Previous readings remain visible.</p>}
+      {!!accountItems.length && <div className="usage-comparison"><AccountQuotaSummary items={accountItems} full /></div>}
+      <section className="usage-comparison" aria-label="This Space">
+        <div className="usage-local-head"><h3>This Space</h3><p className="us-note">Estimates use local token counts and model prices. Actual charges may differ. Days start at 00:00 UTC.</p></div>
+        <div className="usage-local-columns" aria-hidden="true"><span /><span className="usage-local-values"><span><strong>Today</strong><span>Tokens</span><span>Est. cost</span></span><span><strong>Last 7 days</strong><span>Tokens</span><span>Est. cost</span></span></span><span /></div><div className="usage-local-mobile-head" aria-hidden="true"><span>Period</span><span>Tokens</span><span>Est. cost</span></div>
+        {visible.map((p) => <LocalUsageRow key={p.id} id={p.id} label={p.label} data={prov[p.id]} />)}
+        {!!inactive.length && <details className="usage-inactive"><summary>{inactive.length} providers with no recent activity</summary>{inactive.map((p) => <LocalUsageRow key={p.id} id={p.id} label={p.label} data={prov[p.id]} />)}</details>}
+      </section>
       <UsageOverview providers={PROVS} current={prov} />
-      {PROVS.map((p) => {
-        const d = prov[p.id];
-        const q = d?.quota;
-        const unpriced = d?.unpricedModels?.length ? d.unpricedModels : null;
-        const costSuffix = unpriced ? '+ est.' : ' est.';
-        const unpricedTitle = unpriced ? `Lower bound — missing pricing for ${unpriced.join(', ')}` : undefined;
-        return (
-          <div key={p.id} className="usage-card">
-            <div className="usage-head">
-              <span className="status" style={{ background: p.color }} />
-              <b>{p.label}</b>
-            </div>
-            {d === undefined ? (
-              <>
-                <div className="usage-stats">
-                  <div><span className="s-muted">Today</span><span className="skel" style={{ width: 64, height: 12, marginTop: 4 }} /></div>
-                  <div><span className="s-muted">This week</span><span className="skel" style={{ width: 64, height: 12, marginTop: 4 }} /></div>
-                </div>
-                <div className="usage-quota"><span className="skel" style={{ width: '78%' }} /></div>
-              </>
-            ) : d === null ? (
-              <div className="s-help">unavailable — is ccusage installed?</div>
-            ) : (
-              <>
-                <div className="usage-stats">
-                  <div>
-                    <span className="s-muted">Today</span>
-                    <b>{d.tokensToday == null ? '—' : `${fmtTok(d.tokensToday)} tok`}</b>
-                    {d.costToday != null && <span className="s-muted" title={unpricedTitle}>{fmtCost(d.costToday)}{costSuffix}</span>}
-                  </div>
-                  <div>
-                    <span className="s-muted">This week</span>
-                    <b>{d.tokensWeek == null ? '—' : `${fmtTok(d.tokensWeek)} tok`}</b>
-                    {d.costWeek != null && <span className="s-muted" title={unpricedTitle}>{fmtCost(d.costWeek)}{costSuffix}</span>}
-                  </div>
-                </div>
-                {q?.groups?.length ? (
-                  <AccountQuota groups={q.groups} updatedAt={q.updatedAt} />
-                ) : q ? (
-                  <div className="usage-quota">
-                    <Bar label="5-hour" q={q.fiveHour} />
-                    <Bar label="Weekly" q={q.weekly} />
-                    {!q.fiveHour && !q.weekly && <div className="s-help">No quota yet — run a session to populate.</div>}
-                  </div>
-                ) : p.id === 'antigravity' ? (
-                  <div className="s-help">Account quota is unavailable. Check Google OAuth sign-in in Antigravity CLI 1.5.22 or later.</div>
-                ) : ['opencode', 'pi', 'hermes', 'openclaw'].includes(p.id) ? (
-                  <div className="s-help">No single quota — cost depends on the model provider used by each session.</div>
-                ) : (
-                  <div className="s-help">No quota yet — run a session to populate.</div>
-                )}
-                {unpriced && (
-                  <div className="s-help">
-                    Estimated cost is a lower bound — missing pricing for {unpriced.join(', ')}.
-                  </div>
-                )}
-                {(d.breakdownToday || d.breakdownWeek) && (
-                  <details className="usage-breakdown">
-                    <summary>Token and model breakdown</summary>
-                    {d.breakdownToday && <PeriodBreakdown label="Today" period={d.breakdownToday} costUSD={d.costToday} />}
-                    {d.breakdownWeek && <PeriodBreakdown label="This week" period={d.breakdownWeek} costUSD={d.costWeek} />}
-                  </details>
-                )}
-              </>
-            )}
-          </div>
-        );
-      })}
 
       <h3>Traces</h3>
       <div className="s-help">

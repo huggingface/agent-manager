@@ -90,6 +90,26 @@ try {
   assert.equal(p.app.bottom, 844);
   assert.equal(p.sidebar.top, 40);
   assert.equal(p.sidebar.bottom, 844);
+  // Once provider usage loads, the phone gets a real second row. Both app and
+  // embedded board move below it, and removing the strip restores the offset.
+  await phone.evaluate(() => {
+    const strip = document.createElement('div');
+    strip.className = 'topbar-usage';
+    strip.innerHTML = '<div class="tu-strip-full"><button class="tu-item">Used 5h 4% / 7d 1%</button></div>';
+    document.querySelector('.am-topbar').append(strip);
+  });
+  const loaded = await phone.evaluate(() => ({
+    bar: document.querySelector('.am-topbar').getBoundingClientRect().bottom,
+    app: document.querySelector('.app').getBoundingClientRect().top,
+    board: document.querySelector('.board-shell').getBoundingClientRect().top,
+    scroll: document.documentElement.scrollHeight > document.documentElement.clientHeight,
+  }));
+  assert.equal(loaded.bar, 74);
+  assert.equal(loaded.app, 74);
+  assert.equal(loaded.board, 74);
+  assert.equal(loaded.scroll, false);
+  await phone.locator('.topbar-usage').evaluate((el) => el.remove());
+  assert.equal(await phone.locator('.app').evaluate((el) => el.getBoundingClientRect().top), 40);
   await phone.close();
 
   console.log('PASS topbarLayout');

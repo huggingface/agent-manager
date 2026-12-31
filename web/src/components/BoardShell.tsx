@@ -762,7 +762,7 @@ export default function BoardShell({
           <PlusGlyph className="board-tab-ico" />
         </button>
       </div>
-      {unified && !isPhoneBar && (
+      {unified && (
         <TopBarUsageBoundary>
           <Suspense fallback={null}>
             <TopBarUsage onOpenUsage={onOpenUsage} onPopoverOpenChange={setUsagePopoverOpen} />

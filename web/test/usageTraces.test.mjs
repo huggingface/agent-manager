@@ -199,9 +199,9 @@ const openPanel = async (mode, width = 1_100) => {
   await page.route('**/logos/**', (route) => route.fulfill({
     status: 200,
     contentType: 'image/png',
-    body: fs.readFileSync(path.join(WEB, 'public/logos/codex.png')),
+    body: fs.readFileSync(path.join(WEB, 'public/logos', path.basename(new URL(route.request().url()).pathname))),
   }));
-  await page.setContent(`<style>:root { --text:#202124; --muted:#687076; --accent:#df5b35; --panel:#fff; --panel-2:#f6f6f4; --border:#deded9; --border-strong:#b8b8b0; --font:Arial,sans-serif; --font-mono:ui-monospace,monospace; --r-xl:12px; } body { margin:0; padding:20px; color:var(--text); font-family:var(--font); } * { box-sizing:border-box; } ${css}</style><div id="root"></div>`);
+  await page.setContent(`<base href="https://usage.test/"><style>:root { --text:#202124; --muted:#687076; --accent:#df5b35; --panel:#fff; --panel-2:#f6f6f4; --border:#deded9; --border-strong:#b8b8b0; --font:Arial,sans-serif; --font-mono:ui-monospace,monospace; --r-xl:12px; } body { margin:0; padding:20px; color:var(--text); font-family:var(--font); } * { box-sizing:border-box; } ${css} html, body { overflow:auto; height:auto; } </style><div id="root"></div>`);
   await page.evaluate((traceMode) => { window.__traceMode = traceMode; }, mode);
   await page.addScriptTag({ path: bundle });
   return page;
@@ -209,7 +209,7 @@ const openPanel = async (mode, width = 1_100) => {
 
 try {
   const page = await openPanel('mixed');
-  await page.waitForFunction(() => document.querySelectorAll('.usage-card b').length >= 12);
+  await page.waitForFunction(() => document.querySelectorAll('.usage-local-row b').length >= 7);
   await page.waitForSelector('.tr-total');
 
   const sessionNames = () => page.locator('.traces-table tbody tr:not(.tr-total):not(.tr-empty) .tr-agent > span:last-child').allTextContents();
@@ -223,13 +223,14 @@ try {
   assert.equal(await lastActive.locator('xpath=..').getAttribute('aria-sort'), 'descending');
   assert.equal((await lastActive.locator('.tr-sort-arrow').textContent()).trim(), '↓', 'active direction is visible');
 
-  const providerBefore = await page.locator('.usage-card').allTextContents();
+  await page.locator('.usage-local-row[data-provider="antigravity"] > summary').click();
+  const providerBefore = await page.locator('.usage-local-row').allTextContents();
   const antigravityCard = providerBefore.find((text) => text.includes('Antigravity CLI')) || '';
-  assert.match(antigravityCard, /1\.2K tok.*\$1\.25\+ est\..*5\.7K tok.*\$9\.50\+ est\..*Account quota is unavailable\..*lower bound — missing pricing for model_placeholder_m427\./s,
-    'Antigravity CLI card renders today/week tokens, lower-bound cost cue, and quota note');
-  const piCard = providerBefore.find((text) => text.startsWith('piToday')) || '';
-  assert.match(piCard, /\$1\.25 est\..*\$9\.50 est\./s, 'priced provider cards render normal est. cost');
-  assert.doesNotMatch(piCard, /\+ est\.|lower bound/, 'priced provider cards do not show the unpriced lower-bound cue');
+  assert.match(antigravityCard, /1\.2K.*\$1\.25\+.*5\.7K.*\$9\.50\+.*No account quota reported.*lower bound — missing pricing for model_placeholder_m427\./s,
+    'local comparison preserves both token periods, lower-bound estimates and missing model names');
+  const piCard = providerBefore.find((text) => text.startsWith('pi')) || '';
+  assert.match(piCard, /\$1\.25.*\$9\.50/s, 'priced providers show both estimated periods');
+  assert.doesNotMatch(piCard, /\+|lower bound/, 'fully priced estimates are not lower bounds');
   const requestedProviders = await page.evaluate(() => window.__apiCalls.filter(([k]) => k === 'usage').map(([, p]) => p));
   assert.ok(requestedProviders.includes('antigravity'), 'UsagePanel fetches antigravity usage');
   const totalBefore = await page.locator('.tr-total').textContent();
@@ -271,7 +272,7 @@ try {
   assert.deepEqual((await sessionNames()).slice(0, 5), ['zeta 1040', 'zeta 1000', 'zeta 999', 'Agent 2', 'agent 10']);
   assert.deepEqual(await page.evaluate(() => window.__apiCalls), apiCallsBeforeRender,
     'sorting and ordinary renders issue no extra provider or trace requests');
-  assert.deepEqual(await page.locator('.usage-card').allTextContents(), providerBefore, 'provider cards are unchanged by table sorting');
+  assert.deepEqual(await page.locator('.usage-local-row').allTextContents(), providerBefore, 'local comparisons are unchanged by table sorting');
   assert.equal(await page.locator('.tr-total').textContent(), totalBefore, 'the server-provided total is unchanged by table sorting');
 
   const firstUsageRow = page.locator('.traces-table tbody tr:not(.tr-total)').first();
@@ -354,13 +355,20 @@ try {
   await timeline.close();
 
   const quota = await openPanel('quota', 390);
-  await quota.getByText('Account quota', { exact: true }).click();
-  const account = quota.locator('.usage-card').filter({ hasText: 'Antigravity CLI' });
+  const account = quota.locator('.us-quota-item[data-provider="antigravity"]');
   assert.match(await account.innerText(), /Checked 3h ago/);
-  assert.match(await account.innerText(), /signed-in account.*billed separately via the API/s);
-  const quotaTable = quota.getByRole('table', { name: 'Gemini Models' });
-  assert.match(await quotaTable.getByRole('row', { name: /Weekly/ }).textContent(), /99\.75%.*resets in 6d/);
-  assert.match(await quotaTable.getByRole('row', { name: /5-hour/ }).textContent(), /62\.5%.*resets in 2h/);
+  assert.match(await quota.getByRole('region', { name: 'Account quota', exact: true }).innerText(), /signed-in account.*billed separately via the API/s);
+  const limits = account.locator('.us-limit');
+  assert.match(await limits.filter({ hasText: '7d' }).innerText(), /0.25%.*99.75%/s);
+  assert.match(await limits.filter({ hasText: '5h' }).innerText(), /37.5%.*62.5%/s);
+  assert.match(await quota.getByRole('region', { name: 'Account quota', exact: true }).innerText(), /Resets \(UTC\)/);
+  if (process.env.AM_USAGE_SHOTS) {
+    fs.mkdirSync(process.env.AM_USAGE_SHOTS, { recursive: true });
+    await quota.waitForFunction(() => [...document.images].every((image) => image.complete && image.naturalWidth > 0));
+    await quota.screenshot({ path: path.join(process.env.AM_USAGE_SHOTS, 'full-usage-phone.png'), fullPage: true });
+    await quota.setViewportSize({ width: 1240, height: 860 });
+    await quota.screenshot({ path: path.join(process.env.AM_USAGE_SHOTS, 'full-usage-desktop.png'), fullPage: true });
+  }
   await quota.close();
 
   const failed = await openPanel('failed');

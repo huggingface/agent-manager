@@ -37,11 +37,12 @@ try {
     format: 'esm',
     platform: 'neutral',
   });
-  const { buildTopBarUsage, fmtBarCost, fmtResetCompact } = await import(pathToFileURL(libOut).href);
+  const { buildTopBarUsage, fmtBarCost, fmtResetCompact, fmtQuotaPercent } = await import(pathToFileURL(libOut).href);
   const {
     beginUsageRequest,
     getCachedUsage,
     isUsageCacheFresh,
+    isProviderUsageCacheFresh,
     mergeProviderUsage,
     resetUsageCache,
     setCachedUsage,
@@ -58,7 +59,7 @@ try {
   assert.equal(fmtBarCost(null), '–');
 
   // Reset countdown formatting
-  const now = 1_798_000_000_000;
+  const now = Date.now();
   assert.equal(fmtResetCompact(now / 1000 - 60, now), 'resetting');
   assert.equal(fmtResetCompact(now / 1000 + 45 * 60, now), '45m');
   assert.equal(fmtResetCompact(now / 1000 + (2 * 60 + 10) * 60, now), '2h 10m');
@@ -72,6 +73,7 @@ try {
       quota: {
         fiveHour: { usedPercent: 6, resetsAt: Math.floor(now / 1000) + 7800 },
         weekly: { usedPercent: 58, resetsAt: Math.floor(now / 1000) + 144000 },
+        updatedAt: Date.now() - 6 * 60_000,
       },
     },
     codex: {
@@ -80,6 +82,7 @@ try {
       quota: {
         fiveHour: undefined,
         weekly: { usedPercent: 20, resetsAt: Math.floor(now / 1000) + 420000 },
+        updatedAt: Date.now() - 2 * 60_000,
       },
     },
     antigravity: {
@@ -124,7 +127,6 @@ try {
   assert.equal(agy.costToday, 3.22);
   assert.equal(agy.costWeek, 188.45);
 
-  assert.deepEqual(model.compact, { label: '58%', color: '#d97757', severity: 'normal' });
 
   // Severity escalation (>=75 warn, >=90 danger)
   const hotModel = buildTopBarUsage({
@@ -135,13 +137,11 @@ try {
   });
   assert.equal(hotModel.items[0].fiveHour.severity, 'danger');
   assert.equal(hotModel.items[0].weekly.severity, 'warn');
-  assert.deepEqual(hotModel.compact, { label: '94%', color: '#d97757', severity: 'danger' });
 
   // Cost-only active set falls back to weekly spend on compact chip
   const costOnly = buildTopBarUsage({
     antigravity: { tokensWeek: 1000, costToday: 3.22, costWeek: 188.45, quota: null },
   });
-  assert.deepEqual(costOnly.compact, { label: '$188', color: '#3186ff', severity: 'normal' });
 
   // Provider identity does not imply a subscription: Claude/Codex without quota show estimates too.
   const missingQuota = buildTopBarUsage({
@@ -155,13 +155,11 @@ try {
   assert.equal(missingQuota.items[1].kind, 'cost');
   assert.equal(missingQuota.items[1].fiveHour.available, false);
   assert.equal(missingQuota.items[1].weekly.available, false);
-  assert.equal(missingQuota.compact.label, '$160');
 
   const missingQuotaPlusSpend = buildTopBarUsage({
     claude: { tokensWeek: 5000, costToday: 4.5, costWeek: 160.0, quota: null },
     antigravity: { tokensWeek: 1000, costToday: 1.0, costWeek: 4.0, quota: null },
   });
-  assert.equal(missingQuotaPlusSpend.compact.label, '$164');
 
   const exhausted = buildTopBarUsage({ antigravity: {
     tokensWeek: 1, quota: { groups: [{ name: 'Gemini', buckets: [
@@ -171,7 +169,6 @@ try {
   } });
   assert.equal(exhausted.items[0].fiveHour.pct, 100);
   assert.equal(exhausted.items[0].weekly.pct, 0);
-  assert.equal(exhausted.compact.severity, 'danger');
 
   const partial = buildTopBarUsage({ antigravity: {
     tokensWeek: 1, quota: { groups: [{ name: 'Gemini', buckets: [
@@ -197,6 +194,44 @@ try {
   assert.equal(otherPlan.items[0].fiveHour.pct, 27);
   assert.equal(otherPlan.items[0].weekly.available, false);
 
+  // Text rounds honestly while the track and severity retain exact usage.
+  assert.equal(fmtQuotaPercent(0), '0%');
+  assert.equal(fmtQuotaPercent(0.25), '<1%');
+  assert.equal(fmtQuotaPercent(99.75), '>99%');
+  assert.equal(fmtQuotaPercent(100), '100%');
+  assert.equal(fmtQuotaPercent(37.5, 2), '37.5%');
+  assert.equal(fmtQuotaPercent(null), '—');
+  const precise = buildTopBarUsage({ claude: { tokensWeek: 1, quota: {
+    fiveHour: { usedPercent: 74.9 }, weekly: { usedPercent: 0 },
+  } } });
+  assert.equal(precise.items[0].fiveHour.rawPct, 74.9);
+  assert.equal(precise.items[0].fiveHour.severity, 'normal');
+  assert.equal(precise.items[0].weekly.rawPct, 0);
+  const passedReset = buildTopBarUsage({ claude: { tokensWeek: 1, quota: {
+    fiveHour: { usedPercent: 80, resetsAt: now / 1000 - 1 },
+    weekly: { usedPercent: 25, resetsAt: now / 1000 + 86_400 },
+  } } }, false, now);
+  assert.equal(passedReset.items[0].kind, 'quota');
+  assert.equal(passedReset.items[0].fiveHour.expired, true);
+  assert.equal(passedReset.items[0].fiveHour.available, false);
+  assert.equal(passedReset.items[0].weekly.pct, 25);
+  for (const usedPercent of [-1, 101, NaN, Infinity, '25', null]) {
+    assert.equal(buildTopBarUsage({ claude: { tokensWeek: 1, quota: { fiveHour: { usedPercent } } } }).items[0].kind, 'cost');
+  }
+
+  const swapped = buildTopBarUsage({ codex: { tokensWeek: 1, quota: {
+    fiveHour: { usedPercent: 23, windowMinutes: 10080 },
+    weekly: { usedPercent: 7, windowMinutes: 300 },
+  } } });
+  assert.equal(swapped.items[0].fiveHour.pct, 7);
+  assert.equal(swapped.items[0].weekly.pct, 23);
+  const nonstandard = buildTopBarUsage({ codex: { tokensWeek: 1, quota: {
+    fiveHour: { usedPercent: 44, windowMinutes: 60 },
+  } } });
+  assert.equal(nonstandard.items[0].fiveHour.available, false);
+  assert.equal(nonstandard.items[0].kind, 'quota');
+  assert.equal(nonstandard.items[0].limits.at(-1).label, '60m');
+
   // usageStore: monotonic sequence prevents same-ms overwrite, partial merge is not fresh,
   // and a fully rejected aggregate does not advance freshness
   resetUsageCache();
@@ -205,6 +240,8 @@ try {
   assert.ok(panelSeq > aggSeq);
   mergeProviderUsage('claude', { tokensWeek: 100, quota: { weekly: { usedPercent: 91 } } }, panelSeq, 2000);
   assert.equal(isUsageCacheFresh(300_000, 2000), false, 'partial 1/7 merge must not mark full cache fresh');
+  assert.equal(isProviderUsageCacheFresh('claude', 300_000, 2000), true);
+  assert.equal(isProviderUsageCacheFresh('codex', 300_000, 2000), false);
   // Delayed aggregate started earlier (aggSeq < panelSeq) at identical timestamp must not overwrite Claude 91%
   const merged = setCachedUsage(
     {
@@ -228,7 +265,6 @@ try {
 
   // Empty / inactive set
   assert.equal(buildTopBarUsage({}).items.length, 0);
-  assert.equal(buildTopBarUsage({}).compact, null);
 
   // ---- 2. Real Chromium browser verification ----
   const appBundle = path.join(tmp, 'app.js');
@@ -305,7 +341,7 @@ try {
     claude: {
       tokensToday: 24_000_000, costToday: 112.4,
       tokensWeek: 890_000_000, costWeek: 980.0,
-      quota: {
+      quota: { updatedAt: Date.now(),
         fiveHour: { usedPercent: 94, resetsAt: Math.floor(Date.now() / 1000) + 2300 },
         weekly: { usedPercent: 81, resetsAt: Math.floor(Date.now() / 1000) + 100800 },
       },
@@ -313,7 +349,7 @@ try {
     codex: {
       tokensToday: 50_000_000, costToday: 46.0,
       tokensWeek: 990_000_000, costWeek: 368.0,
-      quota: {
+      quota: { updatedAt: Date.now(),
         fiveHour: undefined,
         weekly: { usedPercent: 78, resetsAt: Math.floor(Date.now() / 1000) + 320000 },
       },
@@ -365,8 +401,9 @@ try {
       };
       const estimatesOnly = Object.fromEntries(Object.entries(sample)
         .map(([id, usage]) => [id, { ...usage, quota: null }]));
+      const freshSample = { ...sample, antigravity: { ...sample.antigravity, quota: { ...sample.antigravity.quota, updatedAt: Date.now() - 3 * 60_000 } } };
       const providers = mode === 'hot' ? hotSample : mode === 'seven' ? allSeven
-        : mode === 'estimates' ? estimatesOnly : mode === 'empty' ? {} : sample;
+        : mode === 'estimates' ? estimatesOnly : mode === 'empty' ? {} : mode === 'stale' ? sample : freshSample;
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ providers, generatedAt: new Date().toISOString() }));
       return;
@@ -403,7 +440,7 @@ try {
   const agyItem = page.locator('.tu-item[data-provider="antigravity"]');
   assert.ok(!(await agyItem.innerText()).includes('$'));
   assert.equal(await agyItem.locator('.tu-val-cost').count(), 0);
-  assert.match(await agyItem.innerText(), /5h\s*38%\s*7d\s*0%/);
+  assert.match(await agyItem.innerText(), /5h\s*38%\s*7d\s*<1%/);
   const agyStyles = await agyItem.locator('.tu-val').evaluateAll((els) =>
     els.map((el) => {
       const cs = getComputedStyle(el);
@@ -412,7 +449,7 @@ try {
   );
   assert.equal(agyStyles.length, 2);
   assert.equal(agyStyles[0].text, '38%');
-  assert.equal(agyStyles[1].text, '0%');
+  assert.equal(agyStyles[1].text, '<1%');
   assert.equal(agyStyles[0].weight, agyStyles[1].weight);
   assert.equal(agyStyles[0].size, agyStyles[1].size);
   assert.equal(agyStyles[0].color, agyStyles[1].color);
@@ -438,21 +475,22 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('tu-popover')), true);
   const popText = await page.locator('.tu-popover').innerText();
   assert.ok(popText.includes('Claude Code') && popText.includes('Codex') && popText.includes('Antigravity CLI'));
-  assert.ok(popText.includes('4 unused hidden'));
-  const agyDetail = await page.locator('.tu-pop-item[data-provider="antigravity"]').innerText();
-  assert.match(agyDetail, /est\. \$.*Account quota · Checked 3h ago.*Gemini Models/s);
-  assert.match(agyDetail, /signed-in account.*billed separately via the API/s);
-  assert.match(agyDetail, /Weekly: 99\.75% left · resets in 6d/);
-  assert.match(agyDetail, /5-hour: 62\.5% left · resets in 2h/);
+  assert.match(popText, /Account quota/);
+  assert.ok(!popText.includes('$'), 'plan dollar estimates belong only in Full usage');
+  const agyDetail = await page.locator('.us-quota-item[data-provider="antigravity"]').innerText();
+  assert.match(agyDetail, /Checked 3m ago/);
+  assert.match(popText, /signed-in account.*billed separately via the API/s);
+  assert.match(agyDetail, /7d.*0.25%.*6d/s);
+  assert.match(agyDetail, /5h.*37.5%.*2h/s);
 
   if (shotsDir) {
     await page.setViewportSize({ width: 1180, height: 520 });
-    await page.screenshot({ path: path.join(shotsDir, 'live-light-popover.png') });
+    await page.locator('.tu-popover').screenshot({ path: path.join(shotsDir, 'live-light-popover.png') });
     await page.setViewportSize({ width: 1180, height: 420 });
   }
 
   // Clicking Full Usage invokes onOpenUsage, uncovers frame, and closes popover
-  await page.getByRole('button', { name: 'Full Usage →' }).click();
+  await page.getByRole('button', { name: 'Full usage →' }).click();
   assert.equal(await page.locator('.tu-popover').count(), 0);
   assert.equal(await page.getByTestId('frame-probe').evaluate((el) => el.classList.contains('covered')), false);
   assert.equal(await page.getByTestId('opened').innerText(), '1');
@@ -474,14 +512,15 @@ try {
   assert.equal(await page.locator('.tu-popover').count(), 0);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-provider')), 'codex');
 
-  // Open at 921px, resize to 920px (hiding .tu-item), press Escape -> restores focus to visible compact trigger
+  // Resizing across the old collapse threshold preserves individual provider bars and focus.
   await page.setViewportSize({ width: 921, height: 420 });
   await page.locator('.tu-item[data-provider="claude"]').click();
   await page.locator('.tu-popover').waitFor();
   await page.setViewportSize({ width: 920, height: 420 });
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.tu-popover').count(), 0);
-  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('tu-compact-btn')), true);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-provider')), 'claude');
+  assert.equal(await page.locator('.tu-compact-btn').count(), 0);
   await page.setViewportSize({ width: 1180, height: 420 });
 
   // Refresh returning zero active harnesses releases the covered frame cleanly
@@ -503,7 +542,7 @@ try {
   await page.locator('.tu-item[data-provider="claude"]').click();
   await page.locator('.tu-popover').waitFor();
   const shortPopBox = await page.locator('.tu-popover').boundingBox();
-  const fullBtnBox = await page.getByRole('button', { name: 'Full Usage →' }).boundingBox();
+  const fullBtnBox = await page.getByRole('button', { name: 'Full usage →' }).boundingBox();
   assert.ok(shortPopBox && shortPopBox.y + shortPopBox.height <= 360, `Short viewport popover overflowed: ${JSON.stringify(shortPopBox)}`);
   assert.ok(fullBtnBox && fullBtnBox.y + fullBtnBox.height <= 360, `Full Usage unreachable at 360px height: ${JSON.stringify(fullBtnBox)}`);
   await page.keyboard.press('Escape');
@@ -516,13 +555,43 @@ try {
     const item = page.locator(`.tu-item[data-provider="${id}"]`);
     assert.equal(await item.locator('.tu-val-cost').count(), 2);
     assert.equal(await item.locator('.tu-fill').count(), 0);
-    assert.match(await item.getAttribute('title'), /Estimated 1d/);
+    assert.match(await item.getAttribute('title'), /Estimated Today/);
   }
   if (shotsDir) {
     await page.locator('.board-tabs-bar').screenshot({ path: path.join(shotsDir, 'estimates-light.png') });
   }
   await page.evaluate(() => window.__setScenario('light', 'live'));
   await page.locator('.tu-item[data-provider="antigravity"] .tu-fill').first().waitFor();
+
+  // All seven remain reachable without a compact summary, including on the phone row.
+  await page.evaluate(() => window.__setScenario('light', 'seven'));
+  await page.locator('.tu-item[data-provider="openclaw"]').waitFor();
+  for (const width of [320, 390, 720, 820, 920, 1180]) {
+    await page.setViewportSize({ width, height: 640 });
+    assert.equal(await page.locator('.tu-item').count(), 7);
+    assert.equal(await page.locator('.tu-compact-btn').count(), 0);
+    await page.locator('.tu-item[data-provider="openclaw"]').scrollIntoViewIfNeeded();
+    assert.equal(await page.locator('.tu-item[data-provider="openclaw"]').isVisible(), true);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    const height = await page.locator('.am-topbar').evaluate((el) => el.getBoundingClientRect().height);
+    assert.equal(height, width <= 720 ? 74 : 31);
+  }
+  await page.setViewportSize({ width: 1180, height: 640 });
+
+  // Receiving a fresh HTTP report must not freshen an old source observation.
+  await page.evaluate(() => window.__setScenario('light', 'stale'));
+  await page.locator('.tu-item[data-provider="antigravity"].is-stale').waitFor();
+  await page.locator('.tu-item[data-provider="antigravity"]').click();
+  await page.locator('.tu-popover').waitFor();
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
+  assert.match(await page.locator('.us-quota-item[data-provider="antigravity"]').innerText(), /Checked 3h ago.*Stale/s);
+  await page.route('**/api/usage*', (route) => route.fulfill({ status: 500, body: 'unavailable' }));
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: 'Previous readings remain visible' }).waitFor();
+  assert.match(await page.locator('.us-quota-item[data-provider="antigravity"]').innerText(), /Checked 3h ago/);
+  await page.unroute('**/api/usage*');
+  await page.keyboard.press('Escape');
 
   // Light-theme warning text contrast >= 4.5:1 against white panel
   await page.evaluate(() => window.__setScenario('light', 'hot'));
@@ -544,34 +613,40 @@ try {
   await page.locator('.tu-item[data-provider="codex"] .tu-val.is-warn').waitFor();
 
   if (shotsDir) {
-    await page.screenshot({ path: path.join(shotsDir, 'hot-dark.png'), clip: { x: 0, y: 0, width: 1180, height: 110 } });
+    await page.locator('.board-tabs-bar').screenshot({ path: path.join(shotsDir, 'hot-dark.png') });
   }
 
-  // Narrow / tablet viewport (820x640): compact trigger visible, full strip hidden, popover fits inside viewport
+  // Narrow / tablet viewport retains every provider and its bars.
   const tabletCtx = await browser.newContext({ viewport: { width: 820, height: 640 }, deviceScaleFactor: 2 });
   const tabletPage = await tabletCtx.newPage();
   await tabletPage.goto(baseUrl, { waitUntil: 'networkidle' });
-  await tabletPage.locator('.tu-compact-btn').waitFor({ state: 'visible' });
-  assert.equal(await tabletPage.locator('.tu-strip-full').isVisible(), false);
+  await tabletPage.locator('.tu-item[data-provider="antigravity"]').waitFor({ state: 'visible' });
+  assert.equal(await tabletPage.locator('.tu-strip-full').isVisible(), true);
+  assert.equal(await tabletPage.locator('.tu-item').count(), 3);
   assert.equal(await tabletPage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
-  await tabletPage.locator('.tu-compact-btn').click();
+  await tabletPage.locator('.tu-item[data-provider="antigravity"]').click();
   await tabletPage.locator('.tu-popover').waitFor({ state: 'visible' });
   const popBox = await tabletPage.locator('.tu-popover').boundingBox();
   assert.ok(popBox && popBox.x >= 0 && popBox.x + popBox.width <= 820, `Popover overflows tablet viewport: ${JSON.stringify(popBox)}`);
   if (shotsDir) {
-    await tabletPage.screenshot({ path: path.join(shotsDir, 'tablet-popover.png'), clip: { x: 0, y: 0, width: 820, height: 400 } });
+    await tabletPage.locator('.tu-popover').screenshot({ path: path.join(shotsDir, 'tablet-popover.png') });
   }
   await tabletCtx.close();
 
-  // Phone viewport (390x640): topbar usage is hidden (<= 720px) so mobile keeps full width for board tabs, and skips /api/usage
+  // Phones retain the bars in their own header row; tapping opens Full usage.
   let phoneUsageHits = 0;
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 640 }, deviceScaleFactor: 2 });
   const phonePage = await phoneCtx.newPage();
   phonePage.on('request', (r) => { if (r.url().includes('/api/usage')) phoneUsageHits++; });
   await phonePage.goto(baseUrl, { waitUntil: 'networkidle' });
   await phonePage.waitForTimeout(150);
-  assert.equal(await phonePage.locator('.topbar-usage').count(), 0);
-  assert.equal(phoneUsageHits, 0);
+  await phonePage.locator('.tu-item[data-provider="antigravity"]').waitFor();
+  assert.equal(await phonePage.locator('.tu-item').count(), 3);
+  assert.equal(await phonePage.locator('.tu-track').count(), 6);
+  assert.equal(phoneUsageHits, 1);
+  await phonePage.locator('.tu-item[data-provider="antigravity"]').click();
+  assert.equal(await phonePage.getByTestId('opened').innerText(), '1');
+  if (shotsDir) await phonePage.locator('.board-tabs-bar').screenshot({ path: path.join(shotsDir, 'phone.png') });
   assert.equal(await phonePage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
   await phoneCtx.close();
 
