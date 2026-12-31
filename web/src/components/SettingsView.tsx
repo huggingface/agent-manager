@@ -446,6 +446,8 @@ export default function SettingsView({
   const hasTrace = !!onOpenSharedTrace;
   useEffect(() => {
     index([
+      { page: 'general', label: 'Update Agent Manager', keywords: 'updates rebuild', target: 'update-app' },
+      { page: 'general', label: 'Update CLIs', keywords: 'updates relaunch factory reboot', target: 'update-clis' },
       { page: 'general', label: 'Theme', keywords: 'appearance light dark system', target: 'pref-theme' },
       { page: 'general', label: 'Push notifications', target: 'pref-push' },
       { page: 'general', label: 'Auto-archive after', keywords: 'inactive sessions', target: 'pref-archive' },
@@ -457,8 +459,6 @@ export default function SettingsView({
       { page: 'boards', label: 'Board invites', keywords: 'personal external' },
       { page: 'compute', label: 'Web artifacts', keywords: 'visibility public private', target: 'artifacts' },
       { page: 'compute', label: 'HF Jobs', keywords: 'cost threshold GPU', target: 'jobs' },
-      { page: 'maintenance', label: 'Update CLIs', keywords: 'relaunch factory reboot', target: 'update-clis' },
-      { page: 'maintenance', label: 'Update Agent Manager', keywords: 'rebuild', target: 'update-app' },
       { page: 'maintenance', label: 'Storage', keywords: 'bucket home space', target: 'storage' },
       ...info?.devPreview ? [{ page: 'maintenance' as const, label: 'Dev preview', target: 'dev-preview' }] : [],
       ...secretKeys.map(k => ({ page: 'secrets' as const, label: k, target: 'secret-' + k })),
@@ -478,6 +478,63 @@ export default function SettingsView({
         {page === 'general' && (
           <div className="settings-page">
             <h2>Preferences</h2>
+            <h3>Updates</h3>
+            <div className="setting-row" id="update-app" tabIndex={-1}>
+              <div>
+                <div className="s-label">Update Agent Manager</div>
+                <div className="s-help">
+                  Rebuild this Space with the latest version from{' '}
+                  {upd?.sourceUrl
+                    ? <a href={upd.sourceUrl} target="_blank" rel="noreferrer">{upd.source}</a>
+                    : 'the upstream repo'}. Agents, logins and files stay on the bucket.
+                  {upd?.ok && !upd.behind && <> Currently up to date <span className="mono">({(upd.current || '').slice(0, 7)})</span>.</>}
+                  {upd?.ok && upd.behind && <> Update available: <span className="mono">{(upd.current || '').slice(0, 7)} → {(upd.latest || '').slice(0, 7)}</span>.</>}
+                </div>
+              </div>
+              {!upd?.ok || !upd.canUpdate ? (
+                <button className="btn-ghost" disabled title="Needs a write-scoped HF_TOKEN Space secret"><RefreshGlyph /> Update app</button>
+              ) : !upd.behind ? (
+                <button className="btn-ghost" disabled><RefreshGlyph /> Up to date</button>
+              ) : updState.confirm ? (
+                <span className="confirm-del">
+                  <span className="s-muted">Replace app code and rebuild?</span>
+                  <button className="btn-primary" disabled={updState.busy} onClick={doUpdate}>{updState.busy ? '…' : 'Update'}</button>
+                  <button className="btn-ghost" onClick={() => setUpdState({})}>Cancel</button>
+                </span>
+              ) : (
+                <button className="btn-primary" onClick={() => setUpdState({ confirm: true })}><RefreshGlyph /> Update app</button>
+              )}
+            </div>
+            {updState.msg && <div className="s-help" style={{ marginTop: 6 }}>{updState.msg}</div>}
+
+            <div className="setting-row" id="update-clis" tabIndex={-1}>
+              <div>
+                <div className="s-label">Update CLIs</div>
+                <div className="s-help">
+                  Factory reboot this Space to install the latest version of every CLI. Sessions stay on the bucket.
+                </div>
+                {!info?.canRelaunch && (
+                  <div className="s-help" style={{ marginTop: 6 }}>
+                    This button needs a write-scoped <span className="mono">HF_TOKEN</span> Space secret. Without one,
+                    update manually: open your Space's <b>Settings</b> tab on Hugging Face and press{' '}
+                    <b>Factory reboot</b> — same effect.
+                  </div>
+                )}
+              </div>
+              {!info?.canRelaunch ? (
+                <button className="btn-ghost" disabled title="Add a write-scoped HF_TOKEN secret to the Space to enable"><RefreshGlyph /> Relaunch &amp; update</button>
+              ) : relaunch.confirm ? (
+                <span className="confirm-del">
+                  <span className="s-muted">Rebuild now?</span>
+                  <button className="btn-primary" disabled={relaunch.busy} onClick={doRelaunch}>{relaunch.busy ? '…' : 'Relaunch'}</button>
+                  <button className="btn-ghost" onClick={() => setRelaunch({})}>Cancel</button>
+                </span>
+              ) : (
+                <button className="btn-ghost" onClick={() => setRelaunch({ confirm: true })}><RefreshGlyph /> Relaunch &amp; update</button>
+              )}
+            </div>
+            {relaunch.msg && <div className="s-help" style={{ marginTop: 6 }}>{relaunch.msg}</div>}
+
             <h3>This device</h3>
             <Themes theme={theme} onTheme={onTheme} />
             <PushRow />
@@ -844,64 +901,6 @@ export default function SettingsView({
                 <LazyPanel load={loadPreview} what="the preview panel" render={(m) => <m.default />} />
               </section>
             )}
-            <h3>Updates</h3>
-            <div className="setting-row" id="update-clis" tabIndex={-1}>
-              <div>
-                <div className="s-label">Update CLIs</div>
-                <div className="s-help">
-                  Factory-reboots the Space to reinstall every CLI at its latest version and relaunch. Sessions survive on the bucket.
-                </div>
-                {!info?.canRelaunch && (
-                  <div className="s-help" style={{ marginTop: 6 }}>
-                    This button needs a write-scoped <span className="mono">HF_TOKEN</span> Space secret. Without one,
-                    update manually: open your Space's <b>Settings</b> tab on Hugging Face and press{' '}
-                    <b>Factory reboot</b> — same effect.
-                  </div>
-                )}
-              </div>
-              {!info?.canRelaunch ? (
-                <button className="btn-ghost" disabled title="Add a write-scoped HF_TOKEN secret to the Space to enable"><RefreshGlyph /> Relaunch &amp; update</button>
-              ) : relaunch.confirm ? (
-                <span className="confirm-del">
-                  <span className="s-muted">Rebuild now?</span>
-                  <button className="btn-primary" disabled={relaunch.busy} onClick={doRelaunch}>{relaunch.busy ? '…' : 'Relaunch'}</button>
-                  <button className="btn-ghost" onClick={() => setRelaunch({})}>Cancel</button>
-                </span>
-              ) : (
-                <button className="btn-ghost" onClick={() => setRelaunch({ confirm: true })}><RefreshGlyph /> Relaunch &amp; update</button>
-              )}
-            </div>
-            {relaunch.msg && <div className="s-help" style={{ marginTop: 6 }}>{relaunch.msg}</div>}
-
-            <div className="setting-row" id="update-app" tabIndex={-1}>
-              <div>
-                <div className="s-label">Update Agent Manager</div>
-                <div className="s-help">
-                  Pulls the latest app version from{' '}
-                  {upd?.sourceUrl
-                    ? <a href={upd.sourceUrl} target="_blank" rel="noreferrer">{upd.source}</a>
-                    : 'the upstream repo'}{' '}
-                  into this Space and rebuilds. Your agents, logins, and files live on the bucket and are untouched.
-                  {upd?.ok && !upd.behind && <> Currently up to date <span className="mono">({(upd.current || '').slice(0, 7)})</span>.</>}
-                  {upd?.ok && upd.behind && <> Update available: <span className="mono">{(upd.current || '').slice(0, 7)} → {(upd.latest || '').slice(0, 7)}</span>.</>}
-                </div>
-              </div>
-              {!upd?.ok || !upd.canUpdate ? (
-                <button className="btn-ghost" disabled title="Needs a write-scoped HF_TOKEN Space secret"><RefreshGlyph /> Update app</button>
-              ) : !upd.behind ? (
-                <button className="btn-ghost" disabled><RefreshGlyph /> Up to date</button>
-              ) : updState.confirm ? (
-                <span className="confirm-del">
-                  <span className="s-muted">Replace app code and rebuild?</span>
-                  <button className="btn-primary" disabled={updState.busy} onClick={doUpdate}>{updState.busy ? '…' : 'Update'}</button>
-                  <button className="btn-ghost" onClick={() => setUpdState({})}>Cancel</button>
-                </span>
-              ) : (
-                <button className="btn-primary" onClick={() => setUpdState({ confirm: true })}><RefreshGlyph /> Update app</button>
-              )}
-            </div>
-            {updState.msg && <div className="s-help" style={{ marginTop: 6 }}>{updState.msg}</div>}
-
             <h3>Space</h3>
             {info?.bucketUnverified && (
               <div className="s-warn">

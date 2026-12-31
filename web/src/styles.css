@@ -1552,6 +1552,7 @@ body {
 }
 .settings-page .setting-row { padding: 16px 0; border-bottom: 1px solid var(--border); }
 .settings-page .s-help { margin-top: 4px; overflow-wrap: anywhere; }
+.settings-page .s-help a { color: var(--accent); }
 .settings-page .btn-ghost:not(.on) { background: var(--panel); }
 .settings-page .cfg-ctl { flex-shrink: 0; }
 .settings-page .cfg-ctl input { min-width: 0; }
@@ -1614,7 +1615,7 @@ body {
    text instead of centring against it, so the eye finds it where it starts */
 .setting-row.row-top { align-items: flex-start; }
 /* right-side controls share one width so the column reads as one rail */
-.setting-row > .btn-ghost, .setting-row .confirm-del { flex: none; }
+.setting-row > .btn-ghost, .setting-row > .btn-primary, .setting-row .confirm-del { flex: none; }
 /* The text column may shrink. Without this a long mono value inside it (a
    dataset id, a path) sets a min-content floor, the row cannot render under
    ~524px, and anything narrower than that — a tablet, a phone, a split window —
@@ -1644,7 +1645,7 @@ body {
   border: 1px solid currentColor; border-radius: 5px; background: none;
   color: inherit; cursor: pointer;
 }
-.setting-row > .btn-ghost, .setting-row > a.btn-ghost { min-width: 180px; white-space: nowrap; }
+.setting-row > .btn-ghost, .setting-row > .btn-primary { min-width: 180px; white-space: nowrap; }
 a.btn-ghost { text-decoration: none; }
 .s-label { font-weight: 600; font-size: 14px; }
 /* the shared-trace id: wide enough for a dataset URL, capped so it does not
@@ -2229,7 +2230,7 @@ a.btn-ghost { text-decoration: none; }
   .skills { flex-direction: column; }
   .skills-list { width: 100%; border-right: none; padding-right: 0; }
   .skills-toolbar { flex-wrap: wrap; }
-  .setting-row > .btn-ghost, .setting-row > a.btn-ghost { min-width: 0; }
+  .setting-row > .btn-ghost, .setting-row > .btn-primary { min-width: 0; }
 }
 
 /* ---- share dialog (docs/session-sharing.md) ---- */

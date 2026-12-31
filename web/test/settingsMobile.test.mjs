@@ -46,7 +46,7 @@ export const getConfig = () => Promise.resolve(structuredClone(cfg));
 export const saveConfig = () => Promise.resolve({ ok: true });
 export const getSecrets = () => Promise.resolve({ detected: ['HF_TOKEN', 'A_DIFFERENT_AND_MUCH_LONGER_NAME_FOR_A_VARIABLE'], notes: { HF_TOKEN: 'Hub access.' } });
 export const saveSecrets = () => Promise.resolve({ ok: true });
-export const checkUpdate = () => Promise.resolve({ ok: true, canUpdate: false, behind: false, current: 'abc1234' });
+export const checkUpdate = () => Promise.resolve({ ok: true, canUpdate: true, behind: true, current: 'abc1234', latest: 'def5678' });
 export const runUpdate = () => Promise.resolve({ ok: true });
 export const relaunchSpace = () => Promise.resolve({ ok: true });
 export const getPushKey = () => Promise.resolve({ publicKey: '' });
@@ -115,9 +115,27 @@ const open = async (width) => {
   return page;
 };
 
+async function checkUpdates(page) {
+  assert.equal(await page.locator('.settings-page > h3').first().innerText(), 'Updates');
+  for (const [id, action, prompt] of [
+    ['update-app', 'Update app', 'Replace app code and rebuild?'],
+    ['update-clis', 'Relaunch & update', 'Rebuild now?'],
+  ]) {
+    const row = page.locator('#' + id);
+    const button = row.getByRole('button', { name: action, exact: true });
+    const box = await button.boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height, action + ' visible on open');
+    await button.click();
+    await row.getByText(prompt).waitFor();
+    await row.getByRole('button', { name: 'Cancel' }).click();
+    await button.waitFor();
+  }
+}
+
 try {
   for (const width of [320, 390]) {
     const page = await open(width);
+    await checkUpdates(page);
     const m = await page.evaluate(() => {
       const left = (sel) => {
         const el = document.querySelector(sel);
@@ -170,6 +188,12 @@ try {
       const overflow = await page.locator('.settings-main').evaluate(m => m.scrollWidth - m.clientWidth);
       check(label + ' is within the scroller', () => assert.equal(overflow, 0));
     }
+    assert.equal(await page.locator('#update-app, #update-clis').count(), 0);
+    await page.getByRole('button', { name: 'Settings menu' }).click();
+    await page.getByRole('searchbox').fill('updates');
+    await page.getByRole('searchbox').press('Enter');
+    await page.waitForSelector('#update-app:focus');
+    assert.equal(await page.locator('.settings-page h2').innerText(), 'Preferences');
     await page.close();
     console.log('');
   }
@@ -177,6 +201,11 @@ try {
   // The stacking is a container query on the pane: at desktop width the two
   // columns must come back, or every row would be twice as tall for nothing.
   const page = await open(1200);
+  await checkUpdates(page);
+  await page.keyboard.press('/');
+  await page.keyboard.type('update clis');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#update-clis:focus');
   await page.getByRole('button', { name: 'System' }).click();
   assert.equal(await page.locator('.theme-options [aria-pressed=true]').innerText(), 'System');
   await page.keyboard.press('/');

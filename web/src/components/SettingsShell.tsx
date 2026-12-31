@@ -76,7 +76,11 @@ export default function SettingsShell({ page, onPage, onClose, onShowWelcome, mo
   }, [page, selection]);
 
   function openSearch() {
-    setMenu(mobile);
+    if (!mobile || menu) {
+      search.current?.select();
+      return;
+    }
+    setMenu(true);
     requestAnimationFrame(() => search.current?.select());
   }
 

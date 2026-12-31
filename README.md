@@ -40,7 +40,7 @@ the terminal, and pick up from another device while your Space stays running.
   upload documents or screenshots, and keep a shell beside your agents.
 - **Give agents shared context.** Manage reusable skills in one place and let
   agents discover, message, and wait for other sessions through the local API.
-- **Keep the agents current.** Update each CLI from **Settings → Agents** without rebuilding the Space.
+- **Keep the agents current.** Use **Settings → Preferences → Updates** to update Agent Manager or all CLIs. Update individual CLIs from **Settings → Agents** without rebuilding the Space.
 - **Check usage and schedule work.** See token usage, estimated costs, and
   available quota information; schedule prompts and enable device notifications.
   Available usage details vary by provider.
