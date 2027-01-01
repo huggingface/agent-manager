@@ -93,9 +93,9 @@ Two findings that matter more than the table:
 2. **A refusal is an HTML 404, not a 401 or 403.** HF's edge answers with its own 404 page
    (`content-type: text/html`) for a missing, garbage, or wrong-scope token — indistinguishable by
    status code from a route that doesn't exist. Our app's own 404s are JSON (`{"error":"not
-   found"}`). So the contract for the copied prompt is **shape, not status**: *not JSON → your
-   token can't see this Space; JSON error → the pane name is wrong.* Without that distinction a
-   mis-scoped token reads as "no such agent" and sends the operator hunting in the wrong place.
+   found"}`). On a 404, check the body. HTML means check the URL and then
+   the token scope. A JSON "no remote agent" error means check the pane name. A proxy can also
+   send HTML with a successful HTTP status while the Space restarts. See §5.1 for retries.
 
 I could not isolate whether `repo.content.read` alone suffices or `repo.access.read` is also
 required — token creation is UI-only, so there was no way to mint a half-scoped token to test with.
@@ -215,11 +215,19 @@ adds no auth, like every other route. Everything sits behind the public-Space lo
 { "ok": true, "name": "laptop", "operator": "lvwerra", "seq": 41, "paused": false }
 ```
 
-The copied prompt runs this **first**, so a missing token or a wrong name fails loudly in one line
-instead of silently inside a poll loop. `404` (JSON) for a name with no pane — and note that a
-token problem *also* produces a 404, but an HTML one, from HF's edge before the request ever
-reaches us (§2, token scope). `/ping` is therefore specified to be checked by **shape**: any
-non-JSON response means the token, not the pane.
+Start polling only after a valid `{"ok":true,…}` ping. For a 404, use the response body to
+distinguish a bad URL or token scope from a missing pane (§2).
+
+**Retry policy for `GET /ping` and `GET /stream`**
+
+- Stop and report an explicit disconnect, access refusal or 4xx response. These take precedence
+  over retries, including when the body is HTML.
+- Retry a timeout, dropped connection, HTTP 5xx or a 2xx response missing a valid result.
+  During a restart the proxy can return HTML with HTTP 206, or a 200 stream can end after
+  only keep-alives. Wait 2 seconds before retrying, double the delay up to 60 seconds and
+  reset it after a valid result. Report repeated failures without logging credentials or bodies.
+- Stop on any other manager error and report it to the user.
+- Never automatically replay a POST. The manager may have accepted it before the reply was lost.
 
 ### 5.2 `POST /hello` — say where you are
 
@@ -237,10 +245,11 @@ and closes:
 {"messages":[{"seq":42,"role":"user","from":"lvwerra","text":"fix it and run the suite"}],"seq":42}
 ```
 
-- Returns immediately if anything with `seq > since` already exists — no missed message when the
-  agent reconnects after a drop.
-- An empty `messages` array means the wait expired. That is the normal idle state; the agent calls
-  again at once.
+- Ignore blank lines and lines starting with `:`. Apply the read rules in §5.1.
+- Retry transient read failures (§5.1) with the same `since`. Require a `messages` array and a
+  non-negative integer `seq`. After processing the batch, use the highest sequence seen for the
+  next call. Messages with `seq > since` are available immediately on reconnect.
+- A valid empty `messages` array means the wait expired. Poll again immediately.
 - `{"stop": true, "reason": "disconnected from the manager"}` when the pane is paused or deleted.
 - `{"stop": true, "reason": "the manager locked itself (…)"}` when the privacy lock lands while the
   poll is open (docs/privacy-lock.md). Every later call is refused with `403 {"error":"locked"}`
@@ -601,13 +610,15 @@ the name in the URL. Read access is all this needs; a write token buys nothing.
   A() { curl -s -H 'X-AM-Request: 1' -H "authorization: Bearer $HF_TOKEN" "$@"; }
 
 1. Check the connection before anything else:
-     A "$AM/ping"
-   Expect JSON: {"ok":true,…}. Judge the response by its SHAPE, not its status code:
-     - HTML back (a Hugging Face 404 page) → your token is missing, invalid, or not
-       scoped to this Space. Being the owner is NOT enough: a fine-grained token
-       scoped to other repos is refused exactly like no token at all.
-     - JSON with an error → the token is fine, but there is no pane called "laptop".
-   Either way STOP and tell the user which of the two it was. Do not retry in a loop.
+     A -w '%{stderr}HTTP %{http_code}\n' "$AM/ping"
+   Start polling only after JSON with "ok":true. On a 404, stop and tell the user.
+   For HTML check $AM and token scope. For a missing pane check its name.
+
+   For ping and stream GETs, keep the HTTP status on stderr separate from the body.
+   Stop on a disconnect, refusal or 4xx. Retry a timeout, connection drop, 5xx or
+   2xx without valid JSON, including HTML. Stop on other errors. Double the delay
+   from 2s up to 60s and reset it after a valid response. Never retry a POST
+   automatically.
 
 2. Say where you are (once):
      A -X POST "$AM/hello" -H 'content-type: application/json' \
@@ -616,14 +627,12 @@ the name in the URL. Read access is all this needs; a write token buys nothing.
 3. Work loop — repeat until told to stop:
 
    a. Wait for a message with ONE blocking call. Do NOT poll in a tight loop:
-        A -N --max-time 1900 "$AM/stream?since=$SEQ&wait=1800" | grep -v '^:' | tail -n 1
-      The stream sends ":hb" lines while idle and ends with one JSON line:
+        A -N -w '%{stderr}HTTP %{http_code}\n' "$AM/stream?since=$SEQ&wait=300"
+      Ignore blank lines and keep-alives starting with ':'. Expect one JSON line:
         {"messages":[{"seq":42,"role":"user","from":"lvwerra","text":"…"}],"seq":42}
-      An empty list means the wait expired — make the same call again immediately.
-      This is the normal idle state and costs almost nothing. Keep $SEQ at the highest
-      seq you have seen, so a dropped connection never loses a message.
-      If the reply is {"stop":true,…}, you have been disconnected from the manager:
-      end the loop and tell your user. Same for a 404.
+      Stop on {"stop":true} or a non-retryable manager error and tell the user.
+      Keep $SEQ unchanged on retries. After handling a valid batch, use the highest
+      seq seen. An empty messages array means the wait expired. Poll again immediately.
 
    b. Do what was asked, here, with your own tools.
 

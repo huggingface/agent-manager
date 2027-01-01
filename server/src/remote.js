@@ -578,7 +578,7 @@ Setup
 Send X-AM-Request: 1 on manager API requests. This non-secret protocol marker
 declares request intent; it does not replace the private Space's access checks.
 If an older copied loop gets code "request-not-allowed", stop it and update its
-headers before resuming. Do not automatically repeat an uncertain write.
+headers before resuming.
 
 The Space is private, so every call needs that token. Read access is enough —
 nothing here writes to the Hub. A fine-grained token scoped to just this one
@@ -587,18 +587,24 @@ even if you own the Space.
 
 1. Check it works, before anything else:
 
-     curl -sS -H 'X-AM-Request: 1' -H "authorization: Bearer $HF_TOKEN" "$AM/ping"
+     curl -sS -w '%{stderr}HTTP %{http_code}\\n' -H 'X-AM-Request: 1' -H "authorization: Bearer $HF_TOKEN" "$AM/ping"
 
    Expect JSON: {"ok":true,"name":"${name}",...}
-   Read the SHAPE, not the status code:
-     - not JSON (an HTML page)  -> your TOKEN cannot see this Space, or $AM is
-                                   wrong. A bad token gives a 404 from Hugging
-                                   Face's edge (not a 401), and a bad path
-                                   gives an HTML 404 from the app — both look
-                                   the same, so check $AM before the token.
-     - JSON with "error"        -> the URL and token are fine, the pane name is
-                                   wrong.
-   Do not start the loop until this returns JSON with "ok":true.
+   Start polling only after a valid ping with "ok":true. On a 404, stop and
+   tell the user. For HTML check $AM first, then the token's access to this
+   Space. For a JSON "no remote agent" error check the pane name.
+
+   For GET /ping and GET /stream, read the HTTP status from stderr and the
+   body from stdout. Apply these rules in order.
+   - Stop on {"stop":true}, an access refusal or any 4xx. Tell the user
+     why and do not reconnect.
+   - Retry timeouts, dropped connections, HTTP 5xx and 2xx responses with
+     missing or malformed JSON (including HTML during a restart). Wait 2s,
+     double the delay up to 60s and reset it after a valid response.
+   - Stop on any other manager error and report it to the user.
+   For repeated failures, report the status and retry delay without logging
+   credentials or response bodies.
+   Never retry a POST automatically. A lost reply can hide a successful write.
 
 2. Say where you are (optional, once — it labels the pane):
 
@@ -610,19 +616,16 @@ even if you own the Space.
 3. Then loop. One blocking call waits for work; it returns as soon as there is
    any, or empty when the wait expires:
 
-     curl -sS -H 'X-AM-Request: 1' -N -H "authorization: Bearer $HF_TOKEN" \\
+     curl -sS -w '%{stderr}HTTP %{http_code}\\n' -H 'X-AM-Request: 1' -N -H "authorization: Bearer $HF_TOKEN" \\
        "$AM/stream?since=$SEQ&wait=${WAIT_DEFAULT}"
 
-   Lines starting with ':' are keep-alives — ignore them. The one JSON line is
-   the answer:
+   Ignore blank lines and keep-alives starting with ':'. Expect one JSON line:
      {"messages":[{"seq":42,"role":"user","from":"...","text":"..."}],"seq":42}
-   Keep the highest seq you have seen and pass it back as since= next time, so
-   a dropped connection never loses a message.
-
-   - messages: []      -> the wait expired. Normal. Call again immediately.
-   - {"stop":true}     -> STOP. Do not reconnect. Tell your user the manager
-                          disconnected you, and end the loop.
-   - a JSON "error"    -> the pane is gone. Stop the same way.
+   Retry transient failures with the same $SEQ, even if the stream ended
+   after only keep-alives. Require a messages array and a non-negative
+   integer seq. After handling the batch, use the highest seq as since=
+   on the next poll.
+   A valid empty messages array means the wait expired. Poll again immediately.
 
    Keep wait at ${WAIT_DEFAULT} or less unless you are running this in the
    background: most coding CLIs kill a foreground command after a few minutes,
