@@ -113,6 +113,12 @@ try {
   assert.equal(pending.status, 200); waiting.abort();
   const prompt = await fetch(origin + '/api/remote/fixture-peer/prompt').then((res) => res.text());
   assert.match(prompt, /X-AM-Request: 1/);
+  // Only the two reads need an HTTP status separate from the JSON stream.
+  assert.equal(prompt.match(/%\{stderr\}HTTP %\{http_code\}\\n/g)?.length, 2);
+  assert.match(prompt, /Stop on .*"stop":true.*4xx/);
+  assert.match(prompt, /HTTP 5xx.*2xx/);
+  assert.match(prompt, /Retry transient failures with the same \$SEQ/);
+  assert.match(prompt, /Never retry a POST automatically/);
   const skill = fs.readFileSync(path.join(data, 'workspaces', 'skills', 'environment.md'), 'utf8');
   for (const line of skill.split('\n').filter((line) => line.includes('curl ') && line.includes('-X '))) assert.match(line, /X-AM-Request: 1/);
   assert.ok(!logs.includes('not-json-fixture'));
