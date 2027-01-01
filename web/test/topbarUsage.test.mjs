@@ -215,6 +215,15 @@ try {
   assert.equal(passedReset.items[0].fiveHour.expired, true);
   assert.equal(passedReset.items[0].fiveHour.available, false);
   assert.equal(passedReset.items[0].weekly.pct, 25);
+  const allPassed = buildTopBarUsage({ claude: { tokensWeek: 1, costWeek: 45, quota: {
+    fiveHour: { usedPercent: 80, resetsAt: now / 1000 - 60 },
+    weekly: { usedPercent: 25, resetsAt: now / 1000 - 1 },
+  } } }, false, now);
+  assert.equal(allPassed.items[0].kind, 'quota', 'passed resets do not turn known quota into dollar estimates');
+  assert.equal(allPassed.items[0].fiveHour.expired, true);
+  assert.equal(allPassed.items[0].weekly.expired, true);
+  assert.equal(allPassed.items[0].fiveHour.available, false);
+  assert.equal(allPassed.items[0].weekly.available, false);
   for (const usedPercent of [-1, 101, NaN, Infinity, '25', null]) {
     assert.equal(buildTopBarUsage({ claude: { tokensWeek: 1, quota: { fiveHour: { usedPercent } } } }).items[0].kind, 'cost');
   }
@@ -592,6 +601,31 @@ try {
   assert.match(await page.locator('.us-quota-item[data-provider="antigravity"]').innerText(), /Checked 3h ago/);
   await page.unroute('**/api/usage*');
   await page.keyboard.press('Escape');
+
+  // Returning after hours must recompute expiry immediately, not on the next minute tick.
+  const foreground = await context.newPage();
+  await foreground.goto(baseUrl, { waitUntil: 'networkidle' });
+  await foreground.locator('.tu-item[data-provider="claude"] .tu-fill').first().waitFor();
+  await foreground.evaluate(() => {
+    window.__hiddenUsageTest = true;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__hiddenUsageTest ? 'hidden' : 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    const realNow = Date.now;
+    Date.now = () => realNow() + 8 * 86_400_000;
+    window.__hiddenUsageTest = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const expiredItem = foreground.locator('.tu-item[data-provider="claude"]');
+  await expiredItem.locator('.tu-row.is-off').nth(1).waitFor();
+  assert.equal(await expiredItem.locator('.tu-row.is-off').count(), 2);
+  assert.doesNotMatch(await expiredItem.innerText(), /\$|Est\.|View limits/);
+  assert.match(await expiredItem.getAttribute('title'), /reset passed/);
+  await expiredItem.click();
+  await foreground.locator('.tu-popover').waitFor();
+  const expiredQuota = foreground.locator('.us-quota-item[data-provider="claude"]');
+  assert.equal(await expiredQuota.getByText('Reset passed', { exact: true }).count(), 2);
+  assert.doesNotMatch(await foreground.locator('.tu-popover').innerText(), /\$/);
+  await foreground.close();
 
   // Light-theme warning text contrast >= 4.5:1 against white panel
   await page.evaluate(() => window.__setScenario('light', 'hot'));

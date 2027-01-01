@@ -236,7 +236,8 @@ export function buildTopBarUsage(
           }, nowMs) })),
         ...(u.quota?.opus ? [{ label: 'Opus weekly', slot: makeSlot('7d', u.quota.opus, nowMs) }] : []),
       ];
-    const hasWindowQuota = limits.some((limit) => limit.slot.available);
+    // A passed reset invalidates the number, not evidence that this account has quota.
+    const hasWindowQuota = limits.some((limit) => limit.slot.available || limit.slot.expired);
     const stamp = u.quota?.updatedAt;
     const observed = typeof stamp === 'number' && Number.isFinite(stamp) && stamp > 0 && stamp <= nowMs + 60_000 ? stamp : undefined;
     const stale = !observed || nowMs - observed > (meta.id === 'antigravity' ? 15 : 30) * 60_000;

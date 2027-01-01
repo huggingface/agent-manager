@@ -24,10 +24,14 @@ function slotTooltip(slot: QuotaSlot): string {
   return `${slot.label}: ${fmtQuotaPercent(slot.rawPct ?? slot.pct)} used${reset ? ` (resets in ${reset})` : ''}`;
 }
 
+function hasStandardWindows(item: TopBarHarnessItem): boolean {
+  return [item.fiveHour, item.weekly].some((slot) => slot.available || slot.expired);
+}
+
 function itemTooltip(item: TopBarHarnessItem): string {
   const parts: string[] = [item.label];
   if (item.kind === 'quota') {
-    if (item.fiveHour.available || item.weekly.available) {
+    if (hasStandardWindows(item)) {
       parts.push(slotTooltip(item.fiveHour));
       parts.push(slotTooltip(item.weekly));
     } else {
@@ -104,6 +108,7 @@ export default function TopBarUsage({
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [clock, setClock] = useState(Date.now);
   const [isPhone, setIsPhone] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(max-width: 720px)').matches
@@ -194,9 +199,9 @@ export default function TopBarUsage({
       if (document.visibilityState === 'visible') void load(true);
     }, REFRESH_MS);
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && !isUsageCacheFresh(REFRESH_MS)) {
-        void load(true);
-      }
+      if (document.visibilityState !== 'visible') return;
+      setClock(Date.now());
+      if (!isUsageCacheFresh(REFRESH_MS)) void load(true);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -206,7 +211,6 @@ export default function TopBarUsage({
     };
   }, [load, initialDelayMs]);
 
-  const [clock, setClock] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') setClock(Date.now()); }, 60_000);
     return () => window.clearInterval(timer);
@@ -279,7 +283,7 @@ export default function TopBarUsage({
           >
             <span className="tu-mode"><Logo cli={item.id} size={13} /><span>{item.kind === 'quota' ? 'Used' : 'Est.'}</span></span>
             <span className="tu-stack">
-              {item.kind === 'quota' && !item.fiveHour.available && !item.weekly.available ? <span className="tu-named-limits">View limits</span> : item.kind === 'quota' ? (
+              {item.kind === 'quota' && !hasStandardWindows(item) ? <span className="tu-named-limits">View limits</span> : item.kind === 'quota' ? (
                 <>
                   <QuotaBarRow slot={item.fiveHour} color={item.color} />
                   <QuotaBarRow slot={item.weekly} color={item.color} />

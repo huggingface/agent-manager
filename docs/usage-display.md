@@ -19,7 +19,10 @@ equivalents appear only under **This Space** in Full usage. Quota details show
 used, remaining, reset time and the successful source observation's age. A
 response receipt never refreshes that age. Unknown ages are explicit; readings
 older than 15 minutes (AGY) / 30 minutes (other snapshots) use neutral styling.
-Elapsed reset windows become unavailable, rather than assuming replenishment.
+Elapsed reset windows show unavailable numbers and “Reset passed”, rather than
+assuming replenishment. They still count as evidence of account quota, so the
+provider keeps its quota rows instead of switching to dollar estimates. A fresh
+source response without quota can still select the estimated-cost display.
 
 Text rounds without implying a false zero or 100% (`<1%`, `>99%`). Meter widths
 and warning thresholds use the unrounded value. Invalid percentages and
@@ -34,7 +37,8 @@ The existing `/api/usage` API, server cache, collectors and five-minute visible
 bar cadence remain. The initial bar read waits 350ms and skips hidden documents.
 There is one aggregate bar request, not one poll per provider. Fresh per-provider
 client cache entries are reused when opening Full usage. Age/countdown labels
-update locally once a minute without new collector calls. Errors keep the last
+update locally once a minute and immediately on returning to the tab, without
+new collector calls for clock updates. Errors keep the last
 reading with a visible reload warning. Settings reports can be manually reloaded.
 **Refresh** reloads the report through the existing server cache; it does not
 promise a new remote account lookup. Source timestamps remain unchanged unless

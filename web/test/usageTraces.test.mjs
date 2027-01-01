@@ -150,13 +150,13 @@ export const getUsage = (provider, days = 7) => {
         }, ...(days === 30 ? [{
           date: new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 10), tokens: 200, costUSD: 2.5,
         }] : [])] : undefined,
-        quota: provider === 'antigravity' && window.__traceMode === 'quota' ? {
+        quota: provider === 'antigravity' && ['quota', 'expired'].includes(window.__traceMode) ? {
           updatedAt: now - 3 * 60 * 60_000,
           groups: [{
             name: 'Gemini Models',
             buckets: [
-              { id: 'gemini-weekly', name: 'Weekly Limit Remaining', remainingFraction: 0.9975, resetsAt: Math.floor(now / 1000) + 518_400 },
-              { id: 'gemini-5h', name: 'Five Hour Limit Remaining', remainingFraction: 0.625, resetsAt: Math.floor(now / 1000) + 7_200 },
+              { id: 'gemini-weekly', name: 'Weekly Limit Remaining', remainingFraction: 0.9975, resetsAt: Math.floor(now / 1000) + (window.__traceMode === 'expired' ? -60 : 518_400) },
+              { id: 'gemini-5h', name: 'Five Hour Limit Remaining', remainingFraction: 0.625, resetsAt: Math.floor(now / 1000) + (window.__traceMode === 'expired' ? -30 : 7_200) },
             ],
           }],
         } : null,
@@ -370,6 +370,14 @@ try {
     await quota.screenshot({ path: path.join(process.env.AM_USAGE_SHOTS, 'full-usage-desktop.png'), fullPage: true });
   }
   await quota.close();
+
+  const expired = await openPanel('expired', 390);
+  const expiredAccount = expired.locator('.us-quota-item[data-provider="antigravity"]');
+  await expiredAccount.waitFor();
+  assert.equal(await expiredAccount.getByText('Reset passed', { exact: true }).count(), 2);
+  assert.doesNotMatch(await expired.getByRole('region', { name: 'Account quota', exact: true }).innerText(), /\$/);
+  assert.match(await expired.getByRole('region', { name: 'This Space', exact: true }).innerText(), /\$/);
+  await expired.close();
 
   const failed = await openPanel('failed');
   await failed.waitForSelector('.traces-table .skel');
