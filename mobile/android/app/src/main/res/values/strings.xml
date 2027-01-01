@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Agent Manager</string>
+    <string name="title_activity_main">Agent Manager</string>
+    <string name="package_name">co.huggingface.agentmanager</string>
+    <string name="custom_url_scheme">agentmanager</string>
+</resources>
