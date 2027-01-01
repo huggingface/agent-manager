@@ -5,7 +5,7 @@ They are durable configuration, not terminal processes: definitions and their
 last delivery result live in `DATA_DIR/crons.json` (the mounted bucket in a
 Space), while timers exist only in the current server process.
 
-The same feature is available in **Settings → Cron** and over HTTP. As with
+The same feature is available in **Settings → Schedules** and over HTTP. As with
 other mutating APIs, an agent passes `?from=$AM_ID`; the browser supplies the
 operator origin automatically.
 

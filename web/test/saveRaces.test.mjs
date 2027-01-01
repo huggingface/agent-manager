@@ -126,6 +126,7 @@ await build({
 
       function Harness() {
         const [showSettings, setShowSettings] = useState(true);
+        const [page, setPage] = useState('compute');
         const [showFile, setShowFile] = useState(true);
         const [showPane, setShowPane] = useState(false);
         const [filePath, setFilePath] = useState('/notes.txt');
@@ -141,7 +142,7 @@ await build({
         }, []);
         useEffect(() => {
           window.__h = {
-            setShowSettings, setShowFile, setFilePath,
+            setShowSettings, setPage, setShowFile, setFilePath,
             draft: (id) => recall(id).draft,
             // The pane is the chrome around the editor — where the buttons a
             // failure needs actually live. It opens on its own session so the
@@ -158,12 +159,12 @@ await build({
             </div>
           )}
           {showSettings && (
-            <SettingsView page="general" onPage={() => {}} onClose={() => setShowSettings(false)}
-              theme="light" onToggleTheme={() => {}} clis={[]} info={{ dataDir: '/data' }} />
+            <SettingsView page={page} onClose={() => setShowSettings(false)}
+              theme="light" onTheme={() => {}} clis={[]} info={{ dataDir: '/data' }} />
           )}
           {/* The app chrome's own report of a settings save that failed, which is
               the only place left to say it once the panel is closed. */}
-          <SettingsSaveAlert hidden={showSettings} onOpen={() => setShowSettings(true)} />
+          <SettingsSaveAlert visible={showSettings ? (page === 'secrets' ? 'secrets' : 'config') : undefined} onOpen={() => setShowSettings(true)} />
           {showPane && (
             <div style={{ height: 420 }}>
               <FilesPane
@@ -211,7 +212,7 @@ const net = (kind) => page.evaluate((k) => window.__net[k].map((r) => ({
 // The flag beside one section's heading. The two settings resources save
 // independently, so "is anything saying saved?" has to name which one.
 const flagOf = (section) => page.evaluate((name) => {
-  const head = [...document.querySelectorAll('h3')].find((h) => h.textContent?.includes(name));
+  const head = [...document.querySelectorAll('h2,h3')].find((h) => h.textContent?.includes(name));
   return head?.querySelector('.save-flag')?.textContent || '';
 }, section);
 
@@ -234,7 +235,7 @@ try {
   console.log('[phase] content set');
   await page.waitForFunction(() => window.__edit && window.__edit.can, null, { timeout: 15000 });
   console.log('[phase] file view ready');
-  await page.waitForFunction(() => document.querySelector('textarea.secret-desc'), null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('.cfg-num'), null, { timeout: 15000 });
   console.log('[phase] settings ready');
 
   // ---- files: an older save must not speak for a newer buffer ----
@@ -311,7 +312,7 @@ try {
     () => assert.ok(dispatched, `nothing was sent within ${dispatchMs}ms of the click`));
 
   // newer edits during the write coalesce and go out the moment it settles
-  await page.getByRole('button', { name: 'off', exact: true }).first().click();
+  await page.getByRole('switch', { name: 'Web artifacts' }).click();
   await page.waitForTimeout(120);
   const during = (await net('configs')).length;
   check('one write at a time', () => assert.equal(during, 1));
@@ -328,6 +329,7 @@ try {
   await settle('configs', 1, { ok: true });
 
   console.log('\na secret description saves immediately too');
+  await page.evaluate(() => window.__h.setPage('secrets'));
   const t1 = Date.now();
   await page.locator('textarea.secret-desc').first().fill('placeholder one');
   const noteSent = await waitFor(() => window.__net.secrets.length === 1, null, 400);
@@ -348,7 +350,8 @@ try {
 
   // ---- settings: closing the panel must not cancel the work ----
   console.log('\nclosing settings while a write is out');
-  await page.getByRole('button', { name: '1 week', exact: true }).click();
+  await page.evaluate(() => window.__h.setPage('general'));
+  await page.locator('#pref-archive').selectOption('week');
   const thirdSent = await waitFor(() => window.__net.configs.length === 3, null, 400);
   check('the third change is sent too', () => assert.ok(thirdSent, 'no write for the third change'));
   await page.evaluate(() => window.__h.setShowSettings(false));
@@ -362,19 +365,18 @@ try {
 
   console.log('\nreopening the panel');
   await page.evaluate(() => window.__h.setShowSettings(true));
-  await page.waitForFunction(() => document.querySelector('textarea.secret-desc'), null, { timeout: 15000 });
-  const reopened = await page.evaluate(() => ({
-    archive: [...document.querySelectorAll('.cfg-seg button.on')].map((b) => b.textContent),
-    note: document.querySelector('textarea.secret-desc')?.value,
-  }));
+  const after = await page.locator('#pref-archive').inputValue();
   check('reopening shows what was saved, not the value it was opened on first time',
-    () => assert.ok(reopened.archive.includes('1 week'), reopened.archive.join(',')));
-  check('and the saved description with it', () => assert.equal(reopened.note, 'placeholder two'));
+    () => assert.equal(after, 'week'));
+  await page.evaluate(() => window.__h.setPage('secrets'));
+  const note = await page.locator('textarea.secret-desc').first().inputValue();
+  check('and the saved description with it', () => assert.equal(note, 'placeholder two'));
+  await page.evaluate(() => window.__h.setPage('general'));
 
   // ---- a refused save stays on screen, and Retry sends the current value ----
   console.log('\na settings write that fails');
   const before = (await net('configs')).length;
-  await page.getByRole('button', { name: '1 month', exact: true }).click();
+  await page.locator('#pref-archive').selectOption('month');
   const failing = await waitFor((n) => window.__net.configs.length === n + 1, before, 400);
   check('the change is sent', () => assert.ok(failing, 'nothing was sent'));
   await page.evaluate(([kind, index, file]) => window.__rejectSettingsFile(kind, index, file),
@@ -384,11 +386,13 @@ try {
   check('the failure is on screen', () => assert.ok(flag, 'no failure shown'));
   const failedFile = await page.evaluate(() => document.querySelector('.save-flag-err')?.textContent || '');
   check('and names the settings file whose write failed', () => assert.match(failedFile, /am-config\.json could not be saved/));
-  const saidSaved = await flagOf('Agent output');
+  const saidSaved = await flagOf('Sessions');
   check('and that setting does not claim to be saved', () => assert.ok(!/saved ✓/.test(saidSaved), saidSaved));
+  await page.evaluate(() => window.__h.setPage('secrets'));
   const neighbour = await flagOf('Secrets');
   check('while the descriptions beside it are unaffected — two resources, saved apart',
     () => assert.ok(!/not saved/.test(neighbour), neighbour));
+  await page.evaluate(() => window.__h.setPage('compute'));
   await page.waitForTimeout(2000);
   const stillThere = await page.evaluate(() => document.querySelector('.save-flag-err')?.textContent || '');
   check('a failure does not fade the way the tick does',
@@ -594,7 +598,7 @@ try {
     value: { artifacts: { enabled: true, space: 'them/theirs', visibility: 'private' }, jobs: { askAboveUsd: 3 }, archive: { after: 'month' }, revive: { enabled: true, days: 3, continue: true } },
   });
   await page.waitForTimeout(150);
-  const conflictFlag = await flagOf('Agent output');
+  const conflictFlag = await flagOf('Artifacts');
   check('a conflict says which kind of failure it is',
     () => assert.match(conflictFlag, /changed elsewhere/));
   check('and offers both ways out rather than choosing one',
@@ -625,7 +629,7 @@ try {
   const taken = await page.evaluate(() => ({
     shown: document.querySelector('.cfg-num').value,
     count: window.__net.configs.length,
-    flag: [...document.querySelectorAll('h3')].find((h) => h.textContent.includes('Agent output'))?.querySelector('.save-flag')?.textContent || '',
+    flag: [...document.querySelectorAll('h2,h3')].find((h) => h.textContent.includes('Artifacts'))?.querySelector('.save-flag')?.textContent || '',
   }));
   check('taking theirs shows what is stored', () => assert.equal(taken.shown, '3'));
   check('and does not turn round and save it back', () => assert.equal(taken.count, c2 + 1));
@@ -649,7 +653,7 @@ try {
   await page.waitForTimeout(500);
   const lost = await page.evaluate(() => ({
     state: window.__savers.config.state(),
-    flag: [...document.querySelectorAll('h3')].find((h) => h.textContent.includes('Agent output'))?.querySelector('.save-flag')?.textContent || '',
+    flag: [...document.querySelectorAll('h2,h3')].find((h) => h.textContent.includes('Artifacts'))?.querySelector('.save-flag')?.textContent || '',
   }));
   check('a request that never answers gives the slot back instead of saying "saving…" forever',
     () => assert.equal(lost.state.status, 'error'));
@@ -706,7 +710,7 @@ try {
   await page.waitForTimeout(150);
 
   await page.evaluate(() => window.__h.setShowSettings(true));
-  await page.waitForFunction(() => document.querySelector('textarea.secret-desc'), null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('.cfg-num'), null, { timeout: 15000 });
   const reopened2 = await page.evaluate(() => document.querySelector('.cfg-num').value);
   check('reopening shows the value still owed to the server, not the older one it would fetch',
     () => assert.equal(reopened2, '23'));
@@ -717,7 +721,7 @@ try {
   check('retrying from the panel sends it once more', () => assert.ok(finalTry, 'nothing was sent'));
   await settle('configs', c5 + 2, { rev: 'rev-23' });
   await page.waitForTimeout(150);
-  const done = await flagOf('Agent output');
+  const done = await flagOf('Artifacts');
   check('and it lands', () => assert.match(done, /saved/));
 
 
@@ -737,7 +741,7 @@ try {
   const afterCheck = await page.evaluate(() => ({
     count: window.__net.configs.length,
     stored: window.__state.config.artifacts.space,
-    flag: [...document.querySelectorAll('h3')].find((h) => h.textContent.includes('Agent output'))?.querySelector('.save-flag')?.textContent || '',
+    flag: [...document.querySelectorAll('h2,h3')].find((h) => h.textContent.includes('Artifacts'))?.querySelector('.save-flag')?.textContent || '',
   }));
   check('a value we never saw is not overwritten to recover our own',
     () => assert.equal(afterCheck.count, r0 + 1));
@@ -785,7 +789,7 @@ try {
   await page.evaluate(() => window.__h.setShowSettings(false));
   await page.waitForTimeout(80);
   await page.evaluate(() => window.__h.setShowSettings(true));
-  await page.waitForFunction(() => document.querySelector('textarea.secret-desc'), null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('.cfg-num'), null, { timeout: 15000 });
   const reopenedMid = await page.evaluate(() => document.querySelector('.cfg-num').value);
   check('the value being written is what the panel comes back to',
     () => assert.equal(reopenedMid, '11'));
@@ -943,7 +947,7 @@ try {
     () => assert.ok(surfaced, 'no derived failure shown'));
   const noResave = (await net('configs')).length;
   check('without sending the settings again to find out', () => assert.equal(noResave, d0 + 1));
-  const settingsSaidSaved = await flagOf('Agent output');
+  const settingsSaidSaved = await flagOf('Artifacts');
   check('and the save itself still reads as saved — they are different outcomes',
     () => assert.ok(!/not saved/.test(settingsSaidSaved), settingsSaidSaved));
   await page.evaluate(() => window.__derived({ pending: false, error: null, at: 2 }));

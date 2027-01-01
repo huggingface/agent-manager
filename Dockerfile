@@ -52,7 +52,7 @@ ENV LANG=C.UTF-8
 
 # AI coding CLIs available to every session (installed globally, on PATH for all users).
 # Pinned to @latest so a factory reboot (no-cache rebuild) reinstalls the newest
-# published versions — that's what the "Relaunch & update" button triggers.
+# published versions — that's what the "Update all CLIs" button triggers.
 RUN npm install -g @anthropic-ai/claude-code@latest @openai/codex@latest
 # This image is the administrator of its own Codex runtime. Install Agent
 # Manager's lifecycle adapter as a managed hook so it runs deterministically

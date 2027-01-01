@@ -4,7 +4,7 @@ import type { DevPreviewSummary } from '../api';
 import { SlidersGlyph } from './icons';
 import { canPullLatest, compareRunning, newCommitsText, switchConfirmText, type DevPreviewPrList } from '../lib/devPreview';
 
-// The panel (Settings → General) takes these through this module, so the row
+// The panel (Settings → Maintenance) takes these through this module, so the row
 // and the panel share one chunk and the entry maps only that one.
 export * from '../lib/devPreviewApi';
 export { canPullLatest, compareRunning, prList, switchConfirmText } from '../lib/devPreview';
@@ -25,7 +25,7 @@ const clip = (text = '') => (text.length > TITLE_CHARS ? `${text.slice(0, TITLE_
  * Which code this dev Space runs, as one compact row under the sidebar logo:
  * "Preview: [#182 Security: keep e… ▾] [settings]". Picking an entry switches
  * to that one PR (or back to main); stacks and the full log live in
- * Settings → General (Dev preview). Renders nothing unless the server sent `devPreview`
+ * Settings → Maintenance (Dev preview). Renders nothing unless the server sent `devPreview`
  * (only when the Space sets AM_DEV_PREVIEW=1), so production never shows it.
  */
 export default function DevPreviewBar({ summary, onOpenSettings }: {

@@ -8,7 +8,7 @@ own Agent Manager and keep working.
 > **Scope decision, 2026-07-29 — no in-app notification.** The banner, accept/decline, and
 > the sender allowlist described in §5 and §9 are **not built and not planned for now**. The
 > flow is simpler: share the session, send the person the dataset URL, and they open it with
-> **Settings → Open a shared trace** in their own Space (the sidebar's Trace widget until
+> **Settings → Agents → Open a shared trace** in their own Space (the sidebar's Trace widget until
 > 2026-08-16). That path is built and tested end to end, works
 > for private and gated repos (the viewer is blocked there, an authenticated download is
 > not), and needs no polling, no consent UI and no second repo.

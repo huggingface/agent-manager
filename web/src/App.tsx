@@ -105,10 +105,10 @@ const OV_CHIPS: { chip: OverviewChip; title: string }[] = [
   { chip: 'stopped', title: 'Not running' },
 ];
 
-function initialTheme(): 'light' | 'dark' {
+function initialTheme(): 'light' | 'dark' | 'system' {
   const stored = readStored('am-theme');
   if (stored === 'light' || stored === 'dark') return stored;
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return 'system';
 }
 
 // Where you left off. A phone evicts a backgrounded tab, and the Hub embeds the
@@ -148,10 +148,24 @@ export default function App() {
   // reopens on the pane you were actually reading rather than its first.
   const [activeRef, setActiveRef] = useState<string | null>(() => readStored('am-active-ref'));
   const [focusedId, setFocusedId] = useState<string | null>(() => readStored('am-focused-id'));
-  const [theme, setTheme] = useState<'light' | 'dark'>(initialTheme);
+  const [preference, setPreference] = useState(initialTheme);
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const theme = preference === 'system' ? (systemDark ? 'dark' : 'light') : preference;
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setSystemDark(media.matches);
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
   const [dropMain, setDropMain] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('general');
+  // Both pages edit the same versioned config. Return a failed save to the
+  // last of the two the operator visited, even after they leave Settings.
+  const lastConfigPage = useRef<SettingsPage>('general');
+  useEffect(() => {
+    if (settingsPage === 'general' || settingsPage === 'compute') lastConfigPage.current = settingsPage;
+  }, [settingsPage]);
   // First-run welcome: null until /api/info loads; true when reopened manually.
   const [showWelcome, setShowWelcome] = useState(false);
   // Transient error toast for failed mutations (create/delete/move/…).
@@ -221,7 +235,7 @@ export default function App() {
   // A glance, like the state chip: keep it while switching Overview layouts,
   // but start clean on reload. Filtering reads only the digests already polled.
   const [ovQuery, setOvQuery] = useState('');
-  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  const toggleTheme = () => setPreference(theme === 'dark' ? 'light' : 'dark');
   const rememberPath = (p?: string | null) => {
     const next = normalizePath(p);
     setLastPath(next);
@@ -230,8 +244,8 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    writeStored('am-theme', theme);
-  }, [theme]);
+    writeStored('am-theme', preference);
+  }, [theme, preference]);
 
   // Write the selection through on every change rather than on unload: a phone
   // killing a backgrounded tab does not reliably run unload handlers.
@@ -1538,17 +1552,16 @@ export default function App() {
   return (
     <>
       {settingsOpen && (
-      <SettingsShell page={settingsPage} onPage={setSettingsPage} onClose={() => setSettingsOpen(false)}>
+      <SettingsShell mobile={isMobile} page={settingsPage} onPage={setSettingsPage} onShowWelcome={openWelcome} onClose={() => setSettingsOpen(false)}>
         <LazyPanel load={loadSettingsView} what="settings" onClose={() => setSettingsOpen(false)} render={(m) => (
           <m.default
             page={settingsPage}
             onClose={() => setSettingsOpen(false)}
-            theme={theme}
-            onToggleTheme={toggleTheme}
+            theme={preference}
+            onTheme={setPreference}
             clis={clis}
             onClisChanged={refreshClis}
             info={info}
-            onShowWelcome={openWelcome}
             onOpenSharedTrace={openSharedTrace}
             demoMode={!!info?.demoMode}
             onToggleDemo={toggleDemo}
@@ -1627,8 +1640,9 @@ export default function App() {
           flag says it while it is open, so this is the case the panel cannot
           cover. */}
       <SettingsSaveAlert
-        hidden={settingsOpen}
-        onOpen={() => { setSettingsPage('general'); setSettingsOpen(true); }}
+        visible={settingsOpen ? (settingsPage === 'secrets' ? 'secrets'
+          : settingsPage === 'general' || settingsPage === 'compute' ? 'config' : undefined) : undefined}
+        onOpen={kind => { setSettingsPage(kind === 'secrets' ? 'secrets' : lastConfigPage.current); setSettingsOpen(true); }}
       />
       {shareId && sessById[shareId] && (
         <ShareDialog
@@ -1687,7 +1701,7 @@ export default function App() {
         onMove={doMove}
         onDragState={setSessionDrag}
         onOpenSettings={() => setSettingsOpen(true)}
-        previewBar={info?.devPreview && <Suspense><DevPreviewBar summary={info.devPreview} onOpenSettings={() => { setSettingsPage('general'); setSettingsOpen(true); }} /></Suspense>}
+        previewBar={info?.devPreview && <Suspense><DevPreviewBar summary={info.devPreview} onOpenSettings={() => { setSettingsPage('maintenance'); setSettingsOpen(true); }} /></Suspense>}
         theme={theme}
         onToggleTheme={toggleTheme}
         onQuickStart={quickStart}

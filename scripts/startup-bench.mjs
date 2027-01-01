@@ -132,10 +132,10 @@ async function panelOpens(page, mobile) {
   for (const pass of ['cold', 'warm']) {
     const r = (out[pass] = {});
     r.settings = await timeIt(() => settingsBtn.click(), MARK.settings);
-    for (const [k, label] of [['usage', 'Usage'], ['apilog', 'API log'], ['skills', 'Skills'], ['cron', 'Cron']]) r[k] = await timeIt(() => tab(label), MARK[k]);
-    // Settings reopens on the page it was left on; leave it on General so the
+    for (const [k, label] of [['usage', 'Usage'], ['apilog', 'API log'], ['skills', 'Skills'], ['cron', 'Schedules']]) r[k] = await timeIt(() => tab(label), MARK[k]);
+    // Settings reopens on the page it was left on; leave it on Preferences so the
     // warm pass measures the same open as the cold one.
-    await timeIt(() => tab('General'), MARK.settings);
+    await timeIt(() => tab('Preferences'), MARK.settings);
     await back();
     await page.locator('.app:not(.settings)').waitFor();
     if (mobile) continue;

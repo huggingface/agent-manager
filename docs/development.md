@@ -81,7 +81,7 @@ vendor's "latest" pointer names at build time (Google's installer manifest,
 `releases.fx.sh/latest.txt`), each checked against the vendor's published
 checksum. Those two steps start with an `ADD` of that pointer, so Docker
 re-runs them only when a new release is out. To upgrade `agy` or fx, rebuild:
-**Update CLIs** in Settings, a factory reboot or any deploy does it, with no
+**Update all CLIs** in Settings, a factory reboot or any deploy does it, with no
 Dockerfile edit. A failed tarball download or checksum leaves the binary out
 (shown unavailable); an unreachable pointer URL fails the build, since `ADD`
 has no optional form.
@@ -124,7 +124,7 @@ The server snapshots which sessions are alive — and which have a command or ba
 in them — and on the next boot starts the ones that were still yours: those you
 prompted inside the configured window, plus any that had work in flight. Their
 scrollback comes back from the terminal history checkpoint, so a reopened pane
-reads as you left it. Settings → General → *Restart sessions after a reboot*
+reads as you left it. Settings → Preferences → *Restore sessions after a reboot*
 sets the window (1 / 3 / 7 days, or off).
 
 ### Deprecated CLIs

@@ -54,7 +54,7 @@ await build({
       createRoot(document.getElementById('root')).render(
         <SettingsShell page="cron" onPage={() => {}} onClose={() => {}}>
           <SettingsView page="cron" onClose={() => {}} theme="light"
-            onToggleTheme={() => {}} clis={clis} info={{ dataDir: '/data' }} />
+            onTheme={() => {}} clis={clis} info={{ dataDir: '/data' }} />
         </SettingsShell>,
       );
     `,

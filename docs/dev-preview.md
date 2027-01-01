@@ -13,7 +13,7 @@ or no value, is off:
 | --- | --- | --- |
 | `/api/dev-preview/*` | not registered (404) | registered |
 | `/api/info.devPreview` | absent | what runs, the last switch |
-| UI | nothing | "Preview:" row at the top of the sidebar; a Dev preview section at the top of Settings → General |
+| UI | nothing | "Preview:" row at the top of the sidebar; a Dev preview section at the top of Settings → Maintenance |
 | boot | `node` started as before | supervisor loop, re-apply of the saved selection |
 
 Production and the template never set it.
@@ -108,7 +108,7 @@ Listing open PRs works either way.
 **Roll back to main** repoints `/app/current` at `/app/.image/` and restarts:
 no fetch, no build.
 
-**Pull latest** (Settings → General's Running card, or the sidebar row's note
+**Pull latest** (Settings → Maintenance's Running card, or the sidebar row's note
 when a running PR's head or main has moved) is a switch to the same PRs in the
 same order without SHAs, so each is bound to its current head and current main;
 it asks the same confirmation, and the Space never updates by itself.

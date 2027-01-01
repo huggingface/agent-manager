@@ -32,7 +32,7 @@ export default function FileLinkPage({ request, embedded = false, onBack, onClos
     if (embedded) return;
     let theme: string | null = null;
     try { theme = localStorage.getItem('am-theme'); } catch { /* private storage */ }
-    document.documentElement.dataset.theme = theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.documentElement.dataset.theme = theme === 'light' || theme === 'dark' ? theme : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   }, [embedded]);
 
   useEffect(() => {
