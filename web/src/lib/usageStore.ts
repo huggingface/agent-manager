@@ -32,6 +32,12 @@ export function getCachedUsage(): { usage: Usage | null; fetchedAt: number } {
   };
 }
 
+/** Receipt freshness only; never a substitute for quota.updatedAt. */
+export function isProviderUsageCacheFresh(id: string, ttlMs: number, nowMs = Date.now()): boolean {
+  const at = providerFetchedAt[id] ?? 0;
+  return at > 0 && nowMs - at < ttlMs;
+}
+
 /**
  * True only when every known provider has its own accepted write within `ttlMs`.
  * Neither a partial UsagePanel merge nor a rejected stale aggregate can mark

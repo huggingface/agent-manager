@@ -139,18 +139,6 @@ export default function BoardShell({
   // Inline "+ Add board" popover anchored from the tab bar's + button (M1).
   const [addBoardOpen, setAddBoardOpen] = useState(false);
   const [usagePopoverOpen, setUsagePopoverOpen] = useState(false);
-  const [isPhoneBar, setIsPhoneBar] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(max-width: 720px)').matches
-      : false,
-  );
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
-    const mq = window.matchMedia('(max-width: 720px)');
-    const onChange = (e: MediaQueryListEvent) => setIsPhoneBar(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
   const [addName, setAddName] = useState('');
   const [addUrl, setAddUrl] = useState('');
   const [addBusy, setAddBusy] = useState(false);
@@ -762,7 +750,7 @@ export default function BoardShell({
           <PlusGlyph className="board-tab-ico" />
         </button>
       </div>
-      {unified && !isPhoneBar && (
+      {unified && (
         <TopBarUsageBoundary>
           <Suspense fallback={null}>
             <TopBarUsage onOpenUsage={onOpenUsage} onPopoverOpenChange={setUsagePopoverOpen} />

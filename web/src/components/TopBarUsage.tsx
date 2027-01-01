@@ -2,20 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api';
 import type { Usage } from '../api';
 import {
-  ACCOUNT_QUOTA_NOTE,
-  buildTopBarUsage,
-  fmtAgo,
-  fmtBarCost,
-  fmtDetailCost,
-  fmtDetailTokens,
-  fmtRemaining,
-  fmtResetCompact,
-  quotaBucketLabel,
-  quotaResetLabel,
-  type QuotaSeverity,
-  type QuotaSlot,
-  type TopBarHarnessItem,
+  ACCOUNT_QUOTA_NOTE, buildTopBarUsage, fmtBarCost, fmtQuotaPercent, fmtResetCompact, quotaAge,
+  type QuotaSeverity, type QuotaSlot, type TopBarHarnessItem,
 } from '../lib/topbarUsage';
+import { AccountQuotaSummary, EstimatedCostSummary } from './UsageSummary';
 import { beginUsageRequest, getCachedUsage, isUsageCacheFresh, resetUsageCache, setCachedUsage } from '../lib/usageStore';
 import Logo from './Logo';
 
@@ -29,21 +19,32 @@ function fillColor(severity: QuotaSeverity, baseColor: string): string {
 }
 
 function slotTooltip(slot: QuotaSlot): string {
-  if (!slot.available || slot.pct == null) return `${slot.label}: n/a`;
+  if (!slot.available || slot.pct == null) return `${slot.label}: ${slot.expired ? 'reset passed; awaiting a new reading' : 'n/a'}`;
   const reset = fmtResetCompact(slot.resetsAt);
-  return `${slot.label}: ${slot.pct}%${reset ? ` (resets in ${reset})` : ''}`;
+  return `${slot.label}: ${fmtQuotaPercent(slot.rawPct ?? slot.pct)} used${reset ? ` (resets in ${reset})` : ''}`;
+}
+
+function hasStandardWindows(item: TopBarHarnessItem): boolean {
+  return [item.fiveHour, item.weekly].some((slot) => slot.available || slot.expired);
 }
 
 function itemTooltip(item: TopBarHarnessItem): string {
   const parts: string[] = [item.label];
   if (item.kind === 'quota') {
-    parts.push(slotTooltip(item.fiveHour));
-    parts.push(slotTooltip(item.weekly));
+    if (hasStandardWindows(item)) {
+      parts.push(slotTooltip(item.fiveHour));
+      parts.push(slotTooltip(item.weekly));
+    } else {
+      parts.push(...item.limits.filter((limit) => limit.slot.available)
+        .map((limit) => `${limit.group ? limit.group + ': ' : ''}${limit.label}: ${fmtQuotaPercent(limit.slot.rawPct ?? limit.slot.pct)} used`));
+    }
+    parts.push(quotaAge(item));
+    if (item.stale) parts.push('Stale');
+    parts.push(ACCOUNT_QUOTA_NOTE);
   }
-  if (item.costToday != null || item.costWeek != null) {
+  if (item.kind === 'cost') {
     const suffix = item.unpriced ? '+' : '';
-    const prefix = item.id === 'antigravity' ? 'Estimated ' : '';
-    parts.push(`${prefix}1d ${fmtBarCost(item.costToday)}${suffix} · 7d ${fmtBarCost(item.costWeek)}${suffix}`);
+    parts.push(`Estimated Today ${fmtBarCost(item.costToday)}${item.costToday != null ? suffix : ''} · 7d ${fmtBarCost(item.costWeek)}${item.costWeek != null ? suffix : ''}`);
   }
   return parts.join(' · ');
 }
@@ -51,14 +52,14 @@ function itemTooltip(item: TopBarHarnessItem): string {
 function QuotaBarRow({ slot, color }: { slot: QuotaSlot; color: string }) {
   if (!slot.available || slot.pct == null) {
     return (
-      <span className="tu-row is-off" aria-label={`${slot.label} unavailable`}>
+      <span className="tu-row is-off" aria-label={`${slot.label} ${slot.expired ? 'reset passed' : 'unavailable'}`}>
         <span className="tu-lbl">{slot.label}</span>
         <span className="tu-track" aria-hidden="true" />
         <span className="tu-val">–</span>
       </span>
     );
   }
-  const barWidth = Math.max(4, slot.pct);
+  const barWidth = slot.rawPct ?? slot.pct;
   return (
     <span className="tu-row">
       <span className="tu-lbl">{slot.label}</span>
@@ -68,7 +69,7 @@ function QuotaBarRow({ slot, color }: { slot: QuotaSlot; color: string }) {
           style={{ width: `${barWidth}%`, background: fillColor(slot.severity, color) }}
         />
       </span>
-      <span className={`tu-val${slot.severity !== 'normal' ? ` is-${slot.severity}` : ''}`}>{slot.pct}%</span>
+      <span className={`tu-val${slot.severity !== 'normal' ? ` is-${slot.severity}` : ''}`}>{fmtQuotaPercent(slot.rawPct ?? slot.pct)}</span>
     </span>
   );
 }
@@ -78,41 +79,14 @@ function CostWindowRows({ item }: { item: TopBarHarnessItem }) {
   return (
     <>
       <span className="tu-row">
-        <span className="tu-lbl">1d</span>
-        <span className="tu-val tu-val-cost">{fmtBarCost(item.costToday)}{item.costToday ? suffix : ''}</span>
+        <span className="tu-lbl">Today</span>
+        <span className="tu-val tu-val-cost">{fmtBarCost(item.costToday)}{item.costToday != null ? suffix : ''}</span>
       </span>
       <span className="tu-row">
         <span className="tu-lbl">7d</span>
-        <span className="tu-val tu-val-cost">{fmtBarCost(item.costWeek)}{item.costWeek ? suffix : ''}</span>
+        <span className="tu-val tu-val-cost">{fmtBarCost(item.costWeek)}{item.costWeek != null ? suffix : ''}</span>
       </span>
     </>
-  );
-}
-
-function PopoverQuotaRow({ slot, color }: { slot: QuotaSlot; color: string }) {
-  if (!slot.available || slot.pct == null) {
-    return (
-      <div className="tu-pop-bar is-off">
-        <span className="tu-pop-lbl">{slot.label}</span>
-        <span className="tu-pop-track" aria-hidden="true" />
-        <span className="tu-pop-val">n/a</span>
-      </div>
-    );
-  }
-  const reset = fmtResetCompact(slot.resetsAt);
-  return (
-    <div className="tu-pop-bar">
-      <span className="tu-pop-lbl">{slot.label}</span>
-      <span className="tu-pop-track" aria-hidden="true">
-        <span
-          className="tu-pop-fill"
-          style={{ width: `${Math.max(3, slot.pct)}%`, background: fillColor(slot.severity, color) }}
-        />
-      </span>
-      <span className={`tu-pop-val${slot.severity !== 'normal' ? ` is-${slot.severity}` : ''}`}>
-        {slot.pct}%{reset ? <span className="tu-pop-reset"> ({reset})</span> : null}
-      </span>
-    </div>
   );
 }
 
@@ -133,6 +107,8 @@ export default function TopBarUsage({
   const [usage, setUsage] = useState<Usage | null>(() => getCachedUsage().usage);
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [clock, setClock] = useState(Date.now);
   const [isPhone, setIsPhone] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(max-width: 720px)').matches
@@ -173,7 +149,7 @@ export default function TopBarUsage({
       if (isVisible(lastTriggerRef.current)) {
         lastTriggerRef.current.focus();
       } else {
-        const fallback = rootRef.current?.querySelectorAll<HTMLButtonElement>('.tu-compact-btn, .tu-item');
+        const fallback = rootRef.current?.querySelectorAll<HTMLButtonElement>('.tu-item');
         if (fallback) {
           for (const btn of fallback) {
             if (isVisible(btn)) { btn.focus(); break; }
@@ -207,9 +183,9 @@ export default function TopBarUsage({
     try {
       const next = await fetchUsage();
       const merged = setCachedUsage(next, seq);
-      if (mountedRef.current) setUsage(merged);
+      if (mountedRef.current) { setUsage(merged); setLoadError(false); }
     } catch {
-      /* keep last good snapshot silently; top bar never throws errors into view */
+      if (mountedRef.current) setLoadError(true);
     } finally {
       inFlightRef.current = false;
       if (force && mountedRef.current) setRefreshing(false);
@@ -217,16 +193,15 @@ export default function TopBarUsage({
   }, [fetchUsage]);
 
   useEffect(() => {
-    if (isPhone) return undefined;
     const delay = isUsageCacheFresh(REFRESH_MS) ? 0 : initialDelayMs;
-    const startTimer = window.setTimeout(() => { void load(false); }, delay);
+    const startTimer = window.setTimeout(() => { if (document.visibilityState === 'visible') void load(false); }, delay);
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') void load(true);
     }, REFRESH_MS);
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && !isUsageCacheFresh(REFRESH_MS)) {
-        void load(true);
-      }
+      if (document.visibilityState !== 'visible') return;
+      setClock(Date.now());
+      if (!isUsageCacheFresh(REFRESH_MS)) void load(true);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -234,9 +209,13 @@ export default function TopBarUsage({
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [load, initialDelayMs, isPhone]);
+  }, [load, initialDelayMs]);
 
-  const model = useMemo(() => buildTopBarUsage(usage?.providers), [usage]);
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') setClock(Date.now()); }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const model = useMemo(() => buildTopBarUsage(usage?.providers, false, clock), [usage, clock]);
 
   useEffect(() => {
     if (open && model.items.length === 0) closePopover(false);
@@ -280,30 +259,31 @@ export default function TopBarUsage({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, closePopover]);
 
-  if (isPhone || model.items.length === 0) return null;
+  if (model.items.length === 0) return null;
 
   const toggleFromTrigger = (btn: HTMLButtonElement) => {
+    if (isPhone) { onOpenUsage(); return; }
     if (open) closePopover(true);
     else openPopover(btn);
   };
 
   return (
     <div ref={rootRef} className="topbar-usage" role="region" aria-label="Active harness usage (last 7 days)">
-      <div className="tu-strip-full">
+      <div className="tu-strip-full" tabIndex={0} aria-label="Providers; scroll horizontally for more">
         {model.items.map((item) => (
           <button
             key={item.id}
             type="button"
-            className={`tu-item${open ? ' on' : ''}`}
+            className={`tu-item${item.kind === 'cost' ? ' is-cost' : ''}${item.kind === 'quota' && (item.stale || loadError) ? ' is-stale' : ''}${open ? ' on' : ''}`}
             onClick={(e) => toggleFromTrigger(e.currentTarget)}
             title={itemTooltip(item)}
             aria-expanded={open}
             aria-haspopup="dialog"
             data-provider={item.id}
           >
-            <Logo cli={item.id} size={13} />
+            <span className="tu-mode"><Logo cli={item.id} size={13} /><span>{item.kind === 'quota' ? 'Used' : 'Est.'}</span></span>
             <span className="tu-stack">
-              {item.kind === 'quota' ? (
+              {item.kind === 'quota' && !hasStandardWindows(item) ? <span className="tu-named-limits">View limits</span> : item.kind === 'quota' ? (
                 <>
                   <QuotaBarRow slot={item.fiveHour} color={item.color} />
                   <QuotaBarRow slot={item.weekly} color={item.color} />
@@ -316,28 +296,6 @@ export default function TopBarUsage({
         ))}
       </div>
 
-      {model.compact && (
-        <button
-          type="button"
-          className={`tu-compact-btn${open ? ' on' : ''}`}
-          onClick={(e) => toggleFromTrigger(e.currentTarget)}
-          title="Active harness usage (last 7 days)"
-          aria-label={`Usage: ${model.compact.label}`}
-          aria-expanded={open}
-          aria-haspopup="dialog"
-        >
-          <span
-            className="tu-compact-dot"
-            style={{ background: fillColor(model.compact.severity, model.compact.color) }}
-            aria-hidden="true"
-          />
-          <span className={`tu-compact-val${model.compact.severity !== 'normal' ? ` is-${model.compact.severity}` : ''}`}>
-            {model.compact.label}
-          </span>
-          <span className="tu-compact-caret" aria-hidden="true">▾</span>
-        </button>
-      )}
-
       {open && (
         <>
           <div className="tu-backdrop" onClick={() => closePopover(true)} aria-hidden="true" />
@@ -348,79 +306,21 @@ export default function TopBarUsage({
             aria-label="Harness usage details"
             tabIndex={-1}
           >
-            <div className="tu-pop-head">
-              <strong>Usage (last 7d)</strong>
-              <button
-                type="button"
-                className="tu-pop-refresh"
-                onClick={() => void load(true)}
-                disabled={refreshing}
-                title="Refresh usage"
-              >
+            <div className="tu-pop-list">
+              <AccountQuotaSummary items={model.items.filter((item) => item.kind === 'quota')} />
+              <EstimatedCostSummary items={model.items.filter((item) => item.kind === 'cost')} />
+            </div>
+            {loadError && <p className="usage-read-error" role="status">Could not reload the report. Previous readings remain visible.</p>}
+            <div className="tu-pop-foot">
+              <button type="button" className="tu-pop-refresh" onClick={() => void load(true)} disabled={refreshing} title="Reload usage report">
                 {refreshing ? 'Refreshing…' : 'Refresh'}
               </button>
-            </div>
-            <div className="tu-pop-list">
-              {model.items.map((item) => {
-                const suffix = item.unpriced ? '+' : '';
-                return (
-                  <div key={item.id} className="tu-pop-item" data-provider={item.id}>
-                    <div className="tu-pop-ihead">
-                      <span className="tu-pop-name">
-                        <Logo cli={item.id} size={13} />
-                        <span>{item.label}</span>
-                      </span>
-                      <span className="tu-pop-cost">
-                        {item.id === 'antigravity' && (item.costToday != null || item.costWeek != null) ? 'est. ' : null}
-                        {item.costToday != null ? `${fmtDetailCost(item.costToday)}${suffix} 1d` : null}
-                        {item.costToday != null && item.costWeek != null ? ' · ' : null}
-                        {item.costWeek != null ? `${fmtDetailCost(item.costWeek)}${suffix} 7d` : null}
-                      </span>
-                    </div>
-                    {item.kind === 'quota' ? (
-                      <div className="tu-pop-bars">
-                        <PopoverQuotaRow slot={item.fiveHour} color={item.color} />
-                        <PopoverQuotaRow slot={item.weekly} color={item.color} />
-                      </div>
-                    ) : item.groups?.length ? (
-                      <div className="tu-pop-meta">
-                        {item.tokensWeek != null ? `${fmtDetailTokens(item.tokensWeek)} tok (7d)` : null}
-                        <div>Account quota{item.quotaUpdatedAt != null && ` · Checked ${fmtAgo(item.quotaUpdatedAt)}`}</div>
-                        {item.groups.map((g) => (
-                          <div key={g.name} className="tu-pop-group">
-                            <span>{g.name}</span>
-                            {g.buckets.slice(0, 3).map((b) => {
-                              const reset = quotaResetLabel(b.resetsAt);
-                              return (
-                                <span key={b.id} className="tu-pop-bucket">
-                                  {quotaBucketLabel(b)}: {fmtRemaining(b.remainingFraction)} left
-                                  {reset && ` · ${reset}`}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        ))}
-                        <div>{ACCOUNT_QUOTA_NOTE}</div>
-                      </div>
-                    ) : (
-                      <div className="tu-pop-meta">
-                        {item.tokensWeek != null ? `${fmtDetailTokens(item.tokensWeek)} tok in last 7d` : 'Active in last 7d'}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="tu-pop-foot">
-              <span className="tu-pop-hidden">
-                {model.hiddenCount > 0 ? `${model.hiddenCount} unused hidden` : 'All harnesses active'}
-              </span>
               <button
                 type="button"
                 className="tu-pop-link"
                 onClick={() => { closePopover(false); onOpenUsage(); }}
               >
-                Full Usage →
+                Full usage →
               </button>
             </div>
           </div>
