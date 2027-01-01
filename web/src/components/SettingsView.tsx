@@ -9,7 +9,7 @@ import {
   configSaver, secretsSaver, saverFor, settingsSlot, subscribeSettings, noteServerRead,
   pendingSettings, overwriteSettings, adoptServerSettings, type Kind,
 } from '../lib/settingsSaves';
-import { AmMark, RefreshGlyph } from './icons';
+import { AmMark } from './icons';
 import Logo from './Logo';
 import DeprecatedNotice, { deprecationNote } from './DeprecatedNotice';
 import LazyPanel from './LazyPanel';
@@ -391,7 +391,7 @@ export default function SettingsView({
     try {
       const r = await api.runUpdate();
       if (r.ok && r.upToDate) setUpdState({ msg: 'Already up to date.' });
-      else if (r.ok) setUpdState({ msg: 'Update pushed. The Space rebuilds now (1 to 2 min); reload once it is back.' });
+      else if (r.ok) setUpdState({ msg: 'Agent Manager is updating. Reload when the Space finishes rebuilding in 1–2 minutes.' });
       else if (r.reason === 'no-token') setUpdState({ msg: 'Add a write-scoped HF_TOKEN secret to the Space to enable updates.' });
       // The reason is the point: every one of these used to arrive as
       // "Request failed." with nothing to act on.
@@ -435,9 +435,9 @@ export default function SettingsView({
     setRelaunch({ busy: true });
     try {
       const r = await api.relaunchSpace();
-      if (r.ok) setRelaunch({ msg: 'Rebuilding — the Space will restart in ~1–2 min. Reload once it\'s back.' });
-      else if (r.reason === 'no-token') setRelaunch({ msg: 'Add an HF_TOKEN secret (write access) to the Space to enable one-click relaunch, or use ⋮ → Factory reboot.' });
-      else setRelaunch({ msg: `Couldn't relaunch (${r.reason}).` });
+      if (r.ok) setRelaunch({ msg: 'The Space is reinstalling the CLIs. Reload when it restarts in 1–2 minutes.' });
+      else if (r.reason === 'no-token') setRelaunch({ msg: 'Add a write-scoped HF_TOKEN Space secret or choose Factory reboot in the Space settings.' });
+      else setRelaunch({ msg: `Couldn’t update the CLIs (${r.reason}).` });
     } catch { setRelaunch({ msg: 'Request failed.' }); }
   };
 
@@ -447,8 +447,8 @@ export default function SettingsView({
   useEffect(() => {
     index([
       { page: 'general', label: 'Theme', keywords: 'appearance light dark system', target: 'pref-theme' },
-      { page: 'general', label: 'Update Agent Manager', keywords: 'updates rebuild', target: 'update-app' },
-      { page: 'general', label: 'Update CLIs', keywords: 'updates relaunch factory reboot', target: 'update-clis' },
+      { page: 'general', label: 'Update Agent Manager', keywords: 'updates rebuild update app', target: 'update-app' },
+      { page: 'general', label: 'Update all CLIs', keywords: 'updates relaunch factory reboot update clis agent clis', target: 'update-clis' },
       { page: 'general', label: 'Push notifications', target: 'pref-push' },
       { page: 'general', label: 'Auto-archive after', keywords: 'inactive sessions', target: 'pref-archive' },
       { page: 'general', label: 'Restore sessions after a reboot', keywords: 'restart continue unfinished work', target: 'pref-revive' },
@@ -484,56 +484,64 @@ export default function SettingsView({
             <h3>Updates</h3>
             <div className="setting-row" id="update-app" tabIndex={-1}>
               <div>
-                <div className="s-label">Update Agent Manager</div>
+                <div className="s-label">Agent Manager</div>
                 <div className="s-help">
-                  Rebuild this Space with the latest version from{' '}
+                  Rebuild the Space with the latest code from{' '}
                   {upd?.sourceUrl
                     ? <a href={upd.sourceUrl} target="_blank" rel="noreferrer">{upd.source}</a>
-                    : 'the upstream repo'}. Agents, logins and files stay on the bucket.
-                  {upd?.ok && !upd.behind && <> Currently up to date <span className="mono">({(upd.current || '').slice(0, 7)})</span>.</>}
-                  {upd?.ok && upd.behind && <> Update available: <span className="mono">{(upd.current || '').slice(0, 7)} → {(upd.latest || '').slice(0, 7)}</span>.</>}
+                    : 'the upstream repo'}.
+                  {upd?.ok && !upd.behind && <div>Current version <span className="mono">{(upd.current || '').slice(0, 7)}</span></div>}
+                  {upd?.ok && upd.behind && <div>Update available · <span className="mono">{(upd.current || '').slice(0, 7)} → {(upd.latest || '').slice(0, 7)}</span></div>}
                 </div>
+                {updState.confirm && (
+                  <div className="s-help" role="status">This will overwrite any edits to the app code in this Space.</div>
+                )}
               </div>
-              {!upd?.ok || !upd.canUpdate ? (
-                <button className="btn-ghost" disabled title="Needs a write-scoped HF_TOKEN Space secret"><RefreshGlyph /> Update app</button>
-              ) : !upd.behind ? (
-                <button className="btn-ghost" disabled><RefreshGlyph /> Up to date</button>
-              ) : updState.confirm ? (
+              {upd?.ok && !upd.behind ? (
+                <button className="btn-ghost" disabled>Up to date</button>
+              ) : upd?.ok && upd.canUpdate && updState.confirm ? (
                 <span className="confirm-del">
-                  <span className="s-muted">Replace app code and rebuild?</span>
-                  <button className="btn-primary" disabled={updState.busy} onClick={doUpdate}>{updState.busy ? '…' : 'Update'}</button>
+                  <button className="btn-primary" onClick={doUpdate}>Replace code and rebuild</button>
                   <button className="btn-ghost" onClick={() => setUpdState({})}>Cancel</button>
                 </span>
               ) : (
-                <button className="btn-primary" onClick={() => setUpdState({ confirm: true })}><RefreshGlyph /> Update app</button>
+                <button className={upd?.canUpdate ? 'btn-primary' : 'btn-ghost'}
+                  disabled={!upd?.ok || !upd.canUpdate || updState.busy}
+                  title={upd?.ok && !upd.canUpdate ? 'Needs a write-scoped HF_TOKEN Space secret' : undefined}
+                  onClick={() => setUpdState({ confirm: true })}>
+                  {updState.busy ? 'Updating Agent Manager…' : 'Update Agent Manager'}
+                </button>
               )}
             </div>
             {updState.msg && <div className="s-help" style={{ marginTop: 6 }}>{updState.msg}</div>}
 
             <div className="setting-row" id="update-clis" tabIndex={-1}>
               <div>
-                <div className="s-label">Update CLIs</div>
+                <div className="s-label">Agent CLIs</div>
                 <div className="s-help">
-                  Factory reboot this Space to install the latest version of every CLI. Sessions stay on the bucket.
+                  A factory reboot reinstalls every agent CLI at its latest version. Saved sessions stay on the bucket.
                 </div>
                 {!info?.canRelaunch && (
                   <div className="s-help" style={{ marginTop: 6 }}>
-                    This button needs a write-scoped <span className="mono">HF_TOKEN</span> Space secret. Without one,
-                    update manually: open your Space's <b>Settings</b> tab on Hugging Face and press{' '}
-                    <b>Factory reboot</b> — same effect.
+                    Add a write-scoped <span className="mono">HF_TOKEN</span> Space secret to enable this button.
+                    You can also choose <b>Factory reboot</b> in your Space settings on Hugging Face.
                   </div>
                 )}
+                {relaunch.confirm && (
+                  <div className="s-help" role="status">This will interrupt all running sessions on the Space.</div>
+                )}
               </div>
-              {!info?.canRelaunch ? (
-                <button className="btn-ghost" disabled title="Add a write-scoped HF_TOKEN secret to the Space to enable"><RefreshGlyph /> Relaunch &amp; update</button>
-              ) : relaunch.confirm ? (
+              {info?.canRelaunch && relaunch.confirm ? (
                 <span className="confirm-del">
-                  <span className="s-muted">Rebuild now?</span>
-                  <button className="btn-primary" disabled={relaunch.busy} onClick={doRelaunch}>{relaunch.busy ? '…' : 'Relaunch'}</button>
+                  <button className="btn-primary" onClick={doRelaunch}>Reboot and update CLIs</button>
                   <button className="btn-ghost" onClick={() => setRelaunch({})}>Cancel</button>
                 </span>
               ) : (
-                <button className="btn-ghost" onClick={() => setRelaunch({ confirm: true })}><RefreshGlyph /> Relaunch &amp; update</button>
+                <button className="btn-ghost" disabled={!info?.canRelaunch || relaunch.busy}
+                  title={!info?.canRelaunch ? 'Needs a write-scoped HF_TOKEN Space secret' : undefined}
+                  onClick={() => setRelaunch({ confirm: true })}>
+                  {relaunch.busy ? 'Updating CLIs…' : 'Update all CLIs'}
+                </button>
               )}
             </div>
             {relaunch.msg && <div className="s-help" style={{ marginTop: 6 }}>{relaunch.msg}</div>}

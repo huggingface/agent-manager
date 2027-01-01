@@ -318,7 +318,7 @@ export const CLIS = [
     resume: (id, f) => agySession(join(f, `--conversation ${id}`)), // id: a uuid, checked by runner.js
     launch: { model: true, efforts: AGY_EFFORTS,
       flags: ({ model, effort }) => join(model && `--model ${shq(model)}`, effort && `--effort ${shq(effort)}`) },
-    noUpdate: 'a prebuilt binary from Google, not an npm package. The image installs the newest release when it is built, so Update CLIs (a factory reboot) upgrades it',
+    noUpdate: 'a prebuilt binary from Google, not an npm package. The image installs the newest release when it is built, so Update all CLIs (a factory reboot) upgrades it',
     secrets: ['GEMINI_API_KEY'], setup: setupHint('GEMINI_API_KEY') },
   // Model only. `--variant` exists on `opencode run` but not on the TUI, and
   // the TUI ignores `agent.build.variant` from OPENCODE_CONFIG_CONTENT (checked
@@ -369,7 +369,7 @@ export const CLIS = [
   { id: 'fx',       label: 'fx',          bin: 'fx',       color: '#626262', resizeMode: 'repaint',
     run: () => 'fx',
     cont: () => 'fx --continue',
-    noUpdate: 'a prebuilt binary from releases.fx.sh, not an npm package. The image installs the newest release when it is built, so Update CLIs (a factory reboot) upgrades it',
+    noUpdate: 'a prebuilt binary from releases.fx.sh, not an npm package. The image installs the newest release when it is built, so Update all CLIs (a factory reboot) upgrades it',
     resume: (id) => `fx --resume ${id}`,
     // fx has no "start interactive, seeded with this prompt" form: `fx ask` runs
     // one request and exits, which would end the pane instead of opening it. So

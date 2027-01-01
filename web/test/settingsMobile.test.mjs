@@ -118,18 +118,24 @@ const open = async (width) => {
 async function checkUpdates(page) {
   assert.equal(await page.locator('.settings-page > h3').first().innerText(), 'Theme');
   assert.equal(await page.locator('#pref-theme + h3').innerText(), 'Updates');
-  for (const [id, action, prompt] of [
-    ['update-app', 'Update app', 'Replace app code and rebuild?'],
-    ['update-clis', 'Relaunch & update', 'Rebuild now?'],
+  for (const [id, action, warning, confirm, status] of [
+    ['update-app', 'Update Agent Manager', /overwrite any edits/, 'Replace code and rebuild', /Agent Manager is updating/],
+    ['update-clis', 'Update all CLIs', /interrupt all running sessions/, 'Reboot and update CLIs', /reinstalling the CLIs/],
   ]) {
     const row = page.locator('#' + id);
     const button = row.getByRole('button', { name: action, exact: true });
     const box = await button.boundingBox();
     assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height, action + ' visible on open');
     await button.click();
-    await row.getByText(prompt).waitFor();
+    await row.getByText(warning).waitFor();
+    await row.getByRole('button', { name: confirm, exact: true }).waitFor();
+    assert.ok(await page.locator('.settings-main').evaluate(m => m.scrollWidth === m.clientWidth));
     await row.getByRole('button', { name: 'Cancel' }).click();
     await button.waitFor();
+    // Both endpoints are stubbed. Check that each confirmation runs its own action.
+    await button.click();
+    await row.getByRole('button', { name: confirm, exact: true }).click();
+    await page.getByText(status).waitFor();
   }
 }
 
